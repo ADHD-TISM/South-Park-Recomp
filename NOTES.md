@@ -98,7 +98,8 @@ Iguana / Acclaim, Turok 2 engine.
     dumps from the No-Intro list as mirrored by libretro-database: .z64 CRC32 7d666b9e,
     .v64 faae9aa3), start `--data {data} --rom {input:game}`, config `{data}/settings.cfg`
     as ini, 9 settings, saves = pak file + settings, logs folder, exit codes 0 ok / 3 ROM.
-    No `repo` field: the project has no GitHub repository yet.
+    `repo` is `ADHD-TISM/South-Park-Recomp` (public, created 2026-11-30; the tracked files
+    are the own source only, see `.gitignore`). No GitHub release yet.
   - Game changes for it: `--data <dir>` (else `RECOMPLAUNCHER_DATA`, else `userdata` beside
     the program); log file `<data>/logs/southpark.log` (+ `southpark.prev.log`) when there
     is no console or redirect, and always under `RECOMPLAUNCHER=1`; exit code 3 for a
