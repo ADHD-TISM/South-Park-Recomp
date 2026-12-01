@@ -19,6 +19,7 @@
 
 #include "sp_render.h"
 #include "sp_game.h"
+#include "sp_menu.h"
 
 extern "C" void sp_debug3(const char* label, uint32_t a, uint32_t b, uint32_t c);
 
@@ -748,6 +749,8 @@ void sp::renderer::RT64Context::send_dl(const OSTask* task) {
             }
         }
     }
+    // In-game settings menu: appended to the list in place of its FullSync.
+    sp::menu::draw(app->core.RDRAM, (uint32_t)task->t.data_ptr);
     sp_debug3("dl begin", (uint32_t)task->t.data_ptr, target_image, 0);
     app->state->rsp->reset();
     app->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);

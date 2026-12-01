@@ -3,6 +3,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 // Player settings. Read from <config dir>/settings.cfg ("key = value" lines),
 // then overridden by "--set key=value" on the command line (not written back).
@@ -25,6 +26,10 @@ namespace sp {
     // Load the file (creating it if missing). Returns false if a key or value was not understood;
     // `error` then names it. Unknown keys do not stop the load.
     bool load_settings(const std::filesystem::path& config_dir, std::string& error);
+
+    // Write the current values of `keys` back to the file. Other lines, comments and the
+    // order stay as they are; a key the file lacks is added at the end. Used by the in-game menu.
+    bool save_settings(const std::vector<std::string>& keys, std::string& error);
 
     // Apply one "key=value". Returns false and fills `error` on a bad key or value.
     bool apply_setting(const std::string& assignment, std::string& error);

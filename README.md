@@ -32,6 +32,7 @@ in every release.
 - Widescreen (`aspect = expand`): a wider 3D view, with the HUD and menus kept in the 4:3 centre.
 - Render resolution that follows the window, 2x to 8x anti-aliasing.
 - Up to 4 gamepads, twin-stick layout (left stick moves, right stick aims) or the N64 layout, optional inverted look.
+- An in-game settings menu: Escape, or Back / Guide on a gamepad. It also has Quit game.
 - Controller Pak saves in a standard 32 KB pak file.
 - A `recomplauncher.json` for one-click setup in [RecompLauncher](https://recomplauncher.com).
 

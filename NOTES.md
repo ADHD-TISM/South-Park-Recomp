@@ -169,6 +169,24 @@ Iguana / Acclaim, Turok 2 engine.
   either stick and the D-pad move the cursor and pad B is N64 B; the left stick sends no C
   buttons in menus. Not tested with a real gamepad. By script: Options opens, CONTROL TYPE
   switches TO-ROCK / BROWN-EYE with left, right, A and Start (`shots/ctlsheet.png`).
+- In-game settings menu (2026-11-30, user request: "a menu like the other games"),
+  `src/sp_menu.cpp`. Escape, or Back / Guide on a gamepad, opens it anywhere. Rows: Resume,
+  Volume, Window mode, Picture shape, Render resolution, Anti-aliasing, Frame rate, Gamepad
+  sticks, Look up and down, Quit game. Changes apply at once (`apply_live_settings` in
+  `main.cpp`) and the changed keys are written to `settings.cfg` when the menu closes
+  (`sp::save_settings` keeps comments and order; `--set` overrides are not written).
+  - Drawing: N64 display list commands at physical 0xC00000, text strips (256 x 24 I4,
+    rendered with GDI, Segoe UI) from 0xC10000. `sp::menu::draw` runs in `send_dl`, follows
+    the game's list to its FullSync (0xE9) and replaces it with a call to the menu list,
+    which ends with FullSync. So it works on D3D12 and Vulkan and shows in screenshots.
+    Layout is 480 x 360 units, scaled by the colour image width.
+  - Pitfall: a 320-texel strip scrambled the right end of the lower text lines. LoadBlock's
+    line counter (dxt) only stays exact when the words per line divide 2048; 256 texels do.
+  - The game keeps running under the menu and gets no input. It is not paused.
+  - Test aid: `SP_MENU_SCRIPT="ms:key;..."`, keys toggle, up, down, left, right, ok, back.
+  - Checked by script: main menu (`shots/hm73.png`), level 1 in a 1280x540 widescreen
+    window (`shots/hgsheet.png`), value changes saved to the file, Quit game exits, 0 problem
+    lines. Not checked: a real gamepad, fullscreen, Vulkan.
 - Gamepad sticks: left stick = C buttons (move), right stick = analog (aim), as the user
   asked. `SP_STICKS=n64` restores left = analog, right = C.
 
@@ -208,7 +226,7 @@ IJKL = C buttons, TFGH = D-pad. Gamepad: A, X = B, triggers = Z, right stick = C
 
 Environment switches for the game: `SP_VOLUME=0..100`, `SP_NOPAD=1` (ignore gamepads),
 `SP_PAD_SCRIPT` (scripted input, format in `src/main.cpp`), `SP_WINDOW=x,y,w,h`,
-`SP_STICKS=n64`, `SP_PORTS=n`, `SP_NOPAK=1`, `SP_LEVEL_END=ms`, `SP_POKE=...`, `SP_AUDIO_DUMP=file`, `SP_TRACE_VI=1`,
+`SP_MENU_SCRIPT`, `SP_STICKS=n64`, `SP_PORTS=n`, `SP_NOPAK=1`, `SP_LEVEL_END=ms`, `SP_POKE=...`, `SP_AUDIO_DUMP=file`, `SP_TRACE_VI=1`,
 `SP_DISPLAY=n`, `SP_TRACE=1` (PI DMA, RSP task log), `SP_TRACE_DL=1` (display list
 address check), `SP_DUMP_AT=n` (thread stacks after n seconds; read with
 `python -P tools/gamestacks.py run.log`), `SP_RT64_DEV=1`.

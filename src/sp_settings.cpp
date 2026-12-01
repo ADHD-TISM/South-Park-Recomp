@@ -4,9 +4,11 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <sstream>
 
 namespace {
     sp::Settings current;
+    std::filesystem::path settings_path;
 
     std::string trim(const std::string& text) {
         size_t begin = text.find_first_not_of(" \t\r\n");
@@ -145,6 +147,7 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
 
 bool sp::load_settings(const std::filesystem::path& config_dir, std::string& error) {
     std::filesystem::path path = config_dir / "settings.cfg";
+    settings_path = path;
     std::ifstream in{ path };
     if (!in) {
         std::ofstream out{ path };
@@ -168,4 +171,61 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
         }
     }
     return ok;
+}
+
+bool sp::save_settings(const std::vector<std::string>& keys, std::string& error) {
+    auto value_of = [](const std::string& key) -> std::string {
+        if (key == "volume") return std::to_string(current.volume);
+        if (key == "fullscreen") return current.fullscreen ? "yes" : "no";
+        if (key == "msaa") return std::to_string(current.msaa);
+        if (key == "resolution") return current.resolution;
+        if (key == "aspect") return current.aspect;
+        if (key == "framerate") return current.framerate;
+        if (key == "sticks") return current.sticks;
+        if (key == "invert_look") return current.invert_look ? "yes" : "no";
+        if (key == "api") return current.api;
+        return {};
+    };
+    if (settings_path.empty()) {
+        error = "Settings were not loaded, so they cannot be saved.";
+        return false;
+    }
+    std::vector<std::string> lines;
+    {
+        std::ifstream in{ settings_path };
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            lines.push_back(line);
+        }
+    }
+    for (const std::string& key : keys) {
+        std::string replacement = key + " = " + value_of(key);
+        bool found = false;
+        for (std::string& line : lines) {
+            size_t hash = line.find('#');
+            std::string body = hash == std::string::npos ? line : line.substr(0, hash);
+            size_t equals = body.find('=');
+            if (equals != std::string::npos && lower(trim(body.substr(0, equals))) == key) {
+                line = replacement;
+                found = true;
+            }
+        }
+        if (!found) {
+            lines.push_back(replacement);
+        }
+    }
+    std::ostringstream text;
+    for (const std::string& line : lines) {
+        text << line << "\n";
+    }
+    std::ofstream out{ settings_path, std::ios::trunc };
+    out << text.str();
+    if (!out) {
+        error = "Could not write " + settings_path.string();
+        return false;
+    }
+    return true;
 }

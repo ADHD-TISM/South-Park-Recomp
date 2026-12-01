@@ -28,7 +28,17 @@ Gamepad (up to 4, ports 1 to 4 in connection order):
 Keyboard (player 1 only):
   Arrows or WASD  N64 stick      IJKL   C buttons      TFGH  D-pad
   X = A    C = B    Z or Space = Z    Enter = Start    Q / E = L / R
-F11 or Alt+Enter switches fullscreen. Close the window to quit.
+F11 or Alt+Enter switches fullscreen.
+In the game's own menus either stick and the D-pad move the cursor; pad B is N64 B.
+
+Settings menu
+-------------
+Escape on the keyboard, or Back (Select) or Guide on a gamepad, opens the settings menu
+at any time. Up / down choose a row, left / right change it, A or Enter selects,
+B or Escape closes. It changes volume, window mode, picture shape, render resolution,
+anti-aliasing, frame rate, gamepad sticks and look direction at once, and saves them to
+settings.cfg when it closes. "Quit game" ends the game.
+The game keeps running under the menu and gets no input: pause first with Start.
 
 Saving
 ------

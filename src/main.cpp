@@ -34,6 +34,7 @@
 #include "sp_game.h"
 #include "sp_render.h"
 #include "sp_settings.h"
+#include "sp_menu.h"
 
 #include "../RecompiledFuncs/recomp_overlays.inl"
 
@@ -57,6 +58,7 @@ namespace {
     }
     std::filesystem::path rom_path;
     float main_volume = 1.0f;
+    std::atomic_bool sticks_n64{ false }; // sp::settings().sticks == "n64", for the input thread
     std::atomic_bool game_start_requested = false;
 
     void message_box(const char* msg) {
@@ -176,10 +178,75 @@ namespace {
     ultramodern::renderer::GraphicsConfig make_graphics_config(bool fullscreen);
     bool fullscreen_now = false;
 
+    // Apply sp::settings() to the running game. Window thread.
+    void apply_live_settings() {
+        main_volume = sp::settings().volume / 100.0f;
+        sticks_n64.store(sp::settings().sticks == "n64", std::memory_order_relaxed);
+        fullscreen_now = sp::settings().fullscreen;
+        ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
+    }
+
+    // In-game settings menu (sp_menu.cpp).
+    void menu_key(sp::menu::Key key) {
+        switch (sp::menu::press(key)) {
+        case sp::menu::Result::Changed:
+            apply_live_settings();
+            break;
+        case sp::menu::Result::Quit:
+            ultramodern::quit();
+            break;
+        default:
+            break;
+        }
+    }
+
+    // SP_MENU_SCRIPT="ms:key;ms:key;..." (test aid): menu keys at times from the first call.
+    // Keys: toggle, up, down, left, right, ok, back.
+    void run_menu_script() {
+        struct Step { uint32_t ms; sp::menu::Key key; };
+        static const std::vector<Step> steps = [] {
+            std::vector<Step> out;
+            const char* env = std::getenv("SP_MENU_SCRIPT");
+            std::string text = env != nullptr ? env : "";
+            size_t begin = 0;
+            while (begin < text.size()) {
+                size_t end = text.find(';', begin);
+                std::string item = text.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+                size_t colon = item.find(':');
+                if (colon != std::string::npos) {
+                    std::string name = item.substr(colon + 1);
+                    static const std::pair<const char*, sp::menu::Key> names[] = {
+                        { "toggle", sp::menu::Key::Toggle }, { "up", sp::menu::Key::Up }, { "down", sp::menu::Key::Down },
+                        { "left", sp::menu::Key::Left }, { "right", sp::menu::Key::Right }, { "ok", sp::menu::Key::Ok },
+                        { "back", sp::menu::Key::Back },
+                    };
+                    for (const auto& entry : names) {
+                        if (name == entry.first) {
+                            out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), entry.second });
+                        }
+                    }
+                }
+                if (end == std::string::npos) {
+                    break;
+                }
+                begin = end + 1;
+            }
+            return out;
+        }();
+        static size_t next = 0;
+        static const uint32_t start = SDL_GetTicks();
+        while (next < steps.size() && SDL_GetTicks() - start >= steps[next].ms) {
+            fprintf(stderr, "[sp] menu script at %u ms: key %d\n", steps[next].ms, (int)steps[next].key);
+            menu_key(steps[next].key);
+            next++;
+        }
+    }
+
     void update_gfx(void*) {
         if (!game_start_requested.exchange(true)) {
             recomp::start_game(sp::game_id, "");
         }
+        run_menu_script();
         // Window shape for the widescreen culling hook (sp_widen_cull). 0 = 4:3 picture.
         if (window != nullptr) {
             int window_w = 0, window_h = 0;
@@ -199,7 +266,62 @@ namespace {
                 if (event.key.repeat == 0 && (event.key.keysym.scancode == SDL_SCANCODE_F11 ||
                         (event.key.keysym.scancode == SDL_SCANCODE_RETURN && (event.key.keysym.mod & KMOD_ALT)))) {
                     fullscreen_now = !fullscreen_now;
+                    sp::settings().fullscreen = fullscreen_now;
                     ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
+                }
+                else if (event.key.repeat == 0 && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+                    menu_key(sp::menu::Key::Toggle);
+                }
+                else if (sp::menu::is_open()) {
+                    switch (event.key.keysym.scancode) {
+                    case SDL_SCANCODE_UP: case SDL_SCANCODE_W: menu_key(sp::menu::Key::Up); break;
+                    case SDL_SCANCODE_DOWN: case SDL_SCANCODE_S: menu_key(sp::menu::Key::Down); break;
+                    case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: menu_key(sp::menu::Key::Left); break;
+                    case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: menu_key(sp::menu::Key::Right); break;
+                    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_X:
+                        if (event.key.repeat == 0) {
+                            menu_key(sp::menu::Key::Ok);
+                        }
+                        break;
+                    case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_C:
+                        if (event.key.repeat == 0) {
+                            menu_key(sp::menu::Key::Back);
+                        }
+                        break;
+                    default: break;
+                    }
+                }
+                break;
+            case SDL_CONTROLLERBUTTONDOWN:
+                // Back (Select) or Guide opens and closes the settings menu.
+                if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK || event.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
+                    menu_key(sp::menu::Key::Toggle);
+                }
+                else if (sp::menu::is_open()) {
+                    switch (event.cbutton.button) {
+                    case SDL_CONTROLLER_BUTTON_DPAD_UP: menu_key(sp::menu::Key::Up); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: menu_key(sp::menu::Key::Down); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: menu_key(sp::menu::Key::Left); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: menu_key(sp::menu::Key::Right); break;
+                    case SDL_CONTROLLER_BUTTON_A: menu_key(sp::menu::Key::Ok); break;
+                    case SDL_CONTROLLER_BUTTON_B: menu_key(sp::menu::Key::Back); break;
+                    default: break;
+                    }
+                }
+                break;
+            case SDL_CONTROLLERAXISMOTION:
+                // Either stick moves the settings menu: one step per push.
+                if (event.caxis.axis <= SDL_CONTROLLER_AXIS_RIGHTY) {
+                    static int held[4] = {};
+                    int dir = event.caxis.value > 20000 ? 1 : event.caxis.value < -20000 ? -1 : (event.caxis.value > -9000 && event.caxis.value < 9000) ? 0 : held[event.caxis.axis];
+                    if (dir != held[event.caxis.axis]) {
+                        held[event.caxis.axis] = dir;
+                        if (dir != 0 && sp::menu::is_open()) {
+                            bool horizontal = event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || event.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTX;
+                            menu_key(horizontal ? (dir > 0 ? sp::menu::Key::Right : sp::menu::Key::Left)
+                                                : (dir > 0 ? sp::menu::Key::Down : sp::menu::Key::Up));
+                        }
+                    }
                 }
                 break;
             case SDL_CONTROLLERDEVICEADDED:
@@ -441,6 +563,14 @@ namespace {
         uint16_t b = 0;
         float fx = 0.0f, fy = 0.0f;
 
+        // The settings menu takes all input while it is open.
+        if (sp::menu::is_open()) {
+            *buttons = 0;
+            *x = 0.0f;
+            *y = 0.0f;
+            return true;
+        }
+
         const Uint8* keys = SDL_GetKeyboardState(nullptr);
         if (controller_num == 0 && window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {
             if (keys[SDL_SCANCODE_X]) b |= BTN_A;
@@ -479,7 +609,7 @@ namespace {
             // The game moves with the C buttons and aims with the analog stick (Turok style).
             // On a twin-stick pad that means: left stick = C buttons, right stick = analog.
             // SP_STICKS=n64 gives the plain layout (left stick = analog, right stick = C).
-            static const bool plain_layout = sp::settings().sticks == "n64";
+            const bool plain_layout = sticks_n64.load(std::memory_order_relaxed);
             float lx = axis(SDL_CONTROLLER_AXIS_LEFTX), ly = axis(SDL_CONTROLLER_AXIS_LEFTY);
             float rx = axis(SDL_CONTROLLER_AXIS_RIGHTX), ry = axis(SDL_CONTROLLER_AXIS_RIGHTY);
             float cx = plain_layout ? rx : lx, cy = plain_layout ? ry : ly;
@@ -777,6 +907,7 @@ int main(int argc, char** argv) {
             sp::settings().fullscreen = true;
         }
         main_volume = sp::settings().volume / 100.0f;
+        sticks_n64.store(sp::settings().sticks == "n64");
     }
 
     recomp::GameEntry game{};
