@@ -6,8 +6,8 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your South Park ROM for the Nintendo 64 (USA, game code NDTE): a .z64, .n64 or .v64 file.",
-      "formats": [{ "type": "file", "extensions": ["z64", "n64", "v64"] }],
+      "label": "Your South Park ROM for the Nintendo 64 (USA, game code NDTE): a .z64, .n64 or .v64 file, or a .zip that holds one.",
+      "formats": [{ "type": "file", "extensions": ["z64", "n64", "v64", "zip"] }],
       "check": { "ids": ["NDTE"] },
       "dumps": [
         { "name": "USA (No-Intro, .z64)", "size": 16777216, "crc32": "7d666b9e" },
@@ -108,6 +108,34 @@
         { "label": "Up looks up", "set": { "invert_look": "yes" } }
       ],
       "defaults": { "invert_look": "no" }
+    },
+    {
+      "id": "keys", "label": "Keyboard", "group": "Controls",
+      "help": "Up to 2 keys per N64 button, for player 1. The game moves with the C buttons and aims with the stick. Escape opens the settings menu; F11 switches fullscreen.",
+      "bindings": {
+        "separator": ", ", "max": 2,
+        "actions": [
+          { "label": "A", "key": "key_a" },
+          { "label": "B", "key": "key_b" },
+          { "label": "Z", "key": "key_z" },
+          { "label": "Start", "key": "key_start" },
+          { "label": "L", "key": "key_l" },
+          { "label": "R", "key": "key_r" },
+          { "label": "C up", "key": "key_c_up" },
+          { "label": "C down", "key": "key_c_down" },
+          { "label": "C left", "key": "key_c_left" },
+          { "label": "C right", "key": "key_c_right" },
+          { "label": "D-pad up", "key": "key_d_up" },
+          { "label": "D-pad down", "key": "key_d_down" },
+          { "label": "D-pad left", "key": "key_d_left" },
+          { "label": "D-pad right", "key": "key_d_right" },
+          { "label": "Stick up", "key": "key_stick_up" },
+          { "label": "Stick down", "key": "key_stick_down" },
+          { "label": "Stick left", "key": "key_stick_left" },
+          { "label": "Stick right", "key": "key_stick_right" }
+        ]
+      },
+      "defaults": { "key_a": "X", "key_b": "C", "key_z": "Z, Space", "key_start": "Return", "key_l": "Q", "key_r": "E", "key_c_up": "I", "key_c_down": "K", "key_c_left": "J", "key_c_right": "L", "key_d_up": "T", "key_d_down": "G", "key_d_left": "F", "key_d_right": "H", "key_stick_up": "Up, W", "key_stick_down": "Down, S", "key_stick_left": "Left, A", "key_stick_right": "Right, D" }
     }
   ],
   "saves": ["{data}/controllerpak.mpk", "{data}/settings.cfg"],

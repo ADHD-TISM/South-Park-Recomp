@@ -7,7 +7,14 @@
 #include <sstream>
 
 namespace {
-    sp::Settings current;
+    sp::Settings make_defaults() {
+        sp::Settings s;
+        for (const auto& entry : sp::binding_defaults()) {
+            s.bindings[entry.first] = entry.second;
+        }
+        return s;
+    }
+    sp::Settings current = make_defaults();
     std::filesystem::path settings_path;
 
     std::string trim(const std::string& text) {
@@ -67,6 +74,20 @@ namespace {
 
 sp::Settings& sp::settings() {
     return current;
+}
+
+const std::vector<std::pair<std::string, std::string>>& sp::binding_defaults() {
+    static const std::vector<std::pair<std::string, std::string>> table = {
+        { "key_a", "x" }, { "key_b", "c" }, { "key_z", "z, space" }, { "key_start", "return" },
+        { "key_l", "q" }, { "key_r", "e" },
+        { "key_c_up", "i" }, { "key_c_down", "k" }, { "key_c_left", "j" }, { "key_c_right", "l" },
+        { "key_d_up", "t" }, { "key_d_down", "g" }, { "key_d_left", "f" }, { "key_d_right", "h" },
+        { "key_stick_up", "up, w" }, { "key_stick_down", "down, s" },
+        { "key_stick_left", "left, a" }, { "key_stick_right", "right, d" },
+        { "pad_a", "a" }, { "pad_b", "x" }, { "pad_z", "lefttrigger, righttrigger" },
+        { "pad_start", "start" }, { "pad_l", "leftshoulder" }, { "pad_r", "rightshoulder" },
+    };
+    return table;
 }
 
 bool sp::apply_setting(const std::string& assignment, std::string& error) {
@@ -138,6 +159,9 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         }
         current.api = value;
     }
+    else if (current.bindings.count(key) != 0) {
+        current.bindings[key] = value; // names are checked by main.cpp, which knows SDL
+    }
     else {
         error = "Unknown setting: " + key;
         return false;
@@ -152,6 +176,14 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
     if (!in) {
         std::ofstream out{ path };
         out << default_file;
+        out << "\n# Controls. Up to 4 names per line, separated by commas.\n"
+               "# key_*: keyboard keys by name (a, 1, space, return, up, left shift, f5, ...).\n"
+               "# pad_*: gamepad controls (a, b, x, y, start, back, leftshoulder, rightshoulder,\n"
+               "#        leftstick, rightstick, lefttrigger, righttrigger).\n"
+               "# The gamepad sticks follow \"sticks\"; its D-pad is the N64 D-pad.\n";
+        for (const auto& entry : binding_defaults()) {
+            out << entry.first << " = " << entry.second << "\n";
+        }
         return true;
     }
     bool ok = true;
@@ -184,6 +216,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         if (key == "sticks") return current.sticks;
         if (key == "invert_look") return current.invert_look ? "yes" : "no";
         if (key == "api") return current.api;
+        if (auto it = current.bindings.find(key); it != current.bindings.end()) return it->second;
         return {};
     };
     if (settings_path.empty()) {

@@ -580,6 +580,81 @@ namespace {
         }
     }
 
+    // Controls from the settings (sp::Settings::bindings), turned into SDL codes once at start.
+    // Order: the 14 buttons, then the 4 stick directions. The first 6 buttons (A, B, Z, Start,
+    // L, R) can also be bound on the gamepad.
+    enum { BindStickUp = 14, BindStickDown, BindStickLeft, BindStickRight, BindCount };
+    constexpr int bind_button_count = 14;
+    const uint16_t bind_buttons[bind_button_count] = {
+        BTN_A, BTN_B, BTN_Z, BTN_START, BTN_L, BTN_R, BTN_CU, BTN_CD, BTN_CL, BTN_CR, BTN_DU, BTN_DD, BTN_DL, BTN_DR,
+    };
+    const char* const bind_names[BindCount] = {
+        "a", "b", "z", "start", "l", "r", "c_up", "c_down", "c_left", "c_right",
+        "d_up", "d_down", "d_left", "d_right", "stick_up", "stick_down", "stick_left", "stick_right",
+    };
+    struct PadBind { bool is_axis; int code; };
+    std::vector<SDL_Scancode> key_binds[BindCount];
+    std::vector<PadBind> pad_binds[6];
+
+    std::vector<std::string> split_names(const std::string& text) {
+        std::vector<std::string> out;
+        size_t begin = 0;
+        while (begin <= text.size()) {
+            size_t end = text.find(',', begin);
+            std::string name = text.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+            size_t first = name.find_first_not_of(" \t");
+            size_t last = name.find_last_not_of(" \t");
+            if (first != std::string::npos) {
+                out.push_back(name.substr(first, last - first + 1));
+            }
+            if (end == std::string::npos) {
+                break;
+            }
+            begin = end + 1;
+        }
+        return out;
+    }
+
+    // Build key_binds and pad_binds. A name SDL does not know is reported and left out.
+    void build_bindings() {
+        const auto& table = sp::settings().bindings;
+        for (int i = 0; i < BindCount; i++) {
+            key_binds[i].clear();
+            auto it = table.find(std::string("key_") + bind_names[i]);
+            for (std::string name : split_names(it != table.end() ? it->second : std::string())) {
+                // Names RecompLauncher writes that SDL calls something else.
+                if (name == "shift") name = "left shift";
+                else if (name == "ctrl") name = "left ctrl";
+                else if (name == "alt") name = "left alt";
+                else if (name == "enter") name = "return";
+                SDL_Scancode code = SDL_GetScancodeFromName(name.c_str());
+                if (code == SDL_SCANCODE_UNKNOWN) {
+                    fprintf(stderr, "[sp] key_%s: unknown key \"%s\"\n", bind_names[i], name.c_str());
+                }
+                else if (key_binds[i].size() < 4) {
+                    key_binds[i].push_back(code);
+                }
+            }
+        }
+        for (int i = 0; i < 6; i++) {
+            pad_binds[i].clear();
+            auto it = table.find(std::string("pad_") + bind_names[i]);
+            for (const std::string& name : split_names(it != table.end() ? it->second : std::string())) {
+                SDL_GameControllerButton button = SDL_GameControllerGetButtonFromString(name.c_str());
+                SDL_GameControllerAxis trigger = SDL_GameControllerGetAxisFromString(name.c_str());
+                if (button != SDL_CONTROLLER_BUTTON_INVALID) {
+                    pad_binds[i].push_back({ false, (int)button });
+                }
+                else if (trigger == SDL_CONTROLLER_AXIS_TRIGGERLEFT || trigger == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+                    pad_binds[i].push_back({ true, (int)trigger });
+                }
+                else {
+                    fprintf(stderr, "[sp] pad_%s: unknown gamepad control \"%s\"\n", bind_names[i], name.c_str());
+                }
+            }
+        }
+    }
+
     // SP_AUTOPLAY="start_ms,play_ms,levels" (test aid): from start_ms on, drive the game through
     // `levels` levels with no player. In gameplay (game mode 13, no menu open) it waits play_ms
     // and then asks for the game's own level end (sp::level_end_request). Everywhere else it
@@ -731,39 +806,36 @@ namespace {
 
         const Uint8* keys = SDL_GetKeyboardState(nullptr);
         if (controller_num == 0 && window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {
-            if (keys[SDL_SCANCODE_X]) b |= BTN_A;
-            if (keys[SDL_SCANCODE_C]) b |= BTN_B;
-            if (keys[SDL_SCANCODE_Z] || keys[SDL_SCANCODE_SPACE]) b |= BTN_Z;
-            if (keys[SDL_SCANCODE_RETURN]) b |= BTN_START;
-            if (keys[SDL_SCANCODE_Q]) b |= BTN_L;
-            if (keys[SDL_SCANCODE_E]) b |= BTN_R;
-            if (keys[SDL_SCANCODE_I]) b |= BTN_CU;
-            if (keys[SDL_SCANCODE_K]) b |= BTN_CD;
-            if (keys[SDL_SCANCODE_J]) b |= BTN_CL;
-            if (keys[SDL_SCANCODE_L]) b |= BTN_CR;
-            if (keys[SDL_SCANCODE_T]) b |= BTN_DU;
-            if (keys[SDL_SCANCODE_G]) b |= BTN_DD;
-            if (keys[SDL_SCANCODE_F]) b |= BTN_DL;
-            if (keys[SDL_SCANCODE_H]) b |= BTN_DR;
-            if (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]) fx -= 1.0f;
-            if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) fx += 1.0f;
-            if (keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W]) fy += 1.0f;
-            if (keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S]) fy -= 1.0f;
+            auto key_down = [&](int which) {
+                for (SDL_Scancode code : key_binds[which]) {
+                    if (keys[code]) return true;
+                }
+                return false;
+            };
+            for (int i = 0; i < bind_button_count; i++) {
+                if (key_down(i)) b |= bind_buttons[i];
+            }
+            if (key_down(BindStickLeft)) fx -= 1.0f;
+            if (key_down(BindStickRight)) fx += 1.0f;
+            if (key_down(BindStickUp)) fy += 1.0f;
+            if (key_down(BindStickDown)) fy -= 1.0f;
         }
 
         if (controller != nullptr) {
             auto btn = [controller](SDL_GameControllerButton which) { return SDL_GameControllerGetButton(controller, which) != 0; };
             auto axis = [controller](SDL_GameControllerAxis which) { return SDL_GameControllerGetAxis(controller, which) / 32767.0f; };
-            if (btn(SDL_CONTROLLER_BUTTON_A)) b |= BTN_A;
-            if (btn(SDL_CONTROLLER_BUTTON_X)) b |= BTN_B;
-            if (btn(SDL_CONTROLLER_BUTTON_START)) b |= BTN_START;
-            if (btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) b |= BTN_L;
-            if (btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) b |= BTN_R;
+            // A, B, Z, Start, L and R follow the pad_* settings.
+            for (int i = 0; i < 6; i++) {
+                for (const PadBind& bind : pad_binds[i]) {
+                    if (bind.is_axis ? axis((SDL_GameControllerAxis)bind.code) > 0.3f : btn((SDL_GameControllerButton)bind.code)) {
+                        b |= bind_buttons[i];
+                    }
+                }
+            }
             if (btn(SDL_CONTROLLER_BUTTON_DPAD_UP)) b |= BTN_DU;
             if (btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) b |= BTN_DD;
             if (btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) b |= BTN_DL;
             if (btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) b |= BTN_DR;
-            if (axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 0.3f || axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 0.3f) b |= BTN_Z;
             // The game moves with the C buttons and aims with the analog stick (Turok style).
             // On a twin-stick pad that means: left stick = C buttons, right stick = analog.
             // SP_STICKS=n64 gives the plain layout (left stick = analog, right stick = C).
@@ -1157,6 +1229,7 @@ int main(int argc, char** argv) {
         }
         main_volume = sp::settings().volume / 100.0f;
         sticks_n64.store(sp::settings().sticks == "n64");
+        build_bindings();
     }
 
     recomp::GameEntry game{};

@@ -2,7 +2,9 @@
 #define SP_SETTINGS_H
 
 #include <filesystem>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Player settings. Read from <config dir>/settings.cfg ("key = value" lines),
@@ -19,9 +21,16 @@ namespace sp {
         std::string sticks = "twin";       // twin (left = move, right = aim), n64 (left = analog)
         bool invert_look = false;          // false: push up to look down (original). true: push up to look up
         std::string api = "auto";          // auto, d3d12, vulkan
+        // Controls: one entry per name in binding_defaults(). Values are key or gamepad
+        // control names, lower case, separated by commas. main.cpp turns them into codes.
+        std::map<std::string, std::string> bindings;
     };
 
     Settings& settings();
+
+    // Every control that can be rebound, with its default: key_* for the keyboard (SDL key
+    // names), pad_* for gamepad buttons and triggers (SDL gamepad names).
+    const std::vector<std::pair<std::string, std::string>>& binding_defaults();
 
     // Load the file (creating it if missing). Returns false if a key or value was not understood;
     // `error` then names it. Unknown keys do not stop the load.
