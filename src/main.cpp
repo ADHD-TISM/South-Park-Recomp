@@ -916,6 +916,43 @@ namespace {
                     fprintf(stderr, "[sp] rumble state %u ms: %d motor requests, %d on; pad %s; block present %u enabled %u active %u; buttons %04X\n",
                         now_ms, rumble_calls.load(), rumble_on_calls.load(), controller != nullptr ? "open" : "none", present, d4, d8, b);
                 }
+
+                // The game has a second rumble switch, "active" (+0xD8 of each controller block,
+                // set for all four by func_0022D3DC): on when a level starts or the game's
+                // pause menu closes, off for menus, cutscenes and the pause. In the user's
+                // sessions it stayed off through whole stretches of play (cause not found), so
+                // nothing rumbled. Guard: when a block is enabled but inactive for 3 s of real
+                // gameplay (mode 13, no menu open, not paused), switch it on. Each change of the
+                // switch goes to the log (60 lines at most).
+                uint32_t menu_depth, paused, active;
+                std::memcpy(&menu_depth, sp::rdram_base + 0x000CC4C0, 4);
+                std::memcpy(&paused, sp::rdram_base + 0x000CD360, 4);
+                std::memcpy(&active, sp::rdram_base + 0x000E3EB0 + 0xD8, 4);
+                static uint32_t last_active = 0, inactive_since = 0;
+                static int changes = 0;
+                if (active != last_active && changes++ < 60) {
+                    fprintf(stderr, "[sp] rumble active %u at %u ms (mode %u, menu depth %u, paused %u)\n", active, now_ms, mode, menu_depth, paused);
+                }
+                last_active = active;
+                bool playing = mode == 13 && menu_depth == 0 && paused == 0;
+                if (!playing || active != 0) {
+                    inactive_since = now_ms;
+                }
+                else if (now_ms - inactive_since >= 3000) {
+                    inactive_since = now_ms;
+                    for (int n = 0; n < 4; n++) {
+                        uint32_t block = 0x000E3EB0 + n * 0x230, enabled;
+                        std::memcpy(&enabled, sp::rdram_base + block + 0xD4, 4);
+                        if (enabled != 0) {
+                            uint32_t one = 1;
+                            std::memcpy(sp::rdram_base + block + 0xD8, &one, 4);
+                        }
+                    }
+                    last_active = 1;
+                    if (changes++ < 60) {
+                        fprintf(stderr, "[sp] rumble switched active by the port at %u ms (it was off for 3 s of play)\n", now_ms);
+                    }
+                }
             }
         }
 
