@@ -69,6 +69,8 @@ namespace {
     // and sends rumble. Without it a pad that disconnects mid-read leaves a closed handle in use.
     std::mutex pads_mutex;
     std::atomic_bool sticks_n64{ false }; // sp::settings().sticks == "n64", for the input thread
+    // Widescreen applies now: the setting is "expand" and the game is not on a 4:3 screen (below).
+    std::atomic_bool wide_now{ false };
     std::atomic_int rumble_calls{ 0 }, rumble_on_calls{ 0 }; // the game's motor requests so far
     std::atomic_bool game_start_requested = false;
 
@@ -314,12 +316,27 @@ namespace {
                 ultramodern_hold_retrace.store(want);
             }
         }
+        // Some screens are a 4:3 picture laid over a 3D scene that the picture is meant to hide:
+        // LEVEL COMPLETE, TOWN SAVED, the unlock box, the save question, the pak screen (game
+        // mode 14) and the credits (mode 15). Drawn wide, the scene behind shows at the sides
+        // (player report, v0.1.0). So those modes are drawn 4:3 even with widescreen on.
+        {
+            uint32_t mode = 0;
+            if (sp::rdram_base != nullptr) {
+                std::memcpy(&mode, sp::rdram_base + 0x000CD344, 4);
+            }
+            bool wide = sp::settings().aspect == "expand" && mode != 14 && mode != 15;
+            if (wide != wide_now.load(std::memory_order_relaxed)) {
+                wide_now.store(wide, std::memory_order_relaxed);
+                ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
+            }
+        }
         // Window shape for the widescreen culling hook (sp_widen_cull). 0 = 4:3 picture.
         if (window != nullptr) {
             int window_w = 0, window_h = 0;
             SDL_GetWindowSize(window, &window_w, &window_h);
             if (window_w > 0 && window_h > 0) {
-                sp::window_aspect.store(sp::settings().aspect == "expand" ? (float)window_w / (float)window_h : 0.0f, std::memory_order_relaxed);
+                sp::window_aspect.store(wide_now.load(std::memory_order_relaxed) ? (float)window_w / (float)window_h : 0.0f, std::memory_order_relaxed);
             }
         }
         SDL_Event event;
@@ -1171,9 +1188,10 @@ namespace {
         config.developer_mode = std::getenv("SP_RT64_DEV") != nullptr;
         config.res_option = set.resolution == "1x" ? Resolution::Original : set.resolution == "2x" ? Resolution::Original2x : Resolution::Auto;
         config.wm_option = fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
-        config.hr_option = set.aspect == "expand" ? HUDRatioMode::Full : HUDRatioMode::Original;
+        const bool wide = wide_now.load(std::memory_order_relaxed);
+        config.hr_option = wide ? HUDRatioMode::Full : HUDRatioMode::Original;
         config.api_option = set.api == "d3d12" ? GraphicsApi::D3D12 : set.api == "vulkan" ? GraphicsApi::Vulkan : GraphicsApi::Auto;
-        config.ar_option = set.aspect == "expand" ? AspectRatio::Expand : AspectRatio::Original;
+        config.ar_option = wide ? AspectRatio::Expand : AspectRatio::Original;
         config.msaa_option = set.msaa == 8 ? Antialiasing::MSAA8X : set.msaa == 4 ? Antialiasing::MSAA4X : set.msaa == 2 ? Antialiasing::MSAA2X : Antialiasing::None;
         config.rr_option = set.framerate == "display" ? RefreshRate::Display : RefreshRate::Original;
         config.hpfb_option = HighPrecisionFramebuffer::Auto;

@@ -106,6 +106,18 @@ Iguana / Acclaim, Turok 2 engine.
   0, 0x800CD360 = 0) is switched on. Every change of the switch is logged (`rumble active`,
   `rumble switched active by the port`). The guard also fires in the opening cutscene.
   CONFIRMED by the user (2026-12-01): throws and hits rumble, wired and wireless.
+- Player report on v0.1.0 (2026-12-01, RecompLauncher): "Minor graphical glitches throughout
+  some levels", Windows, no details. Survey: `tools/chain.sh 34 6000 560 6` in a 1600x900
+  window, 71 pictures each in 4:3 (`shots/gl43/`, `shots/gl*.png`) and widescreen
+  (`shots/gw*.png`). 4:3: nothing wrong found at that size. Widescreen: after every level the
+  LEVEL COMPLETE, TOWN SAVED, unlock box and save question screens (game mode 14) showed the
+  main-menu town and a black strip beside their 4:3 picture: the picture is laid over a 3D
+  scene it is meant to hide. Fix: `wide_now` in `main.cpp`; modes 14 and 15 (credits) are
+  drawn 4:3 even with `aspect = expand` (`update_gfx` switches the graphics config on the mode
+  change). Checked: `shots/gfix.png`. One or two dim frames at each switch still show the old
+  shape. Not known: whether the player used widescreen, or meant something else.
+  Candidates not judged: the Chef cutscene has a black bar across the counter (may be a tray
+  rail); in widescreen, cutscene sets end at the 4:3 edges (Chef: a green wedge at the left).
 - Codex review before v0.1.1 (2026-12-01, range v0.1.0..HEAD, verdict "fix first"). Fixed:
   - Pause redraw. It was racy: it only showed when the held game's last display list happened to
     target the buffer on screen (the game swaps after a retrace, which the hold withholds). Now
