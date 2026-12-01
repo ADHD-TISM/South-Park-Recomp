@@ -22,7 +22,8 @@ Iguana / Acclaim, Turok 2 engine.
 - Audio verified by capture, not by ear: `SP_AUDIO_DUMP=file` + `tools/audiocheck.py`.
   70 s run gave 69.5 s of 22050 Hz stereo, sane levels, no clipping, no click jumps.
   Logos are silent for the first 16 s.
-- Not verified: play by hand, a level finished by play, save over a note, delete a note,
+- User play check (2026-11-30): level 1 cleared by play, and the save after it works.
+- Not verified: save over a note, delete a note,
   rumble, a real gamepad, frame pacing, more than 2 players.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
 - Controller Pak: port 1 has a file-backed pak (`src/sp_pak.cpp`,
