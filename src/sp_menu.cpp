@@ -342,7 +342,8 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     int budget = 60000;
     walk(rdram, dl_address, 0, found, budget);
     static int debug_lines = 0;
-    if (std::getenv("SP_MENU_DEBUG") != nullptr && debug_lines++ < 12) {
+    static const bool debug = std::getenv("SP_MENU_DEBUG") != nullptr;
+    if (debug && debug_lines++ < 12) {
         fprintf(stderr, "[sp] menu draw: list %08X sync %d end %d patched %d branch %d width %u budget %d\n", dl_address,
             found.sync != nullptr, found.last_end != nullptr, (int)found.patched, (int)found.patched_branch, found.fb_width, budget);
     }

@@ -220,7 +220,7 @@ namespace {
                 }
             }
             // The game's own rumble state, to see what holds it back: motor requests so far,
-            // game mode, and for each controller block (0x800E3C60 + n * 0x250) the words the
+            // game mode, and for each controller block (0x800E3EB0 + n * 0x230, ports 1 to 4) the words the
             // rumble routine func_0022D1B0 tests.
             if (sp::rdram_base != nullptr) {
                 auto word = [](uint32_t address) {
@@ -230,8 +230,8 @@ namespace {
                 };
                 fprintf(stderr, "[sp] rumble state: %d motor requests, %d on; mode %u, CD360 %08X, ADA50 %08X\n",
                     rumble_calls.load(), rumble_on_calls.load(), word(0x800CD344), word(0x800CD360), word(0x800ADA50));
-                for (int n = 0; n < 6; n++) {
-                    uint32_t base = 0x800E3C60 + n * 0x250;
+                for (int n = 0; n < 4; n++) {
+                    uint32_t base = 0x800E3EB0 + n * 0x230;
                     fprintf(stderr, "[sp]   block %08X: +00 %08X +04 %08X +D4 %08X +D8 %08X +DC %08X +E0 %08X +E4 %08X %08X\n", base,
                         word(base), word(base + 4), word(base + 0xD4), word(base + 0xD8), word(base + 0xDC), word(base + 0xE0),
                         word(base + 0xE4), word(base + 0xE8));
@@ -319,7 +319,8 @@ namespace {
         // Some screens are a 4:3 picture laid over a 3D scene that the picture is meant to hide:
         // LEVEL COMPLETE, TOWN SAVED, the unlock box, the save question, the pak screen (game
         // mode 14) and the credits (mode 15). Drawn wide, the scene behind shows at the sides
-        // (player report, v0.1.0). So those modes are drawn 4:3 even with widescreen on.
+        // (player report, v0.1.0). So those modes are drawn 4:3 even with widescreen on; the
+        // culling hook and the backdrop widening follow wide_now too, through window_aspect.
         {
             uint32_t mode = 0;
             if (sp::rdram_base != nullptr) {
@@ -688,12 +689,18 @@ namespace {
                 else if (name == "alt") name = "left alt";
                 else if (name == "enter") name = "return";
                 SDL_Scancode code = SDL_GetScancodeFromName(name.c_str());
-                if (code == SDL_SCANCODE_UNKNOWN) {
+                if (code == SDL_SCANCODE_ESCAPE || code == SDL_SCANCODE_F11) {
+                    fprintf(stderr, "[sp] key_%s: \"%s\" is used by the port (settings menu, fullscreen) and cannot be bound\n", bind_names[i], name.c_str());
+                }
+                else if (code == SDL_SCANCODE_UNKNOWN) {
                     fprintf(stderr, "[sp] key_%s: unknown key \"%s\"\n", bind_names[i], name.c_str());
                 }
                 else if (key_binds[i].size() < 4) {
                     key_binds[i].push_back(code);
                 }
+            }
+            if (key_binds[i].empty()) {
+                fprintf(stderr, "[sp] key_%s has no key (',' and '#' cannot be bound)\n", bind_names[i]);
             }
         }
         for (int i = 0; i < 6; i++) {
@@ -1157,6 +1164,7 @@ namespace {
     }
 
     ultramodern::input::connected_device_info_t get_connected_device_info(int controller_num) {
+        std::lock_guard pad_lock{ pads_mutex };
         if (controller_num == 0 || (controller_num > 0 && controller_num < 4 && (pads[controller_num] != nullptr || controller_num < forced_ports()))) {
             return { ultramodern::input::Device::Controller, ultramodern::input::Pak::RumblePak };
         }
@@ -1213,7 +1221,7 @@ namespace {
         recomp::overlays::register_overlays(sections, overlays);
     }
 
-    // Write the N64 ROM inside a zip archive to <data_dir>/rom_from_zip.tmp and return that
+    // Write the N64 ROM inside a zip archive to <data_dir>/rom_from_zip.<pid>.tmp and return that
     // path. Empty, with `error` set, when the archive cannot be read or holds no ROM.
     std::filesystem::path extract_rom_from_zip(const std::filesystem::path& zip_path, const std::filesystem::path& data_dir, std::string& error) {
         // An N64 ROM is 64 MB at most, so a far larger archive is not one: do not load it.
@@ -1240,7 +1248,7 @@ namespace {
             std::string name = stat.m_filename;
             std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
             bool rom_name = name.size() > 4 && (name.ends_with(".z64") || name.ends_with(".n64") || name.ends_with(".v64"));
-            // N64 cartridges hold 4 to 64 MB.
+            // N64 cartridges hold 4 to 64 MB; 1 MB is the lower limit, for trimmed test ROMs.
             if (!rom_name || stat.m_uncomp_size < 0x100000 || stat.m_uncomp_size > 0x4000000) {
                 continue;
             }
@@ -1431,6 +1439,8 @@ int main(int argc, char** argv) {
     }
 
     fullscreen_now = sp::settings().fullscreen;
+    // The game has not run yet (mode 0), so the first config already follows the setting.
+    wide_now.store(sp::settings().aspect == "expand", std::memory_order_relaxed);
     ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
 
     recomp::Configuration cfg{};

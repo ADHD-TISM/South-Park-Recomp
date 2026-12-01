@@ -33,7 +33,7 @@ static bool have_last_task = false;
 // game's threads are blocked and the list's memory is no longer being rewritten.
 static int updates_since_list = 0;
 // The colour image (frame buffer) the last display list drew into.
-static uint32_t last_target = 0;
+static uint32_t debug_last_cimg = 0; // SP_MENU_DEBUG only
 
 static RT64::UserConfiguration::Antialiasing device_max_msaa = RT64::UserConfiguration::Antialiasing::None;
 static bool sample_positions_supported = false;
@@ -766,7 +766,7 @@ void sp::renderer::RT64Context::send_dl(const OSTask* task) {
     last_task = *task;
     have_last_task = true;
     updates_since_list = 0;
-    last_target = target_image;
+    debug_last_cimg = target_image;
     sp_debug3("dl begin", (uint32_t)task->t.data_ptr, target_image, 0);
     app->state->rsp->reset();
     app->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
@@ -779,9 +779,10 @@ void sp::renderer::RT64Context::update_screen() {
     // with the menu's current state, so the menu still moves on screen.
     updates_since_list++;
     static int debug_lines = 0;
-    if (std::getenv("SP_MENU_DEBUG") != nullptr && sp::menu::is_open() && debug_lines++ < 12) {
+    static const bool debug = std::getenv("SP_MENU_DEBUG") != nullptr;
+    if (debug && sp::menu::is_open() && debug_lines++ < 12) {
         fprintf(stderr, "[sp] update_screen: since list %d, held %d, have task %d, target %08X, origin %08X, width %u\n", updates_since_list,
-            (int)ultramodern_hold_retrace.load(), (int)have_last_task, last_target,
+            (int)ultramodern_hold_retrace.load(), (int)have_last_task, debug_last_cimg,
             (uint32_t)ultramodern::renderer::get_vi_regs()->VI_ORIGIN_REG, (uint32_t)ultramodern::renderer::get_vi_regs()->VI_WIDTH_REG);
     }
     static const int gate = std::getenv("SP_MENU_GATE") ? std::atoi(std::getenv("SP_MENU_GATE")) : 4;

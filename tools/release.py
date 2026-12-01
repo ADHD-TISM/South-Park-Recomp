@@ -55,6 +55,7 @@ def main():
         ('lib/rt64/LICENSE', 'licenses/RT64-MIT.txt'),
         ('lib/rt64/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3/COPYING.txt', 'licenses/SDL2-zlib.txt'),
         ('lib/N64ModernRuntime/thirdparty/miniz/LICENSE', 'licenses/miniz-MIT.txt'),
+        ('lib/N64ModernRuntime/thirdparty/o1heap/LICENSE', 'licenses/o1heap-MIT.txt'),
     ]
     os.makedirs('dist', exist_ok=True)
     out = 'dist/%s-%s-Windows-x64.zip' % (NAME, version)
