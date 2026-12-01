@@ -484,10 +484,31 @@ namespace {
             float rx = axis(SDL_CONTROLLER_AXIS_RIGHTX), ry = axis(SDL_CONTROLLER_AXIS_RIGHTY);
             float cx = plain_layout ? rx : lx, cy = plain_layout ? ry : ly;
             float ax = plain_layout ? lx : rx, ay = plain_layout ? ly : ry;
-            if (cy < -0.5f) b |= BTN_CU;
-            if (cy > 0.5f) b |= BTN_CD;
-            if (cx < -0.5f) b |= BTN_CL;
-            if (cx > 0.5f) b |= BTN_CR;
+            // Menus read the analog stick only. In a menu (word 0x800CC4C0 is not 0, see
+            // invert_look below) either stick and the D-pad move the cursor, so the twin
+            // layout's left stick works there too. Gameplay keeps the layout above.
+            uint32_t in_menu = 0;
+            if (sp::rdram_base != nullptr) {
+                std::memcpy(&in_menu, sp::rdram_base + 0x000CC4C0, sizeof(in_menu));
+            }
+            if (in_menu != 0) {
+                if (cx * cx + cy * cy > ax * ax + ay * ay) {
+                    ax = cx;
+                    ay = cy;
+                }
+                if (btn(SDL_CONTROLLER_BUTTON_DPAD_UP)) ay = -1.0f;
+                if (btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) ay = 1.0f;
+                if (btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) ax = -1.0f;
+                if (btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) ax = 1.0f;
+                // B on the pad also backs out of a menu.
+                if (btn(SDL_CONTROLLER_BUTTON_B)) b |= BTN_B;
+            }
+            else {
+                if (cy < -0.5f) b |= BTN_CU;
+                if (cy > 0.5f) b |= BTN_CD;
+                if (cx < -0.5f) b |= BTN_CL;
+                if (cx > 0.5f) b |= BTN_CR;
+            }
             if (ax * ax + ay * ay > 0.15f * 0.15f) {
                 fx += ax;
                 fy -= ay;

@@ -163,6 +163,12 @@ Iguana / Acclaim, Turok 2 engine.
   random play in each and keeps two screenshots per level (`shots/tour<N>a/b.png`).
 - Lighting: game code only writes the standard light slots (move-memory 0x60A light 1,
   0x90A ambient, 0x00A/0x30A look-at). No Acclaim point-light slots are built by code.
+- User report (2026-11-30, third): could not reach the menu to change controller settings.
+  The menus read the analog stick only, which is the right stick in the twin layout; the
+  left stick and D-pad did nothing there. Now, while a menu is open (word 0x800CC4C0 not 0),
+  either stick and the D-pad move the cursor and pad B is N64 B; the left stick sends no C
+  buttons in menus. Not tested with a real gamepad. By script: Options opens, CONTROL TYPE
+  switches TO-ROCK / BROWN-EYE with left, right, A and Start (`shots/ctlsheet.png`).
 - Gamepad sticks: left stick = C buttons (move), right stick = analog (aim), as the user
   asked. `SP_STICKS=n64` restores left = analog, right = C.
 
