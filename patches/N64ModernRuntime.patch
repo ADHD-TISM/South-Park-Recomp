@@ -15,7 +15,7 @@ index a4cf7e8..86ad7ec 100644
      bool eeprom_allowed();
      bool sram_allowed();
 diff --git a/librecomp/src/recomp.cpp b/librecomp/src/recomp.cpp
-index 850689d..b9e43ef 100644
+index 850689d..a87c558 100644
 --- a/librecomp/src/recomp.cpp
 +++ b/librecomp/src/recomp.cpp
 @@ -491,6 +491,59 @@ void run_thread_function(uint8_t* rdram, uint64_t addr, uint64_t sp, uint64_t ar
@@ -78,7 +78,31 @@ index 850689d..b9e43ef 100644
  void init(uint8_t* rdram, recomp_context* ctx, gpr entrypoint) {
      // Initialize the overlays
      recomp::overlays::init_overlays();
-@@ -936,16 +989,26 @@ void recomp::start(const recomp::Configuration& cfg) {
+@@ -705,11 +758,21 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
+         // TODO refactor this to allow a project to specify what entrypoint function to run for a give game.
+         case GameStatus::Running:
+             {
+-                if (!recomp::load_stored_rom(current_game.value())) {
++                // South Park: quit() clears current_game under its mutex. A window closed during
++                // start-up made value() throw here, outside the entrypoint's try block.
++                std::u8string game_id;
++                {
++                    std::lock_guard<std::mutex> lock(current_game_mutex);
++                    if (!current_game.has_value()) {
++                        return true; // quitting: same as GameStatus::Quit
++                    }
++                    game_id = current_game.value();
++                }
++                if (!recomp::load_stored_rom(game_id)) {
+                     ultramodern::error_handling::message_box("Error opening stored ROM! Please restart this program.");
+                 }
+ 
+-                auto find_it = game_roms.find(current_game.value());
++                auto find_it = game_roms.find(game_id);
+                 const recomp::GameEntry& game_entry = find_it->second;
+ 
+                 init(rdram, context, game_entry.entrypoint_address);
+@@ -936,16 +999,26 @@ void recomp::start(const recomp::Configuration& cfg) {
      uint8_t* rdram;
      bool alloc_failed;
  #ifdef _WIN32
@@ -112,7 +136,7 @@ index 850689d..b9e43ef 100644
  #else
      rdram = (uint8_t*)mmap(NULL, allocation_size, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
      alloc_failed = rdram == reinterpret_cast<uint8_t*>(MAP_FAILED);
-@@ -1000,7 +1063,8 @@ void recomp::start(const recomp::Configuration& cfg) {
+@@ -1000,7 +1073,8 @@ void recomp::start(const recomp::Configuration& cfg) {
      bool free_failed;
  #ifdef _WIN32
      // VirtualFree returns zero on failure.
@@ -122,8 +146,21 @@ index 850689d..b9e43ef 100644
  #else
      // munmap returns -1 on failure.
      free_failed = (munmap(rdram, allocation_size) == -1);
+diff --git a/ultramodern/include/ultramodern/config.hpp b/ultramodern/include/ultramodern/config.hpp
+index 2f22456..25959da 100644
+--- a/ultramodern/include/ultramodern/config.hpp
++++ b/ultramodern/include/ultramodern/config.hpp
+@@ -82,7 +82,7 @@ namespace ultramodern {
+             auto operator<=>(const GraphicsConfig& rhs) const = default;
+         };
+ 
+-        const GraphicsConfig& get_graphics_config();
++        GraphicsConfig get_graphics_config();
+         void set_graphics_config(const GraphicsConfig& new_config);
+ 
+         NLOHMANN_JSON_SERIALIZE_ENUM(ultramodern::renderer::Resolution, {
 diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
-index 17d7a47..83727ef 100644
+index 17d7a47..24beb8f 100644
 --- a/ultramodern/src/events.cpp
 +++ b/ultramodern/src/events.cpp
 @@ -18,12 +18,20 @@
@@ -206,6 +243,15 @@ index 17d7a47..83727ef 100644
                      // Send a message to the VI queue, and do not set it to be requeued if the queue was full.
                      // The worst case scenario is that the game misses a VI message and has to wait a little longer for the next. 
                      ultramodern::enqueue_external_message_src(cur_state->mq, cur_state->msg, false, ultramodern::EventMessageSource::Vi);
+@@ -302,7 +328,7 @@ std::atomic_uint32_t display_refresh_rate = 60;
+ std::atomic<float> resolution_scale = 1.0f;
+ 
+ uint32_t ultramodern::get_target_framerate(uint32_t original) {
+-    auto& config = ultramodern::renderer::get_graphics_config();
++    const auto config = ultramodern::renderer::get_graphics_config();
+ 
+     switch (config.rr_option) {
+         case ultramodern::renderer::RefreshRate::Original:
 @@ -368,7 +394,10 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                  // start another graphics task until the RDP is also complete. Games usually preserve the RSP inputs until the RDP
                  // is finished as well, so sending this early shouldn't be an issue in most cases.
@@ -242,6 +288,21 @@ index 17d7a47..83727ef 100644
  }
  
  extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
+diff --git a/ultramodern/src/renderer_context.cpp b/ultramodern/src/renderer_context.cpp
+index a6af900..8c91c9b 100644
+--- a/ultramodern/src/renderer_context.cpp
++++ b/ultramodern/src/renderer_context.cpp
+@@ -48,7 +48,9 @@ void ultramodern::renderer::set_graphics_config(const GraphicsConfig& config) {
+     ultramodern::trigger_config_action();
+ }
+ 
+-const ultramodern::renderer::GraphicsConfig& ultramodern::renderer::get_graphics_config() {
++// South Park: a copy, taken under the mutex. A reference let callers read the config while
++// the window thread wrote it (every widescreen mode switch).
++ultramodern::renderer::GraphicsConfig ultramodern::renderer::get_graphics_config() {
+     std::lock_guard<std::mutex> lock(graphic_config_mutex);
+     return graphic_config;
+ }
 diff --git a/ultramodern/src/threadqueue.cpp b/ultramodern/src/threadqueue.cpp
 index f9c0fa1..543d7da 100644
 --- a/ultramodern/src/threadqueue.cpp
