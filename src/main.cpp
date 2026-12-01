@@ -1040,28 +1040,36 @@ namespace {
         // rises with each pulse, falls over about 110 ms, and is at least 45 % on an "on" frame.
         // Measured (SP_TRACE_RUMBLE): requests come 60 times a second; walking gives one 17 ms
         // pulse every 400 ms, stronger effects 2 or 3 pulses close together.
+        //
+        // Few commands, long ones: a wireless gamepad (user report: wired rumbled, wireless did
+        // not) cannot follow a new strength every 17 ms; the commands pile up and the last one,
+        // "off", wins. So only "on" frames send, at most one command per 100 ms (sooner for a
+        // clearly stronger effect), each lasting 220 ms. Nothing is sent to stop: the command
+        // runs out by itself (SDL ends it), which also covers level changes and pauses.
         static float level[4] = {};
-        static int last_sent[4] = { -1, -1, -1, -1 };
+        static float last_strength[4] = {};
+        static uint32_t sent_at[4] = {};
         static bool failure_logged = false;
         level[controller_num] = rumble ? level[controller_num] * 0.6f + 0.4f : level[controller_num] * 0.8f;
-        float strength = rumble ? std::max(0.45f, std::min(1.0f, level[controller_num] * 1.3f)) : level[controller_num];
-        if (strength < 0.08f) {
-            strength = 0.0f;
-            level[controller_num] = 0.0f;
+        if (!rumble || pads[controller_num] == nullptr) {
+            return;
         }
-        int value = (int)(strength * 65535.0f);
-        static uint32_t sent_at[4] = {};
+        float strength = std::max(0.5f, std::min(1.0f, level[controller_num] * 1.3f));
         uint32_t now = SDL_GetTicks();
-        bool refresh = value != 0 && now - sent_at[controller_num] >= 120; // keep a steady level alive
-        if (pads[controller_num] != nullptr && (value != last_sent[controller_num] || refresh)) {
-            last_sent[controller_num] = value;
-            sent_at[controller_num] = now;
-            // The Rumble Pak has one strong motor: drive both gamepad motors. The 300 ms
-            // limit ends the effect if the game stops calling (level change, pause).
-            if (SDL_GameControllerRumble(pads[controller_num], (Uint16)value, (Uint16)value, 300) != 0 && !failure_logged) {
-                failure_logged = true;
-                fprintf(stderr, "[sp] rumble not available on port %d: %s\n", controller_num + 1, SDL_GetError());
-            }
+        uint32_t since = now - sent_at[controller_num];
+        if (since >= 220) {
+            last_strength[controller_num] = 0.0f; // the last command has run out
+        }
+        if (since < 100 && strength < last_strength[controller_num] + 0.2f) {
+            return;
+        }
+        sent_at[controller_num] = now;
+        last_strength[controller_num] = strength;
+        Uint16 value = (Uint16)(strength * 65535.0f);
+        // The Rumble Pak has one strong motor: drive both gamepad motors.
+        if (SDL_GameControllerRumble(pads[controller_num], value, value, 220) != 0 && !failure_logged) {
+            failure_logged = true;
+            fprintf(stderr, "[sp] rumble not available on port %d: %s\n", controller_num + 1, SDL_GetError());
         }
     }
 

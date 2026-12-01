@@ -85,7 +85,17 @@ Iguana / Acclaim, Turok 2 engine.
   - `SP_NOPAD` no longer opens gamepads, so scripted runs neither read nor shake a pad.
   - Seen, not looked into: the Chef cutscene shows a black band across the picture in two
     captures (`shots/chainsheet.png`, around 334 s and 442 s).
-- Not verified: rumble felt on a hit, gamepad rebinding on a pad, sound during the pause,
+- Rumble, user report 2026-12-01 morning: the pad rumbles on hits when wired, not when
+  wireless (Xbox Series X Controller). "Test rumble" (one 500 ms command) shakes on both.
+  Reading: the level code sent a new strength on nearly every 17 ms frame; a wireless pad
+  queues them and the last, "off", wins. `set_rumble` now sends on "on" frames only, at
+  most one command per 100 ms (sooner for a clearly stronger effect), each 220 ms long, and
+  never sends "off" (SDL ends the command). Not yet confirmed wireless.
+  Rumble comes from throws as well as hits. Diagnostics: "Test rumble" dumps the game's
+  rumble state; every 10 s of gameplay one `rumble state` line goes to the log (40 at most).
+  Controller blocks: 0x800E3C60 + n * 0x250; player 1's is 0x800E3EB0 (+0x00 present, +0x04
+  channel byte, +0xD4 rumble enabled, +0xD8 active in a level).
+- Not verified: rumble over a wireless link, gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
 - Controller Pak: port 1 has a file-backed pak (`src/sp_pak.cpp`,
