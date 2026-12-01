@@ -1,0 +1,21 @@
+#!/bin/bash
+# Run the game for a while and take screenshots at given times.
+# Usage: tools/playshots.sh TOTAL_SECONDS "T1 T2 T3..." [name-prefix]
+# Set SP_PAD_SCRIPT (see main.cpp) to script the controller. Screenshots go to shots/.
+cd "$(dirname "$0")/.."
+total=$1
+prefix=${3:-p}
+mkdir -p shots
+(cd build && SP_VOLUME=${SP_VOLUME:-50} SP_NOPAD=1 SP_NOACTIVATE=1 SP_WINDOW=${SP_WINDOW:-2760,40,640,480} timeout "$total" ./SouthParkRecompiled.exe --rom "../South Park (USA).z64" $SP_ARGS > ../run.log 2>&1 &)
+# Shot times count from the launch, so the time each screenshot takes does not add up.
+begin=$(date +%s)
+last=0
+for t in $2; do
+    wait=$((begin + t - $(date +%s)))
+    [ "$wait" -gt 0 ] && sleep "$wait"
+    last=$t
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/shot.ps1 -Out "shots/${prefix}${t}.png" | tr -d '\r'
+done
+wait=$((begin + total + 2 - $(date +%s)))
+[ "$wait" -gt 0 ] && sleep "$wait"
+grep -v "pi dma\|audio task\|gfx task" run.log | tail -12 | cut -c1-250

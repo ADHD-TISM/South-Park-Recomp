@@ -1,0 +1,42 @@
+diff --git a/src/gbi/rt64_gbi.cpp b/src/gbi/rt64_gbi.cpp
+index 7006549..f9900f0 100644
+--- a/src/gbi/rt64_gbi.cpp
++++ b/src/gbi/rt64_gbi.cpp
+@@ -118,7 +118,8 @@ namespace RT64 {
+     const GBIInstance   F3DEX2_NON_FIFO_2_03      = { "F3DEX2.NoN.fifo 2.03",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
+     const GBIInstance   F3DEX2_NON_FIFO_2_04      = { "F3DEX2.NoN.fifo 2.04",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
+     const GBIInstance   F3DEX2_NON_FIFO_2_05      = { "F3DEX2.NoN.fifo 2.05",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } };
+-    const GBIInstance   F3DEX2_NON_FIFO_ACCLAIM   = { "F3DEX2.NoN.fifo 2.05 (Acclaim)",            GBIUCode::Unknown,     { false,  true,   false,  false,  false } }; // Needs confirmation.
++    // South Park: treated as plain F3DEX2. Acclaim's build differs in its light handling (point lights).
++    const GBIInstance   F3DEX2_NON_FIFO_ACCLAIM   = { "F3DEX2.NoN.fifo 2.05 (Acclaim)",            GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
+     const GBIInstance   F3DEX2_NON_FIFO_2_06      = { "F3DEX2.NoN.fifo 2.06",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
+     const GBIInstance   F3DEX2_NON_FIFO_2_07      = { "F3DEX2.NoN.fifo 2.07",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
+     const GBIInstance   F3DEX2_NON_FIFO_2_08      = { "F3DEX2.NoN.fifo 2.08",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } };
+diff --git a/src/hle/rt64_rdp.cpp b/src/hle/rt64_rdp.cpp
+index c852a16..1f896a9 100644
+--- a/src/hle/rt64_rdp.cpp
++++ b/src/hle/rt64_rdp.cpp
+@@ -1181,6 +1181,23 @@ namespace RT64 {
+         drawCall.rectLeftOrigin = extAlignment.leftOrigin;
+         drawCall.rectRightOrigin = extAlignment.rightOrigin;
+ 
++        // South Park: the game frames the picture with black border columns up to 3 pixels
++        // wide at x = 0 and x = width. With a widened picture they would stay at the old 4:3
++        // edges as two vertical lines. Anchor them to the real screen edges instead. Only
++        // untextured rects, at least 100 pixels tall, with no extended alignment in use.
++        if ((extAlignment.leftOrigin == G_EX_ORIGIN_NONE) && (extAlignment.rightOrigin == G_EX_ORIGIN_NONE) && (dsdx == 0) && (dtdy == 0)) {
++            const int32_t fbRight = int32_t(colorImage.width) * 4;
++            const bool thinAndTall = ((drawRect.lrx - drawRect.ulx) <= 16) && ((drawRect.lry - drawRect.uly) >= 400);
++            if (thinAndTall && (drawRect.ulx <= 0)) {
++                drawCall.rectLeftOrigin = G_EX_ORIGIN_LEFT;
++                drawCall.rectRightOrigin = G_EX_ORIGIN_LEFT;
++            }
++            else if (thinAndTall && (drawRect.lrx >= fbRight - 4)) {
++                drawCall.rectLeftOrigin = G_EX_ORIGIN_RIGHT;
++                drawCall.rectRightOrigin = G_EX_ORIGIN_RIGHT;
++            }
++        }
++
+         if (flushedState) {
+             state->loadDrawState();
+         }

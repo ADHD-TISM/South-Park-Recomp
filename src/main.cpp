@@ -1,0 +1,818 @@
+// South Park (N64) recompiled: program entry, window, audio, input.
+// Window, audio and startup code follow Zelda64Recomp's main.cpp, without its UI.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cinttypes>
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#define SDL_MAIN_HANDLED
+#include "SDL.h"
+#include "SDL_syswm.h"
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
+#include <shellapi.h>
+#include <io.h>
+#include <timeapi.h>
+#endif
+
+#include "ultramodern/ultra64.h"
+#include "ultramodern/ultramodern.hpp"
+#include "ultramodern/config.hpp"
+#include "librecomp/game.hpp"
+#include "librecomp/overlays.hpp"
+#include "librecomp/rsp.hpp"
+
+#include "sp_game.h"
+#include "sp_render.h"
+#include "sp_settings.h"
+
+#include "../RecompiledFuncs/recomp_overlays.inl"
+
+static const std::string version_string = "0.1.0";
+
+extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
+extern RspUcodeFunc aspMain;
+
+namespace {
+    SDL_Window* window = nullptr;
+    // Gamepads by N64 port. Port 1 also takes the keyboard.
+    std::array<SDL_GameController*, 4> pads{};
+
+    // SP_PORTS=n reports n ports as connected even without gamepads (menu tests).
+    int forced_ports() {
+        static const int count = [] {
+            const char* env = std::getenv("SP_PORTS");
+            return env ? std::atoi(env) : 1;
+        }();
+        return count;
+    }
+    std::filesystem::path rom_path;
+    float main_volume = 1.0f;
+    std::atomic_bool game_start_requested = false;
+
+    void message_box(const char* msg) {
+        fprintf(stderr, "%s\n", msg);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "South Park: Recompiled", msg, nullptr);
+    }
+
+    // Exit codes (listed in recomplauncher.json): 1 = start-up error, 3 = ROM missing or wrong.
+    constexpr int exit_code_rom = 3;
+
+    [[noreturn]] void exit_error(const std::string& msg, int code = EXIT_FAILURE) {
+        if (std::getenv("RECOMPLAUNCHER") != nullptr) {
+            // RecompLauncher shows its own message for the exit code; a box would block it.
+            fprintf(stderr, "%s\n", msg.c_str());
+        }
+        else {
+            message_box(msg.c_str());
+        }
+        std::exit(code);
+    }
+
+    // Without a console or a redirect (the release build has no console window), and always
+    // under RecompLauncher, the log goes to <data>/logs/southpark.log. One older log is kept.
+    void open_log_file(const std::filesystem::path& data_dir) {
+#ifdef _WIN32
+        HANDLE handle = GetStdHandle(STD_ERROR_HANDLE);
+        bool have_stderr = handle != nullptr && handle != INVALID_HANDLE_VALUE && _fileno(stderr) >= 0;
+        if (have_stderr && std::getenv("RECOMPLAUNCHER") == nullptr) {
+            return;
+        }
+        std::error_code ec;
+        std::filesystem::path dir = data_dir / "logs";
+        std::filesystem::create_directories(dir, ec);
+        std::filesystem::path log = dir / "southpark.log";
+        std::filesystem::rename(log, dir / "southpark.prev.log", ec);
+        if (_wfreopen(log.c_str(), L"w", stderr) == nullptr) {
+            return;
+        }
+        setvbuf(stderr, nullptr, _IONBF, 0);
+        if (_wfreopen(L"NUL", L"w", stdout) != nullptr) {
+            _dup2(_fileno(stderr), _fileno(stdout));
+            setvbuf(stdout, nullptr, _IONBF, 0);
+        }
+#else
+        (void)data_dir;
+#endif
+    }
+
+    std::filesystem::path program_dir() {
+#ifdef _WIN32
+        wchar_t buf[MAX_PATH];
+        GetModuleFileNameW(nullptr, buf, MAX_PATH);
+        return std::filesystem::path(buf).parent_path();
+#else
+        return std::filesystem::current_path();
+#endif
+    }
+
+    // ------------------------------------------------------------------ gfx
+    ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
+        SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+        SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+        if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) > 0) {
+            exit_error(std::string("Failed to initialize SDL2: ") + SDL_GetError());
+        }
+        return {};
+    }
+
+    // Prefer an ultrawide 3440x1440 display when one is present (SP_DISPLAY=<index> overrides).
+    int pick_display() {
+        if (const char* env = std::getenv("SP_DISPLAY")) {
+            return std::atoi(env);
+        }
+        int count = SDL_GetNumVideoDisplays();
+        for (int i = 0; i < count; i++) {
+            SDL_Rect bounds;
+            if (SDL_GetDisplayBounds(i, &bounds) == 0 && bounds.w == 3440 && bounds.h == 1440) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::gfx_data_t) {
+        int display = pick_display();
+        // SP_WINDOW="x,y,w,h": position (relative to the chosen display) and size, for test runs
+        // that must not cover another window. Default: 1280x960, centred.
+        int pos_x = SDL_WINDOWPOS_CENTERED_DISPLAY(display);
+        int pos_y = SDL_WINDOWPOS_CENTERED_DISPLAY(display);
+        int width = 1280, height = 960;
+        if (const char* env = std::getenv("SP_WINDOW")) {
+            int x = 0, y = 0, w = 0, h = 0;
+            SDL_Rect bounds{};
+            if (std::sscanf(env, "%d,%d,%d,%d", &x, &y, &w, &h) == 4 && SDL_GetDisplayBounds(display, &bounds) == 0) {
+                pos_x = bounds.x + x;
+                pos_y = bounds.y + y;
+                width = w;
+                height = h;
+            }
+        }
+        // SP_NOACTIVATE: do not take keyboard focus from whatever the user is doing.
+        uint32_t flags = SDL_WINDOW_RESIZABLE;
+        if (std::getenv("SP_NOACTIVATE") != nullptr) {
+            SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
+        }
+        window = SDL_CreateWindow("South Park: Recompiled", pos_x, pos_y, width, height, flags);
+        if (window == nullptr) {
+            exit_error(std::string("Failed to create window: ") + SDL_GetError());
+        }
+        SDL_SysWMinfo wm_info;
+        SDL_VERSION(&wm_info.version);
+        SDL_GetWindowWMInfo(window, &wm_info);
+        return ultramodern::renderer::WindowHandle{ wm_info.info.win.window, GetCurrentThreadId() };
+    }
+
+    ultramodern::renderer::GraphicsConfig make_graphics_config(bool fullscreen);
+    bool fullscreen_now = false;
+
+    void update_gfx(void*) {
+        if (!game_start_requested.exchange(true)) {
+            recomp::start_game(sp::game_id, "");
+        }
+        // Window shape for the widescreen culling hook (sp_widen_cull). 0 = 4:3 picture.
+        if (window != nullptr) {
+            int window_w = 0, window_h = 0;
+            SDL_GetWindowSize(window, &window_w, &window_h);
+            if (window_w > 0 && window_h > 0) {
+                sp::window_aspect.store(sp::settings().aspect == "expand" ? (float)window_w / (float)window_h : 0.0f, std::memory_order_relaxed);
+            }
+        }
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            switch (event.type) {
+            case SDL_QUIT:
+                ultramodern::quit();
+                break;
+            case SDL_KEYDOWN:
+                // F11 or Alt+Enter: toggle fullscreen.
+                if (event.key.repeat == 0 && (event.key.keysym.scancode == SDL_SCANCODE_F11 ||
+                        (event.key.keysym.scancode == SDL_SCANCODE_RETURN && (event.key.keysym.mod & KMOD_ALT)))) {
+                    fullscreen_now = !fullscreen_now;
+                    ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
+                }
+                break;
+            case SDL_CONTROLLERDEVICEADDED:
+                for (auto& pad : pads) {
+                    if (pad == nullptr) {
+                        pad = SDL_GameControllerOpen(event.cdevice.which);
+                        break;
+                    }
+                }
+                break;
+            case SDL_CONTROLLERDEVICEREMOVED:
+                for (auto& pad : pads) {
+                    if (pad != nullptr &&
+                        SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == event.cdevice.which) {
+                        SDL_GameControllerClose(pad);
+                        pad = nullptr;
+                    }
+                }
+                break;
+            default:
+                break;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- audio
+    SDL_AudioCVT audio_convert;
+    SDL_AudioDeviceID audio_device = 0;
+    uint32_t sample_rate = 48000;
+    uint32_t output_sample_rate = 48000;
+    constexpr uint32_t input_channels = 2;
+    uint32_t output_channels = 2;
+    constexpr uint32_t duplicated_input_frames = 4;
+    uint32_t discarded_output_frames;
+    constexpr uint32_t bytes_per_frame = input_channels * sizeof(float);
+
+    void queue_samples(int16_t* audio_data, size_t sample_count) {
+        // SP_AUDIO_DUMP=file: append the game's raw output (s16 stereo, word-swapped pairs,
+        // at the game's rate) for offline checks. See tools/audiocheck.py.
+        static FILE* dump = [] {
+            const char* env = std::getenv("SP_AUDIO_DUMP");
+            return env ? std::fopen(env, "wb") : nullptr;
+        }();
+        if (dump != nullptr) {
+            std::fwrite(audio_data, sizeof(int16_t), sample_count, dump);
+            std::fflush(dump);
+        }
+        static std::vector<float> swap_buffer;
+        static std::array<float, duplicated_input_frames * input_channels> duplicated_sample_buffer;
+
+        size_t resampled_sample_count = sample_count + duplicated_input_frames * input_channels;
+        size_t max_sample_count = std::max(resampled_sample_count, resampled_sample_count * audio_convert.len_mult);
+        if (max_sample_count > swap_buffer.size()) {
+            swap_buffer.resize(max_sample_count);
+        }
+        for (size_t i = 0; i < duplicated_input_frames * input_channels; i++) {
+            swap_buffer[i] = duplicated_sample_buffer[i];
+        }
+        // Samples arrive word-swapped: left and right are exchanged by the endian handling.
+        for (size_t i = 0; i < sample_count; i += input_channels) {
+            swap_buffer[i + 0 + duplicated_input_frames * input_channels] = audio_data[i + 1] * (0.5f / 32768.0f) * main_volume;
+            swap_buffer[i + 1 + duplicated_input_frames * input_channels] = audio_data[i + 0] * (0.5f / 32768.0f) * main_volume;
+        }
+        if (sample_count <= duplicated_input_frames * input_channels) {
+            return;
+        }
+        for (size_t i = 0; i < duplicated_input_frames * input_channels; i++) {
+            duplicated_sample_buffer[i] = swap_buffer[i + sample_count];
+        }
+
+        audio_convert.buf = reinterpret_cast<Uint8*>(swap_buffer.data());
+        audio_convert.len = (int)((sample_count + duplicated_input_frames * input_channels) * sizeof(swap_buffer[0]));
+        if (SDL_ConvertAudio(&audio_convert) < 0) {
+            throw std::runtime_error("Error using SDL audio converter");
+        }
+
+        uint64_t cur_queued_microseconds = uint64_t(SDL_GetQueuedAudioSize(audio_device)) / bytes_per_frame * 1000000 / sample_rate;
+        uint32_t num_bytes_to_queue = audio_convert.len_cvt - output_channels * discarded_output_frames * sizeof(swap_buffer[0]);
+        float* samples_to_queue = swap_buffer.data() + output_channels * discarded_output_frames / 2;
+
+        // Skip samples when too much audio is queued, so latency does not build up.
+        uint32_t skip_factor = (uint32_t)(cur_queued_microseconds / 100000);
+        if (skip_factor != 0) {
+            uint32_t skip_ratio = 1 << skip_factor;
+            num_bytes_to_queue /= skip_ratio;
+            for (size_t i = 0; i < num_bytes_to_queue / (output_channels * sizeof(swap_buffer[0])); i++) {
+                samples_to_queue[2 * i + 0] = samples_to_queue[2 * skip_ratio * i + 0];
+                samples_to_queue[2 * i + 1] = samples_to_queue[2 * skip_ratio * i + 1];
+            }
+        }
+        SDL_QueueAudio(audio_device, samples_to_queue, num_bytes_to_queue);
+    }
+
+    size_t get_frames_remaining() {
+        constexpr float buffer_offset_frames = 1.0f;
+        uint64_t buffered_byte_count = SDL_GetQueuedAudioSize(audio_device);
+        buffered_byte_count = buffered_byte_count * 2 * sample_rate / output_sample_rate / output_channels;
+        uint32_t frames_per_vi = (sample_rate / 60);
+        if (buffered_byte_count > (buffer_offset_frames * bytes_per_frame * frames_per_vi)) {
+            buffered_byte_count -= (uint64_t)(buffer_offset_frames * bytes_per_frame * frames_per_vi);
+        }
+        else {
+            buffered_byte_count = 0;
+        }
+        return static_cast<uint32_t>(buffered_byte_count / bytes_per_frame);
+    }
+
+    void update_audio_converter() {
+        if (SDL_BuildAudioCVT(&audio_convert, AUDIO_F32, input_channels, sample_rate, AUDIO_F32, output_channels, output_sample_rate) < 0) {
+            throw std::runtime_error("Error creating SDL audio converter");
+        }
+        discarded_output_frames = duplicated_input_frames * output_sample_rate / sample_rate;
+    }
+
+    void set_frequency(uint32_t freq) {
+        sample_rate = freq;
+        update_audio_converter();
+    }
+
+    void reset_audio(uint32_t output_freq) {
+        SDL_AudioSpec spec_desired{};
+        spec_desired.freq = (int)output_freq;
+        spec_desired.format = AUDIO_F32;
+        spec_desired.channels = (Uint8)output_channels;
+        spec_desired.samples = 0x100;
+        audio_device = SDL_OpenAudioDevice(nullptr, false, &spec_desired, nullptr, 0);
+        if (audio_device == 0) {
+            exit_error(std::string("SDL error opening audio device: ") + SDL_GetError());
+        }
+        SDL_PauseAudioDevice(audio_device, 0);
+        output_sample_rate = output_freq;
+        update_audio_converter();
+    }
+
+    // ---------------------------------------------------------------- input
+    // N64 button bits.
+    enum : uint16_t {
+        BTN_A = 0x8000, BTN_B = 0x4000, BTN_Z = 0x2000, BTN_START = 0x1000,
+        BTN_DU = 0x0800, BTN_DD = 0x0400, BTN_DL = 0x0200, BTN_DR = 0x0100,
+        BTN_L = 0x0020, BTN_R = 0x0010,
+        BTN_CU = 0x0008, BTN_CD = 0x0004, BTN_CL = 0x0002, BTN_CR = 0x0001,
+    };
+
+    void poll_input() {}
+
+    // Scripted input for test runs. SP_PAD_SCRIPT is a list of "ms:state" steps separated
+    // by ';'. A state is button names joined by '+', or '-' for nothing held. Names:
+    // A B Z START L R CU CD CL CR DU DD DL DR UP DOWN LEFT RIGHT (the last four move the stick).
+    // Example: SP_PAD_SCRIPT="12000:START;12200:-;15000:DOWN;15200:-;16000:A;16200:-"
+    // Times count from the first controller read. Pair every press with a release.
+    struct PadStep {
+        uint32_t ms;
+        uint16_t buttons;
+        float x, y;
+    };
+
+    std::vector<PadStep> parse_pad_script(const char* text) {
+        static const struct { const char* name; uint16_t bit; float x, y; } names[] = {
+            { "A", BTN_A, 0, 0 }, { "B", BTN_B, 0, 0 }, { "Z", BTN_Z, 0, 0 }, { "START", BTN_START, 0, 0 },
+            { "L", BTN_L, 0, 0 }, { "R", BTN_R, 0, 0 },
+            { "CU", BTN_CU, 0, 0 }, { "CD", BTN_CD, 0, 0 }, { "CL", BTN_CL, 0, 0 }, { "CR", BTN_CR, 0, 0 },
+            { "DU", BTN_DU, 0, 0 }, { "DD", BTN_DD, 0, 0 }, { "DL", BTN_DL, 0, 0 }, { "DR", BTN_DR, 0, 0 },
+            { "UP", 0, 0, 1 }, { "DOWN", 0, 0, -1 }, { "LEFT", 0, -1, 0 }, { "RIGHT", 0, 1, 0 },
+        };
+        std::vector<PadStep> steps;
+        std::string all = text;
+        size_t pos = 0;
+        while (pos < all.size()) {
+            size_t end = all.find(';', pos);
+            if (end == std::string::npos) {
+                end = all.size();
+            }
+            std::string step = all.substr(pos, end - pos);
+            pos = end + 1;
+            size_t colon = step.find(':');
+            if (colon == std::string::npos) {
+                continue;
+            }
+            PadStep out{ (uint32_t)std::strtoul(step.c_str(), nullptr, 10), 0, 0.0f, 0.0f };
+            std::string state = step.substr(colon + 1);
+            size_t name_pos = 0;
+            while (name_pos < state.size()) {
+                size_t plus = state.find('+', name_pos);
+                if (plus == std::string::npos) {
+                    plus = state.size();
+                }
+                std::string name = state.substr(name_pos, plus - name_pos);
+                name_pos = plus + 1;
+                for (const auto& entry : names) {
+                    if (name == entry.name) {
+                        out.buttons |= entry.bit;
+                        out.x += entry.x;
+                        out.y += entry.y;
+                    }
+                }
+            }
+            steps.push_back(out);
+        }
+        return steps;
+    }
+
+    void apply_pad_script(uint16_t& buttons, float& x, float& y) {
+        static const std::vector<PadStep> steps = [] {
+            const char* env = std::getenv("SP_PAD_SCRIPT");
+            return env ? parse_pad_script(env) : std::vector<PadStep>{};
+        }();
+        if (steps.empty()) {
+            return;
+        }
+        static const uint32_t start = SDL_GetTicks();
+        uint32_t now = SDL_GetTicks() - start;
+        const PadStep* current = nullptr;
+        for (const auto& step : steps) {
+            if (step.ms <= now) {
+                current = &step;
+            }
+        }
+        static const PadStep* logged = nullptr;
+        if (current != logged) {
+            logged = current;
+            fprintf(stderr, "[sp] pad script at %u ms: buttons %04X\n", now, current ? current->buttons : 0);
+        }
+        if (current != nullptr) {
+            buttons |= current->buttons;
+            x += current->x;
+            y += current->y;
+        }
+    }
+
+    bool get_input(int controller_num, uint16_t* buttons, float* x, float* y) {
+        if (controller_num < 0 || controller_num > 3) {
+            return false;
+        }
+        static const bool no_pads = std::getenv("SP_NOPAD") != nullptr;
+        SDL_GameController* controller = no_pads ? nullptr : pads[controller_num];
+        if (controller_num != 0 && controller == nullptr && controller_num >= forced_ports()) {
+            return false;
+        }
+        uint16_t b = 0;
+        float fx = 0.0f, fy = 0.0f;
+
+        const Uint8* keys = SDL_GetKeyboardState(nullptr);
+        if (controller_num == 0 && window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {
+            if (keys[SDL_SCANCODE_X]) b |= BTN_A;
+            if (keys[SDL_SCANCODE_C]) b |= BTN_B;
+            if (keys[SDL_SCANCODE_Z] || keys[SDL_SCANCODE_SPACE]) b |= BTN_Z;
+            if (keys[SDL_SCANCODE_RETURN]) b |= BTN_START;
+            if (keys[SDL_SCANCODE_Q]) b |= BTN_L;
+            if (keys[SDL_SCANCODE_E]) b |= BTN_R;
+            if (keys[SDL_SCANCODE_I]) b |= BTN_CU;
+            if (keys[SDL_SCANCODE_K]) b |= BTN_CD;
+            if (keys[SDL_SCANCODE_J]) b |= BTN_CL;
+            if (keys[SDL_SCANCODE_L]) b |= BTN_CR;
+            if (keys[SDL_SCANCODE_T]) b |= BTN_DU;
+            if (keys[SDL_SCANCODE_G]) b |= BTN_DD;
+            if (keys[SDL_SCANCODE_F]) b |= BTN_DL;
+            if (keys[SDL_SCANCODE_H]) b |= BTN_DR;
+            if (keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_A]) fx -= 1.0f;
+            if (keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_D]) fx += 1.0f;
+            if (keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_W]) fy += 1.0f;
+            if (keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_S]) fy -= 1.0f;
+        }
+
+        if (controller != nullptr) {
+            auto btn = [controller](SDL_GameControllerButton which) { return SDL_GameControllerGetButton(controller, which) != 0; };
+            auto axis = [controller](SDL_GameControllerAxis which) { return SDL_GameControllerGetAxis(controller, which) / 32767.0f; };
+            if (btn(SDL_CONTROLLER_BUTTON_A)) b |= BTN_A;
+            if (btn(SDL_CONTROLLER_BUTTON_X)) b |= BTN_B;
+            if (btn(SDL_CONTROLLER_BUTTON_START)) b |= BTN_START;
+            if (btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) b |= BTN_L;
+            if (btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) b |= BTN_R;
+            if (btn(SDL_CONTROLLER_BUTTON_DPAD_UP)) b |= BTN_DU;
+            if (btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) b |= BTN_DD;
+            if (btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) b |= BTN_DL;
+            if (btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) b |= BTN_DR;
+            if (axis(SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 0.3f || axis(SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 0.3f) b |= BTN_Z;
+            // The game moves with the C buttons and aims with the analog stick (Turok style).
+            // On a twin-stick pad that means: left stick = C buttons, right stick = analog.
+            // SP_STICKS=n64 gives the plain layout (left stick = analog, right stick = C).
+            static const bool plain_layout = sp::settings().sticks == "n64";
+            float lx = axis(SDL_CONTROLLER_AXIS_LEFTX), ly = axis(SDL_CONTROLLER_AXIS_LEFTY);
+            float rx = axis(SDL_CONTROLLER_AXIS_RIGHTX), ry = axis(SDL_CONTROLLER_AXIS_RIGHTY);
+            float cx = plain_layout ? rx : lx, cy = plain_layout ? ry : ly;
+            float ax = plain_layout ? lx : rx, ay = plain_layout ? ly : ry;
+            if (cy < -0.5f) b |= BTN_CU;
+            if (cy > 0.5f) b |= BTN_CD;
+            if (cx < -0.5f) b |= BTN_CL;
+            if (cx > 0.5f) b |= BTN_CR;
+            if (ax * ax + ay * ay > 0.15f * 0.15f) {
+                fx += ax;
+                fy -= ay;
+            }
+        }
+
+        if (controller_num == 0) {
+            apply_pad_script(b, fx, fy);
+        }
+
+        // invert_look: flip the aim stick's up and down, in gameplay only. The stick also
+        // moves menu cursors, so menus must stay as they are. The game keeps a "menu is
+        // open" word at 0x800CC4C0: 0 in gameplay, 1 in every menu and on the pause screen.
+        if (sp::settings().invert_look && sp::rdram_base != nullptr) {
+            uint32_t menu_open;
+            std::memcpy(&menu_open, sp::rdram_base + 0x000CC4C0, sizeof(menu_open));
+            if (menu_open == 0) {
+                fy = -fy;
+            }
+        }
+
+        // SP_CHEATS=hex (test aid): unlock cheats without the Enter Cheat dial. The game keeps
+        // the unlocked cheat bits in the word at 0x800CD224 (table at 0x800BD958; 1FF = master).
+        static const uint32_t cheat_bits = [] {
+            const char* env = std::getenv("SP_CHEATS");
+            return env != nullptr ? (uint32_t)std::strtoul(env, nullptr, 16) : 0u;
+        }();
+        if (cheat_bits != 0 && sp::rdram_base != nullptr) {
+            uint32_t unlocked;
+            std::memcpy(&unlocked, sp::rdram_base + 0x000CD224, sizeof(unlocked));
+            unlocked |= cheat_bits;
+            std::memcpy(sp::rdram_base + 0x000CD224, &unlocked, sizeof(unlocked));
+        }
+        // SP_CHEATS_ON=hex: also switch cheats on (word at 0x800CD220, same bits; 80 = level
+        // select in the pause menu, 1 = invincibility). Do not set 100: it rolls the credits.
+        static const uint32_t cheat_on_bits = [] {
+            const char* env = std::getenv("SP_CHEATS_ON");
+            return env != nullptr ? (uint32_t)std::strtoul(env, nullptr, 16) : 0u;
+        }();
+        if (cheat_on_bits != 0 && sp::rdram_base != nullptr) {
+            uint32_t active;
+            std::memcpy(&active, sp::rdram_base + 0x000CD220, sizeof(active));
+            active |= cheat_on_bits;
+            std::memcpy(sp::rdram_base + 0x000CD220, &active, sizeof(active));
+        }
+
+        // Test aid. SP_POKE="ms:addr:size:value;..." writes game memory once at the given
+        // time (ms from the first controller read; addr and value in hex, size 1, 2 or 4).
+        // Example: SP_POKE="150000:800CD344:4:E;150000:800CD348:2:2" asks for game mode 14,
+        // the level complete screen.
+        struct Poke { uint32_t ms, addr, size, value; bool done; };
+        static std::vector<Poke> pokes = [] {
+            std::vector<Poke> out;
+            const char* env = std::getenv("SP_POKE");
+            std::string all = env != nullptr ? env : "";
+            size_t pos = 0;
+            while (pos < all.size()) {
+                size_t end = all.find(';', pos);
+                if (end == std::string::npos) {
+                    end = all.size();
+                }
+                Poke poke{};
+                if (sscanf(all.substr(pos, end - pos).c_str(), "%u:%x:%u:%x", &poke.ms, &poke.addr, &poke.size, &poke.value) == 4) {
+                    out.push_back(poke);
+                }
+                pos = end + 1;
+            }
+            return out;
+        }();
+        if (controller_num == 0 && !pokes.empty() && sp::rdram_base != nullptr) {
+            static const uint32_t poke_start = SDL_GetTicks();
+            uint32_t now = SDL_GetTicks() - poke_start;
+            for (Poke& poke : pokes) {
+                uint32_t offset = poke.addr & 0x00FFFFFF;
+                if (poke.done || poke.ms > now || offset >= 0x00800000) {
+                    continue;
+                }
+                poke.done = true;
+                if (poke.size == 4) {
+                    std::memcpy(sp::rdram_base + offset, &poke.value, 4);
+                }
+                else if (poke.size == 2) {
+                    uint16_t half = (uint16_t)poke.value;
+                    std::memcpy(sp::rdram_base + (offset ^ 2), &half, 2);
+                }
+                else {
+                    sp::rdram_base[offset ^ 3] = (uint8_t)poke.value;
+                }
+                fprintf(stderr, "[sp] poke at %u ms: %08X = %X (size %u)\n", now, poke.addr, poke.value, poke.size);
+            }
+        }
+
+        *buttons = b;
+        *x = std::max(-1.0f, std::min(1.0f, fx));
+        *y = std::max(-1.0f, std::min(1.0f, fy));
+        return true;
+    }
+
+    void set_rumble(int controller_num, bool rumble) {
+        if (controller_num >= 0 && controller_num < 4 && pads[controller_num] != nullptr) {
+            SDL_GameControllerRumble(pads[controller_num], 0, rumble ? 0xFFFF : 0, 2000);
+        }
+    }
+
+    ultramodern::input::connected_device_info_t get_connected_device_info(int controller_num) {
+        if (controller_num == 0 || (controller_num > 0 && controller_num < 4 && (pads[controller_num] != nullptr || controller_num < forced_ports()))) {
+            return { ultramodern::input::Device::Controller, ultramodern::input::Pak::RumblePak };
+        }
+        return { ultramodern::input::Device::None, ultramodern::input::Pak::None };
+    }
+
+    // ------------------------------------------------------------------ rsp
+    RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
+        switch (task->t.type) {
+        case M_AUDTASK: {
+            static int aud_log = std::getenv("SP_TRACE") ? 5 : 0;
+            if (aud_log > 0) {
+                aud_log--;
+                fprintf(stderr, "[sp] audio task\n");
+            }
+            return aspMain;
+        }
+        default:
+            fprintf(stderr, "Unknown RSP task type: %" PRIu32 "\n", task->t.type);
+            return nullptr;
+        }
+    }
+
+    // Graphics configuration from the player settings.
+    ultramodern::renderer::GraphicsConfig make_graphics_config(bool fullscreen) {
+        using namespace ultramodern::renderer;
+        const sp::Settings& set = sp::settings();
+        GraphicsConfig config{};
+        config.developer_mode = std::getenv("SP_RT64_DEV") != nullptr;
+        config.res_option = set.resolution == "1x" ? Resolution::Original : set.resolution == "2x" ? Resolution::Original2x : Resolution::Auto;
+        config.wm_option = fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
+        config.hr_option = set.aspect == "expand" ? HUDRatioMode::Full : HUDRatioMode::Original;
+        config.api_option = set.api == "d3d12" ? GraphicsApi::D3D12 : set.api == "vulkan" ? GraphicsApi::Vulkan : GraphicsApi::Auto;
+        config.ar_option = set.aspect == "expand" ? AspectRatio::Expand : AspectRatio::Original;
+        config.msaa_option = set.msaa == 8 ? Antialiasing::MSAA8X : set.msaa == 4 ? Antialiasing::MSAA4X : set.msaa == 2 ? Antialiasing::MSAA2X : Antialiasing::None;
+        config.rr_option = set.framerate == "display" ? RefreshRate::Display : RefreshRate::Original;
+        config.hpfb_option = HighPrecisionFramebuffer::Auto;
+        config.rr_manual_value = 60;
+        config.ds_option = 1;
+        return config;
+    }
+
+    void register_overlays() {
+        recomp::overlays::overlay_section_table_data_t sections{
+            .code_sections = section_table,
+            .num_code_sections = ARRLEN(section_table),
+            .total_num_sections = num_sections,
+        };
+        recomp::overlays::overlays_by_index_t overlays{
+            .table = overlay_sections_by_index,
+            .len = ARRLEN(overlay_sections_by_index),
+        };
+        recomp::overlays::register_overlays(sections, overlays);
+    }
+
+    std::filesystem::path find_rom(const std::filesystem::path& exe_dir) {
+        const char* name = "South Park (USA).z64";
+        std::error_code ec;
+        std::vector<std::filesystem::path> dirs{ std::filesystem::current_path(ec), exe_dir, exe_dir.parent_path(), exe_dir.parent_path().parent_path() };
+        for (const auto& dir : dirs) {
+            if (!dir.empty() && std::filesystem::exists(dir / name, ec)) {
+                return dir / name;
+            }
+        }
+        return {};
+    }
+}
+
+int main(int argc, char** argv) {
+    sp::install_crash_handler();
+    setvbuf(stderr, nullptr, _IONBF, 0);
+    setvbuf(stdout, nullptr, _IONBF, 0);
+
+    recomp::Version project_version{};
+    recomp::Version::from_string(version_string, project_version);
+
+    std::filesystem::path exe_dir = program_dir();
+
+    std::vector<std::string> setting_overrides;
+    std::filesystem::path data_arg;
+#ifdef _WIN32
+    // Paths come from the wide command line, so names outside the ANSI code page work.
+    int wide_count = 0;
+    wchar_t** wide_args = CommandLineToArgvW(GetCommandLineW(), &wide_count);
+    auto path_arg = [&](int i) { return (wide_args != nullptr && wide_count == argc) ? std::filesystem::path(wide_args[i]) : std::filesystem::path(argv[i]); };
+#else
+    auto path_arg = [&](int i) { return std::filesystem::path(argv[i]); };
+#endif
+    for (int i = 1; i < argc; i++) {
+        if (std::strcmp(argv[i], "--rom") == 0 && i + 1 < argc) {
+            rom_path = path_arg(++i);
+        }
+        else if (std::strcmp(argv[i], "--data") == 0 && i + 1 < argc) {
+            data_arg = path_arg(++i);
+        }
+        else if (std::strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
+            setting_overrides.push_back(std::string("volume=") + argv[++i]);
+        }
+        else if (std::strcmp(argv[i], "--set") == 0 && i + 1 < argc) {
+            setting_overrides.push_back(argv[++i]);
+        }
+    }
+    if (const char* env = std::getenv("SP_VOLUME")) {
+        setting_overrides.push_back(std::string("volume=") + env);
+    }
+    if (const char* env = std::getenv("SP_STICKS")) {
+        setting_overrides.push_back(std::string("sticks=") + env);
+    }
+    if (rom_path.empty()) {
+        rom_path = find_rom(exe_dir);
+    }
+
+#ifdef _WIN32
+    timeBeginPeriod(1);
+    SetConsoleOutputCP(CP_UTF8);
+    // Force wasapi, as Zelda64Recomp does: directsound has sample queueing trouble.
+    SDL_setenv("SDL_AUDIODRIVER", "wasapi", true);
+#endif
+
+    SDL_InitSubSystem(SDL_INIT_AUDIO);
+    reset_audio(48000);
+
+    // Settings, saves, logs and the runtime's copy of the ROM live in one data folder:
+    // --data <dir>, else RECOMPLAUNCHER_DATA (set by RecompLauncher), else userdata beside the program.
+    std::filesystem::path data_dir = exe_dir / "userdata";
+    if (!data_arg.empty()) {
+        data_dir = data_arg;
+    }
+#ifdef _WIN32
+    else if (const wchar_t* env = _wgetenv(L"RECOMPLAUNCHER_DATA"); env != nullptr && *env != 0) {
+        data_dir = env;
+    }
+#endif
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(data_dir, ec);
+        if (ec) {
+            exit_error("Could not create the data folder: " + data_dir.string());
+        }
+    }
+    open_log_file(data_dir);
+    fprintf(stderr, "[sp] South Park: Recompiled %s, data folder %s\n", version_string.c_str(), data_dir.string().c_str());
+    recomp::register_config_path(data_dir);
+
+    // Settings: file first, then command line and environment overrides.
+    {
+        std::string error;
+        if (!sp::load_settings(data_dir, error)) {
+            fprintf(stderr, "[sp] %s\n", error.c_str());
+        }
+        for (const std::string& assignment : setting_overrides) {
+            if (!sp::apply_setting(assignment, error)) {
+                exit_error(error);
+            }
+        }
+        // RecompLauncher's Big Picture mode: start fullscreen unless the command line says otherwise.
+        bool fullscreen_given = std::any_of(setting_overrides.begin(), setting_overrides.end(),
+            [](const std::string& s) { return s.rfind("fullscreen", 0) == 0; });
+        const char* mode = std::getenv("RECOMPLAUNCHER_MODE");
+        if (!fullscreen_given && mode != nullptr && std::strcmp(mode, "bigpicture") == 0) {
+            sp::settings().fullscreen = true;
+        }
+        main_volume = sp::settings().volume / 100.0f;
+    }
+
+    recomp::GameEntry game{};
+    game.rom_hash = sp::rom_hash;
+    game.internal_name = "South Park";
+    game.display_name = "South Park";
+    game.game_id = sp::game_id;
+    game.mod_game_id = "";
+    game.save_type = recomp::SaveType::AllowAll;
+    game.is_enabled = true;
+    // Load address of the boot image. The code itself runs from the TLB view at 0x00200400.
+    game.entrypoint_address = (gpr)(int32_t)0x80000400u;
+    game.entrypoint = recomp_entrypoint;
+    game.thread_create_callback = sp::enable_fr_mode;
+    game.on_init_callback = sp::enable_fr_mode;
+    recomp::register_game(game);
+
+    register_overlays();
+
+    // The runtime keeps a checked copy of the ROM in the config folder. Use it when it is
+    // there, so a start does not re-read, re-hash and re-write 16 MB.
+    recomp::check_all_stored_roms();
+    if (!recomp::is_rom_valid(sp::game_id)) {
+        if (rom_path.empty()) {
+            exit_error("ROM not found. Put \"South Park (USA).z64\" beside the program or pass --rom <path>.", exit_code_rom);
+        }
+        switch (recomp::select_rom(rom_path, sp::game_id)) {
+        case recomp::RomValidationError::Good:
+            break;
+        case recomp::RomValidationError::FailedToOpen:
+            exit_error("Could not open the ROM file: " + rom_path.string(), exit_code_rom);
+        default:
+            exit_error("Wrong ROM. This program needs South Park (USA), SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC.", exit_code_rom);
+        }
+    }
+
+    fullscreen_now = sp::settings().fullscreen;
+    ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
+
+    recomp::Configuration cfg{};
+    cfg.argc = 0;
+    cfg.argv = nullptr;
+    cfg.project_version = project_version;
+    cfg.window_handle = {};
+    cfg.rsp_callbacks = { .get_rsp_microcode = get_rsp_microcode };
+    cfg.renderer_callbacks = { .create_render_context = sp::renderer::create_render_context };
+    cfg.audio_callbacks = { .queue_samples = queue_samples, .get_frames_remaining = get_frames_remaining, .set_frequency = set_frequency };
+    cfg.input_callbacks = { .poll_input = poll_input, .get_input = get_input, .set_rumble = set_rumble, .get_connected_device_info = get_connected_device_info };
+    cfg.gfx_callbacks = { .create_gfx = create_gfx, .create_window = create_window, .update_gfx = update_gfx };
+    cfg.events_callbacks = { .vi_callback = sp::audio_vi_tick, .gfx_init_callback = nullptr };
+    cfg.error_handling_callbacks = { .message_box = message_box };
+    cfg.threads_callbacks = { .get_game_thread_name = nullptr };
+
+    recomp::start(cfg);
+
+#ifdef _WIN32
+    timeEndPeriod(1);
+#endif
+    return EXIT_SUCCESS;
+}

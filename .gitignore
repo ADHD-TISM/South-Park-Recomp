@@ -1,0 +1,24 @@
+# Game data and everything produced from it: never commit.
+*.z64
+*.n64
+*.v64
+*.mpk
+RecompiledFuncs/
+rsp/
+symbols.toml
+functions.txt
+southpark.us.toml
+
+# Libraries (cloned at the commits in NOTES.md, patched from patches/).
+lib/
+
+# Build and test output.
+build/
+dist/
+shots/
+tools/bin/
+*.log
+__pycache__/
+
+# Local notes.
+VIRUSTOTAL.md

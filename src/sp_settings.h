@@ -1,0 +1,33 @@
+#ifndef SP_SETTINGS_H
+#define SP_SETTINGS_H
+
+#include <filesystem>
+#include <string>
+
+// Player settings. Read from <config dir>/settings.cfg ("key = value" lines),
+// then overridden by "--set key=value" on the command line (not written back).
+// The file is created with defaults and comments when it is missing.
+namespace sp {
+    struct Settings {
+        int volume = 100;                  // 0..100
+        bool fullscreen = false;
+        int msaa = 2;                      // 0, 2, 4, 8
+        std::string resolution = "auto";   // auto (match window), 1x, 2x
+        std::string aspect = "original";   // original (4:3), expand (fill the window)
+        std::string framerate = "original"; // original (30), display (interpolate to the monitor)
+        std::string sticks = "twin";       // twin (left = move, right = aim), n64 (left = analog)
+        bool invert_look = false;          // false: push up to look down (original). true: push up to look up
+        std::string api = "auto";          // auto, d3d12, vulkan
+    };
+
+    Settings& settings();
+
+    // Load the file (creating it if missing). Returns false if a key or value was not understood;
+    // `error` then names it. Unknown keys do not stop the load.
+    bool load_settings(const std::filesystem::path& config_dir, std::string& error);
+
+    // Apply one "key=value". Returns false and fills `error` on a bad key or value.
+    bool apply_setting(const std::string& assignment, std::string& error);
+}
+
+#endif

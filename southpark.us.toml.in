@@ -1,0 +1,45 @@
+# N64Recomp config for South Park (USA), NDTE, SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC.
+# Generated from southpark.us.toml.in by tools/mksyms.py. Edit the .in file and names.txt.
+
+[input]
+entrypoint = 0x00200400
+output_func_path = "RecompiledFuncs"
+symbols_file_path = "symbols.toml"
+rom_file_path = "South Park (USA).z64"
+# sp_natives.h declares the ignored functions that game code still calls.
+# It is generated into RecompiledFuncs/ by tools/mksyms.py.
+recomp_include = "#include \"recomp.h\"\n#include \"sp_natives.h\"\n#include \"sp_hooks.h\""
+
+[patches]
+stubs = [
+@STUBS@
+]
+
+ignored = [
+@IGNORED@
+]
+
+# Fill a demand-paged ROM region when the VM thread has assigned its address.
+# 0x00290A2C is the instruction after the reply (the address) is loaded into $v0.
+[[patches.hook]]
+func = "func_00290978"
+before_vram = 0x00290A2C
+text = "sp_vm_region_mapped(rdram, ctx);"
+
+[[patches.hook]]            # widescreen: culling frustum follows the window shape
+func = "func_0025B68C"
+before_vram = 0x0025C160
+text = "sp_widen_cull(ctx);"
+
+# Debug hooks. sp_debug3 prints the first 40 calls per label and keeps the last 600
+# events in a ring that the SP_DUMP_AT dump prints. Cheap enough to leave in.
+
+[[patches.hook]]            # message received by the scheduler
+func = "func_00258D38"
+before_vram = 0x00258D88
+text = 'sp_debug3("sched msg", ctx->r3, 0, 0);'
+
+[[patches.hook]]            # message received by the main loop
+func = "func_00207044"
+before_vram = 0x002073B8
+text = 'sp_debug3("main msg type", MEM_H(0, MEM_W(0x18, ctx->r29)), 0, 0);'

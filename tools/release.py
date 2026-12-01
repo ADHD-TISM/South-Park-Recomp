@@ -1,0 +1,89 @@
+# Pack the release zips. Run through tools/release.sh from the project folder.
+import hashlib
+import json
+import os
+import re
+import sys
+import zipfile
+
+NAME = 'SouthParkRecompiled'
+
+
+def fail(text):
+    print('release: ' + text)
+    sys.exit(1)
+
+
+def add(zf, source, name):
+    # Fixed time stamp and attributes: the same input gives the same zip.
+    info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = 0o644 << 16
+    with open(source, 'rb') as f:
+        zf.writestr(info, f.read(), compresslevel=9)
+
+
+def main():
+    text = open('src/main.cpp', encoding='utf-8').read()
+    match = re.search(r'version_string = "([0-9.]+)"', text)
+    if not match:
+        fail('version_string not found in src/main.cpp')
+    version = 'v' + match.group(1)
+
+    json.load(open('recomplauncher.json', encoding='utf-8'))    # must parse
+
+    exe = 'build/%s.exe' % NAME
+    if not os.path.exists(exe):
+        fail(exe + ' is missing: build first')
+    newest = max(os.path.getmtime(os.path.join('src', n)) for n in os.listdir('src'))
+    if os.path.getmtime(exe) < newest:
+        fail('the program is older than src/: build first')
+    data = open(exe, 'rb').read()
+    home = os.path.expanduser('~').replace('\\', '/').encode()
+    if home in data or home.replace(b'/', b'\\') in data:
+        fail('the program holds the path of this PC user folder')
+
+    files = [
+        (exe, NAME + '.exe'),
+        ('build/SDL2.dll', 'SDL2.dll'),
+        ('build/dxcompiler.dll', 'dxcompiler.dll'),
+        ('build/dxil.dll', 'dxil.dll'),
+        ('recomplauncher.json', 'recomplauncher.json'),
+        ('release/README.txt', 'README.txt'),
+        ('lib/N64ModernRuntime/COPYING', 'licenses/GPL-3.0.txt'),
+        ('lib/N64Recomp/LICENSE', 'licenses/N64Recomp-MIT.txt'),
+        ('lib/rt64/LICENSE', 'licenses/RT64-MIT.txt'),
+        ('lib/rt64/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3/COPYING.txt', 'licenses/SDL2-zlib.txt'),
+    ]
+    os.makedirs('dist', exist_ok=True)
+    out = 'dist/%s-%s-Windows-x64.zip' % (NAME, version)
+    with zipfile.ZipFile(out, 'w') as zf:
+        for source, name in files:
+            add(zf, source, name)
+
+    # Own source only: no ROM, no generated game code, no libraries (their commits are in NOTES.md).
+    source_files = ['CMakeLists.txt', 'build.bat', 'regen.sh', 'run.sh', 'NOTES.md', 'README.md', '.gitignore',
+                    'names.txt', 'southpark.us.toml.in', 'aspMain.us.toml', 'recomplauncher.json',
+                    'release/README.txt']
+    for folder in ('src', 'tools', 'patches'):
+        for base, dirs, names in os.walk(folder):
+            dirs[:] = sorted(d for d in dirs if d not in ('bin', '__pycache__'))
+            for n in sorted(names):
+                source_files.append(os.path.join(base, n).replace('\\', '/'))
+    src_out = 'dist/%s-%s-source.zip' % (NAME, version)
+    with zipfile.ZipFile(src_out, 'w') as zf:
+        for source in source_files:
+            if source.lower().endswith(('.z64', '.n64', '.v64', '.mpk', '.exe', '.pdb')):
+                fail('refusing to pack ' + source)
+            text = open(source, 'rb').read()
+            if home in text or home.replace(b'/', b'\\') in text:
+                fail(source + ' holds the path of this PC user folder')
+            add(zf, source, '%s-%s-source/%s' % (NAME, version, source))
+        add(zf, 'lib/N64ModernRuntime/COPYING', '%s-%s-source/LICENSE' % (NAME, version))
+
+    for path in (out, src_out):
+        digest = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+        print('%s  %d bytes  sha256 %s' % (path, os.path.getsize(path), digest))
+
+
+main()

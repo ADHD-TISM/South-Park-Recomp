@@ -1,0 +1,54 @@
+# South Park: Recompiled
+
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
+Static recompilation of South Park (Nintendo 64, USA, game code NDTE) for Windows 10 or later, 64-bit.
+
+The game's MIPS code is translated to C ahead of time with [N64Recomp](https://github.com/N64Recomp/N64Recomp) and
+linked against [N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime) and the
+[RT64](https://github.com/rt64/rt64) renderer. No game code or assets are stored here: the recompiled code
+(`RecompiledFuncs/`, `rsp/aspMain.cpp`) and the symbol lists are produced from your own ROM and are not in the
+repository. The repository does carry a few game-specific numbers: function addresses and names (`names.txt`), hook
+addresses and memory addresses in the runtime and tools. You need your own copy of the game. This project is not
+affiliated with or endorsed by Comedy Central, Acclaim, Iguana Entertainment or Nintendo; South Park is a trademark
+of Comedy Central.
+
+Early work in progress. Checked by scripted runs: boot to Story Mode, all 20 levels load and run, a 2-player match,
+saving to and loading from the Controller Pak. Not yet checked: a full play-through by hand.
+
+## How to play
+
+1. You need your own ROM of the USA release: South Park (USA), game code NDTE, as a `.z64`, `.n64` or `.v64` file
+   (as a `.z64`: SHA-1 `42D7350D1F9040C5546F481C4D650B99A23AADBC`). Zipped ROMs do not work: unzip first.
+2. In RecompLauncher: add the game, pick your ROM on its setup screen, and press Play. Settings show on the game's page.
+3. Without RecompLauncher: unzip a release, put the ROM beside `SouthParkRecompiled.exe` as `South Park (USA).z64`
+   (or pass `--rom <path>`), and start the program.
+
+Controls, saving, settings and the data folder are described in [release/README.txt](release/README.txt), which ships
+in every release.
+
+## Features
+
+- Widescreen (`aspect = expand`): a wider 3D view, with the HUD and menus kept in the 4:3 centre.
+- Render resolution that follows the window, 2x to 8x anti-aliasing.
+- Up to 4 gamepads, twin-stick layout (left stick moves, right stick aims) or the N64 layout, optional inverted look.
+- Controller Pak saves in a standard 32 KB pak file.
+- A `recomplauncher.json` for one-click setup in [RecompLauncher](https://recomplauncher.com).
+
+## Build
+
+Windows only so far. `NOTES.md` is the working log: toolchain, library commits, memory layout, every fix and every
+test command.
+
+1. Clone N64Recomp, N64ModernRuntime, rt64 and n64sym into `lib/` at the commits listed under "Toolchain" in
+   `NOTES.md`, and apply the patches in `patches/`.
+2. Put `South Park (USA).z64` in the project folder.
+3. `./regen.sh` writes the symbol lists and `RecompiledFuncs/` from the ROM. RSPRecomp with `aspMain.us.toml` writes
+   the audio microcode (`rsp/aspMain.cpp`).
+4. `build.bat SouthParkRecompiled` builds the game (clang in cl mode, MSVC Build Tools, Ninja).
+5. `tools/release.sh` packs the release zips into `dist/`; `tools/pkgtest.ps1` tests a zip.
+
+## Licence
+
+GNU General Public License version 3 (see `LICENSE`), because the program links N64ModernRuntime (GPL-3.0).
+N64Recomp and RT64 are MIT; SDL2 is zlib.

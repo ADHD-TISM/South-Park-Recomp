@@ -1,0 +1,39 @@
+#ifndef SP_GAME_H
+#define SP_GAME_H
+
+#include <atomic>
+#include <cstdint>
+
+#include "recomp.h"
+
+// Layout constants. Keep in step with tools/mksyms.py (SECTIONS) and NOTES.md.
+namespace sp {
+    constexpr uint32_t main_rom = 0x1000;
+    constexpr uint32_t main_vram = 0x00200400;   // TLB view of KSEG0 0x80000400
+    constexpr uint32_t main_size = 0xC1C00;
+    constexpr uint32_t paged_rom = 0xC4000;
+    constexpr uint32_t paged_vram = 0x00400000;
+    constexpr uint32_t paged_size = 0x16F10;
+
+    constexpr uint64_t rom_hash = 0x79EF0861E009BE64ULL; // XXH3-64 of the big-endian ROM
+    inline const char8_t* const game_id = u8"southpark.n64.us.1.0";
+
+    // Print a symbolised stack on an unhandled exception (sp_crash.cpp).
+    void install_crash_handler();
+    // RDRAM base, for crash reports. Set at boot.
+    extern uint8_t* rdram_base;
+
+    // AI interrupt model, called once per VI (sp_os.cpp).
+    void audio_vi_tick();
+
+    // Print the recent sp_debug3 events (sp_os.cpp).
+    void dump_debug_ring();
+
+    // Window width / height, written by the window thread (main.cpp). 0 until the window exists.
+    extern std::atomic<float> window_aspect;
+
+    // Put a thread context in FR=1 FPU mode (sp_os.cpp).
+    void enable_fr_mode(uint8_t* rdram, recomp_context* ctx);
+}
+
+#endif

@@ -1,0 +1,306 @@
+# South Park (N64) static recompilation — working notes
+
+ROM: `South Park (USA).z64`, big-endian, 16 MB, ID `NDTE` v0,
+SHA-1 `42D7350D1F9040C5546F481C4D650B99A23AADBC`, XXH3-64 `0x79EF0861E009BE64`.
+Iguana / Acclaim, Turok 2 engine.
+
+## Status
+
+- 2026-11-30: boots and runs through logos, intro, title, main menu, Select Kid, the
+  Story Mode opening cutscene and into level 1 (HUD, pause menu). Verified by scripted
+  input and screenshots (`shots/`), one 146-second run. No crash in that run.
+- Also verified by script (2026-11-30): Options screen, Enter Cheat screen, and a
+  2-player split-screen multiplayer match with pause menu (`SP_PORTS=2`).
+- Soak (2026-11-30): `tools/soak.sh 480 1`, 8 minutes of random input in level 1.
+  No crash, no stall, score rose to 40.
+- Level tour (2026-11-30, `tools/tour.sh`, level select cheat): all 19 level-select steps
+  after level 1 load and run in 4:3, 30 s of random play each (`shots/t43/`,
+  `shots/toursheet*.png`). 0 crashes, 0 stalls, 0 missing functions, pictures look right,
+  cutscenes play. Widescreen tour (`shots/tws/`, `shots/wsheet*.png`): 0 problem lines in
+  19 minutes, pictures look right; the script lost step after a cutscene, so it did not
+  reach every level. Levels were entered, not finished.
+- Audio verified by capture, not by ear: `SP_AUDIO_DUMP=file` + `tools/audiocheck.py`.
+  70 s run gave 69.5 s of 22050 Hz stereo, sane levels, no clipping, no click jumps.
+  Logos are silent for the first 16 s.
+- Not verified: play by hand, a level finished by play, save over a note, delete a note,
+  rumble, a real gamepad, frame pacing, more than 2 players.
+- Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
+- Controller Pak: port 1 has a file-backed pak (`src/sp_pak.cpp`,
+  `build/userdata/controllerpak.mpk`, standard 32 KB image, created formatted). The game's
+  recompiled osPfs code runs on top of `__osContRamRead/Write`. With it the game shows
+  "Start New Game / Load Saved Game". `SP_NOPAK=1` removes the pak.
+- Save and load VERIFIED (2026-11-30, `tools/savetest.sh`), 0 problem lines. Save: after
+  LEVEL COMPLETE the game asks "do you want to save?", opens its pak screen (123 pages
+  free, 2 needed), "save new note?" (cursor starts on NO), "note saved successfully";
+  the file then holds note 1 (game code NDTE, company 51, pages 5 and 6). Load, in a new
+  process: Story Mode > Load Saved Game > LOAD > note 1 > "note loaded successfully" >
+  Episode 1 Stage 2 card > gameplay in stage 2. The level end was forced (below), not
+  played. A pak with the test note is kept as `build/userdata/controllerpak.savetest.mpk`;
+  the live pak was put back to empty.
+- Level end flow: `func_004078AC(player)` (player struct pointer at 0x800CBE68) fills the
+  result variables (0x80103698..0x80103750) and asks for game mode 14. Mode request:
+  `func_00209B5C(0x800C2760, mode)` writes the mode to 0x800CD344 and 2 to half
+  0x800CD348. Mode table at 0x002AB6D0, 3 handlers per mode. Mode 14 is LEVEL COMPLETE
+  (menu 0x00415DD0, START runs `func_004073C8`), which opens the unlock box (menu
+  0x00416EE8) or "do you want to save?" (menu 0x00416A60) through `func_0040F028`.
+  A bare mode 14 request skips the set-up and crashes on START (null 0x801036E4).
+  Test aids: `SP_LEVEL_END=ms` calls `func_004078AC` once (gameplay only);
+  `SP_POKE="ms:addr:size:value;..."` writes game memory once (hex addr and value).
+- Menu path from boot (pad script times): START at 36, 41, 47 s (logos), A at 53 s (skips
+  the intro), START at 59 s (title), then the main menu. A = Story Mode. In the main and
+  Story Mode menus a 100 ms stick press moves 2 rows; use 50 ms for 1 row.
+- Performance (2026-11-30, `tools/perf.sh`): level 1 holds 30.0 fps, the game's own rate,
+  at 0.14 CPU cores and 225 MB. No CPU work is needed.
+- Settings: `build/userdata/settings.cfg` (`src/sp_settings.cpp`), created with comments
+  on first run. Keys: volume, fullscreen, msaa, resolution, aspect, framerate, sticks, invert_look, api.
+  Every key also works as `--set key=value`. F11 or Alt+Enter toggles fullscreen.
+- `aspect = expand` (widescreen): the 3D view fills the window, the HUD stays in the 4:3
+  centre. Fixed 2026-11-30:
+  - Culling. The camera set-up func_0025B68C builds a 5-point culling frustum from
+    half angle = fovy * aspect * pi/360 (0x0025C114..0x0025C21C). Hook `sp_widen_cull`
+    (before 0x0025C160, `src/sp_os.cpp`) widens that angle to the window shape plus 4 %.
+    `sp::window_aspect` is written by the window thread; 0 means 4:3, hook does nothing.
+  - Edge lines. The game frames the picture with black border fillrects (x 0..2 and
+    478..480, full height). RT64 stretched the top and bottom ones but left the columns
+    at the 4:3 edges. RT64 patch in `RDP::drawRect` anchors untextured rects up to 4 px
+    wide and 100 px tall at x = 0 / x = width to the screen edges. HUD ratio mode is
+    `Full` so the anchor is the real edge, not the 16:9 mark.
+  - Star sky (title, main menu, the star screen before the title). The game draws it as a
+    flat grid of about 100 identical tiles (13 x 8 or 11 x 9), one model matrix load and one
+    display list call each, sized for 4:3. `widen_backdrop` (`src/sp_render.cpp`, run from
+    `send_dl` in expand mode only) finds such a grid in the top-level display list and
+    redirects each tile call to a stub that draws the tile, then copies shifted by the grid
+    width to each side. Stubs and shifted matrices live at physical 0x800000..0xBFFFFF:
+    above the game's 8 MB, below the recomp heap at 16 MB, inside RT64's 16 MB reach.
+    A grid qualifies only with 40+ calls of one list, one rotation, one vertical plane,
+    4+ even columns of equal size, and edges near the 4:3 picture edges (0.6..1.6 NDC).
+    Tiles may be shifted a little along the wall, so columns are clusters.
+    `SP_NO_BACKDROP_WIDEN=1` turns it off.
+  - `SP_DL_RECTS=ms` dumps rects, scissors, viewports of the first frame after ms.
+    Add `SP_DL_GEOM=1` for matrices, vertex loads, display list calls, textures.
+  - `tools/memref.py` finds lui + load/store references to a data address.
+  - `tools/level1.padscript` holds the menu path to level 1.
+- `framerate = display` is experimental and unverified by eye (the game still runs 30).
+- Start-up reuses the checked ROM copy in `userdata/` instead of re-reading 16 MB.
+- Soak after these changes: `tools/soak.sh 300 7`, no crash, no stall.
+- Gamepads: up to four, in connection order, ports 1 to 4. Keyboard is port 1 only.
+  Multiplayer is greyed out with one port. `SP_PORTS=n` fakes n connected ports.
+- A missed function start shows up at run time as "Failed to find function at 0x...".
+  Two were fixed so far (see "Function finding"). More may appear deeper in the game.
+- Release packaging and RecompLauncher (2026-11-30). `tools/release.sh` packs, in `dist/`,
+  `SouthParkRecompiled-v<version>-Windows-x64.zip` (program, SDL2.dll, dxcompiler.dll,
+  dxil.dll, `recomplauncher.json`, README.txt from `release/`, `licenses/`) and
+  `...-source.zip` (own source and `patches/`; GPL-3.0 because of N64ModernRuntime).
+  Never packed: ROM, userdata, .pdb, `RecompiledFuncs/`. The script refuses a program older
+  than `src/` or one that holds this PC's user folder path. Version: `version_string` in
+  `src/main.cpp`.
+  - `recomplauncher.json` (project top): input `game` (.z64/.n64/.v64, check ids `NDTE`,
+    dumps from the No-Intro list as mirrored by libretro-database: .z64 CRC32 7d666b9e,
+    .v64 faae9aa3), start `--data {data} --rom {input:game}`, config `{data}/settings.cfg`
+    as ini, 9 settings, saves = pak file + settings, logs folder, exit codes 0 ok / 3 ROM.
+    No `repo` field: the project has no GitHub repository yet.
+  - Game changes for it: `--data <dir>` (else `RECOMPLAUNCHER_DATA`, else `userdata` beside
+    the program); log file `<data>/logs/southpark.log` (+ `southpark.prev.log`) when there
+    is no console or redirect, and always under `RECOMPLAUNCHER=1`; exit code 3 for a
+    missing or wrong ROM; no message box under RecompLauncher; `RECOMPLAUNCHER_MODE=bigpicture`
+    starts fullscreen unless `--set fullscreen=` is given; `--rom` and `--data` read the wide
+    command line.
+  - Build changes: GUI subsystem (`/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup`), so no console
+    window; `-fmacro-prefix-map` and `/PDBALTPATH` keep the build path out of the program.
+    Output still reaches a redirect, so the test scripts work as before.
+  - Checked: `tools/schemacheck.py` 0 errors (schema fetched from recomplauncher.com);
+    `tools/pkgtest.ps1` 13 of 13 on the unpacked zip: launcher-style start to the main menu
+    (`shots/pkgtestA.png`), window close exits 0, log file, pak file, settings file left
+    alone, nothing written beside the program, wrong and missing ROM exit 3, .v64 and .n64
+    ROMs run, plain start with the ROM beside the program. Big Picture start gave a
+    3440x1440 window. `dist/pkgtest` is the clean unpacked build.
+  - NOT checked: inside RecompLauncher itself (add `dist/pkgtest` with "Add a build"),
+    a VirusTotal scan, zipped ROMs (not supported), Linux (no build).
+  - A full rebuild takes about 75 s.
+- FIXED 2026-11-30: intermittent freeze or interpreter crash in level 1 (3 runs in 11).
+  ultramodern sent SP done before RT64 had read the display list. This game treats SP
+  done as "frame data is free" (the main loop gets message type 2 on it) and rebuilds
+  its dynamic buffers at once, so RT64 read a list that was being overwritten. SP done
+  is now sent after `send_dl`. After the fix: 8 scripted 232-second runs, no stall, no crash.
+  `sp_debug3` writes `build/stall.log` (last 4000 events) if the frame pipeline stalls;
+  `tools/stallhunt.sh N` repeats the level-1 run N times.
+- User report (2026-11-30): flicker in menus and videos. Two fixes that could explain it:
+  the SP done order above (garbage frames), and the VI origin: the game's VI modes use
+  origin offset 0 and are interlaced (status 0x3246, 480x360); RT64 subtracts one row
+  from the origin, which pointed into the previous frame buffer. ultramodern `update_vi`
+  now reports the origin one row in. Neither is confirmed by eye yet.
+- User report (2026-11-30, second): fog background flicker in levels, slight flicker in the
+  intro movie. Cause found in the event trace: the game rotates three frame buffers
+  (0x80600000, 0x80654600, 0x806A8C00) and starts drawing into a buffer at the retrace
+  where the VI leaves it. ultramodern queued each screen update before `update_vi()`,
+  one retrace late, so RT64 still presented a buffer while the next frame was being drawn
+  into it (clear and sky first, scenery later). `events.cpp` now queues the screen update
+  after `update_vi()`. Trace check: no display list targets the presented buffer any more.
+  Not confirmed by eye; the capture tools cannot see a half-drawn frame.
+  Trace tools: `SP_RING_DUMP=ms` writes the event ring to `build/ring.log` (events
+  "vi swap buffer", "screen update origin", "dl begin" with its colour image).
+  `tools/framediff.ps1` shows where saved burst frames differ (`-Flicker`: A, B, A pixels).
+- `invert_look = yes` flips the aim stick's up and down (original: stick up = look down).
+  Applied in `get_input` after the pad script, in gameplay only: the stick also moves menu
+  cursors. Gameplay test: word 0x800CC4C0 is 0 in gameplay and 1 in every menu and on the
+  pause screen (0x800CC4B0 holds the open menu's pointer). Found with `SP_RAM_DUMP=ms,...`
+  (2 MB dumps to `build/ram_<ms>.bin`) and `tools/ramdiff.py`. Checked: level 1 look
+  direction flips, pause menu cursor does not.
+- Cheats. Table at 0x800BD958: 12-byte entries (code string, message, bit). Codes are plain
+  lower-case text in the ROM: `bobbybird` master (1FF), `theearthmoved` level select (80),
+  `assman` invincibility (1), `fatknacker` all weapons (4), `fatterknacker` unlimited ammo (8),
+  `omgtkkyb` all characters (2). Unlocked bits: word 0x800CD224. Switched-on bits: word
+  0x800CD220. Test aids: `SP_CHEATS=hex` ORs the unlocked word, `SP_CHEATS_ON=hex` ORs the
+  switched-on word (never 100: that rolls the credits).
+- Level select (bit 80 on): pause menu gets LEVEL SELECT. Inside: NEXT LEVEL, PREVIOUS LEVEL,
+  GO BACK. A on NEXT steps the episode/stage shown; GO BACK then loads that level.
+  Menu rows: a 100 ms stick press moves one row; a 300 ms press moves two.
+- `tools/tour.sh FIRST COUNT [play_s] [seed]` visits COUNT levels through level select with
+  random play in each and keeps two screenshots per level (`shots/tour<N>a/b.png`).
+- Lighting: game code only writes the standard light slots (move-memory 0x60A light 1,
+  0x90A ambient, 0x00A/0x30A look-at). No Acclaim point-light slots are built by code.
+- Gamepad sticks: left stick = C buttons (move), right stick = analog (aim), as the user
+  asked. `SP_STICKS=n64` restores left = analog, right = C.
+
+Scripted path to level 1 (times in ms from start, 640x480 corner window):
+
+    SP_PAD_SCRIPT="36000:START;36300:-;41000:START;41300:-;47000:START;47300:-;53000:A;53300:-;59000:START;59300:-;66000:A;66300:-;73000:A;73300:-;80000:A;80300:-;94000:A;94300:-;100000:A;100300:-;106000:START;106300:-;112000:START;112300:-;118000:A;118300:-" tools/playshots.sh 146 "98 104 110 116 122 128 133 140" g
+
+Title at about 56 s, main menu 62 s, Select Kid 92 s, in level by 122 s.
+
+## Commands
+
+| Task | Command |
+| --- | --- |
+| Regenerate symbols and C code | `./regen.sh` |
+| Build | `build.bat SouthParkRecompiled` (from cmd), or `./run.sh` builds first |
+| Build and run N seconds | `./run.sh 20` (log in `run.log`) |
+| Screenshot the window | `powershell -File tools/shot.ps1 -Out shots/x.png` |
+| Run with timed screenshots | `tools/playshots.sh TOTAL "T1 T2 ..." prefix` |
+| Measure CPU and frame rate | `tools/perf.sh` |
+| Hunt intermittent stalls | `tools/stallhunt.sh N` |
+| Random-input soak in level 1 | `tools/soak.sh SECONDS SEED` |
+| Visit levels through level select | `tools/tour.sh FIRST COUNT [play_s] [seed]` |
+| Save and load test, list pak notes | `tools/savetest.sh save`, `load`, `notes` |
+| Contact sheet of screenshots | `powershell -File tools/sheet.ps1 -Out shots/x.png -Files a.png,b.png` |
+| Flicker burst capture | `powershell -File tools/burst.ps1 -Count 20 -Save shots/x_` |
+| Pack the release zips | `tools/release.sh` (build first) |
+| Test a release zip | `pwsh -File tools/pkgtest.ps1 -Zip dist/...zip -Rom "South Park (USA).z64" -Work <scratch>` |
+| Check `recomplauncher.json` | `python -P tools/schemacheck.py <schema.json> recomplauncher.json` |
+| List missed pointer targets | `python -P tools/ptrscan.py "South Park (USA).z64" functions.txt` |
+
+`tools/shot.ps1` uses PrintWindow, so it captures the game even when another window
+covers it. `playshots.sh` passes `$SP_ARGS` to the game and opens a 640x480 window in the top right of the display and
+does not take focus (`SP_WINDOW`, `SP_NOACTIVATE`), so it does not disturb other work.
+
+Keyboard: arrows or WASD stick, X = A, C = B, Z or Space = Z, Enter = Start, Q/E = L/R,
+IJKL = C buttons, TFGH = D-pad. Gamepad: A, X = B, triggers = Z, right stick = C.
+
+Environment switches for the game: `SP_VOLUME=0..100`, `SP_NOPAD=1` (ignore gamepads),
+`SP_PAD_SCRIPT` (scripted input, format in `src/main.cpp`), `SP_WINDOW=x,y,w,h`,
+`SP_STICKS=n64`, `SP_PORTS=n`, `SP_NOPAK=1`, `SP_LEVEL_END=ms`, `SP_POKE=...`, `SP_AUDIO_DUMP=file`, `SP_TRACE_VI=1`,
+`SP_DISPLAY=n`, `SP_TRACE=1` (PI DMA, RSP task log), `SP_TRACE_DL=1` (display list
+address check), `SP_DUMP_AT=n` (thread stacks after n seconds; read with
+`python -P tools/gamestacks.py run.log`), `SP_RT64_DEV=1`.
+
+Inputs to edit by hand: `names.txt` (function names and flags) and `southpark.us.toml.in`.
+Never edit `southpark.us.toml`, `symbols.toml` or `RecompiledFuncs/`; they are generated.
+
+WARNING: do not pass backslash escapes through a bash heredoc in this environment.
+`\n` and `\\` get rewritten. Use the editor tools, or `tools/fix_split_strings.py` to repair.
+
+## Toolchain
+
+- Recompiler tools (N64Recomp, RSPRecomp): `C:\RecompDev\Toolchain` clang, mingw target.
+- Game + runtime + RT64: clang-cl front end with the MSVC ABI. The toolchain has no
+  clang-cl, so `tools/bin/clang-cl.exe` is a launcher (`tools/clang_cl_launcher.c`) that
+  runs the toolchain clang in cl mode. `build.bat` loads `vcvars64.bat` (Build Tools 18).
+- Library sources are in `lib/` at these commits, with local patches saved in `patches/`:
+  - N64Recomp `598ce20` + `patches/N64Recomp.patch`
+  - N64ModernRuntime `e4342ae` + `patches/N64ModernRuntime.patch`
+  - rt64 `23cab60` (the commit Zelda64Recomp pins) + `patches/rt64.patch`
+  - n64sym `ccf4600` (signatures only), Zelda64Recomp (reference only)
+
+## Memory layout (the hard part)
+
+- The boot image is ROM 0x1000..0x101000, loaded at KSEG0 0x80000400.
+- The boot stub at 0x80000400 writes TLB entry 31: virtual 0x00200000..0x003FFFFF
+  maps to physical 0..0x1FFFFF. It then jumps to 0x0022BCE8.
+- All game code is linked at virtual 0x00200400 (`jal` targets are 0x002xxxxx),
+  but data is addressed through KSEG0 (0x800Axxxx..0x800Fxxxx). Same bytes, two views.
+- Code ends near 0x002A72D8. Data follows. BSS is cleared up to 0x8011E000.
+- "paged" code segment: ROM 0xC4000, size 0x16F10, linked at virtual 0x00400000.
+  With 8 MB the game loads it whole (to 0x80780000) and calls
+  `osMapTLB(0, 256K pages, 0x00400000, ...)`. With 4 MB it would demand-page it.
+- The paged segment also holds libultra objects (the `osPfs*` family, 0x0040F3xx..0x004120xx).
+- VM regions: the VM thread (`func_00290B10`) hands out virtual ranges from 0x00480000 up
+  that mirror ROM ranges (seen: ROM 0x100000 size 0x36DCC, ROM 0x8BC1B4 size 0x10CD48).
+  On hardware pages arrive through TLB miss faults (pool at 0x80106000).
+
+How the runtime handles it (`recomp.cpp`, `sp_os.cpp`):
+
+- Recompiled code reads memory at `rdram + addr - 0xFFFFFFFF80000000`, so a kuseg
+  address V lands at `rdram + 0x80000000 + V`, inside the 4 GB reservation.
+- RDRAM is a pagefile section in a placeholder reservation. `recomp::map_tlb_view`
+  maps extra views of it (entry 31 at boot; the paged segment when `osMapTLB` is called).
+- VM regions are plain committed memory (`recomp::commit_virtual`) filled from the ROM
+  when the region is registered (hook in `func_00290978`). No faults are needed.
+- Display lists seen so far carry only KSEG0 addresses. If a list ever points into a
+  VM region, RT64 cannot read it (it masks addresses into RDRAM).
+
+## Fixes that were needed (in order found)
+
+1. `alias_vram` in N64Recomp: jump tables addressed through KSEG0.
+2. Boot: `recomp_entrypoint` is native. It maps TLB 31, registers functions at the TLB
+   addresses, clears BSS, calls `osInitialize` and the game main (0x00209C34). The
+   original boot function re-reads the boot image from the cart through KSEG1.
+3. `osPiRawStartDma` and the `OS_EVENT_PI` message: the game has no PI manager; its own
+   thread (`func_0021EF2C`) does raw DMA and waits for the PI event.
+4. FPU mode: the code is GCC `-mips3` and uses odd FPU registers independently.
+   Every thread context is switched to FR=1 (`sp::enable_fr_mode`). Without it all
+   float math is wrong (the audio frame size came out as garbage).
+5. AI: the audio thread fills buffers until `osAiGetStatus` says FIFO full, and wakes on
+   `OS_EVENT_AI`. The runtime returned 0 and sent the AI event every VI. Replaced by a
+   two-buffer FIFO model (`osAiGetStatus_sp`, `osAiSetNextBuffer_sp`, `sp::audio_vi_tick`).
+6. ultramodern `update_vi`: the retrace event did not take effect before the first
+   `osViSetMode`. This game sets its mode after the first retrace.
+7. ultramodern `thread_queue_remove`: only handled the queue head. `osSetThreadPri` on
+   another thread corrupted the run queue ("No threads left to run!").
+8. RT64: "F3DEX2.NoN.fifo 2.05 (Acclaim)" was marked unsupported. Mapped to F3DEX2.
+   L3DEX2 (Acclaim) is still unsupported; not seen in use yet.
+9. `func_0027D7F0` (hand-written asm) starts in the delay slot of the previous
+   function's `jr ra`. Flag `o` in `names.txt` makes the two functions overlap.
+
+## Function finding (`tools/mksyms.py`)
+
+- Linear sweep; a function ends at `jr ra` / `j` once no forward branch passes it.
+- Jump tables (`lui`/`lw`/`jr reg`) extend the function to their furthest target.
+- "Filler words": object files are 8-byte aligned and the pad word is junk, not a nop.
+  The sweep skips one word when the next word is a known start or a prologue.
+- `names.txt` flags: `i` ignored (native or unused), `s` stub, `o` overlap.
+  `range LO HI flag prefix` flags a whole address range.
+- A stack prologue right after `jr ra` + delay slot always starts a new function.
+- `lui`/`addiu` constants and data words that point into text count as known starts.
+- A function pointer to an address the sweep did not split gives
+  "Failed to find function at 0x...". Add that address to `names.txt` and regenerate.
+- libultra here is a GCC build (libgultra). Only about 90 n64sym signatures match.
+  The rest were named by call pattern and hardware register use.
+  `tools/fninfo.py` prints those features. `tools/xref.py` finds references.
+
+## Game facts
+
+- Scheduler: stock `osScMain` at `func_00258D38` (messages 0x29A retrace, 0x29B SP done,
+  0x29C DP done). Main loop: `func_00207044`, queue 0x800CD398 (1 retrace, 2 frame done).
+- Audio thread: `func_0026E43C`. Audio lock: 0x800E7920. 22050 Hz, 368 samples per frame.
+- Idle thread: `func_00209510`. VM thread: `func_00290B10`; page loader: `func_00290BFC`.
+- Graphics: frame buffer 480x360 with 8 MB. Audio microcode: standard aspMain
+  (text ROM 0xBAE78, size 0xE20; command table ROM 0xBC4B8), config `aspMain.us.toml`.
+- 0x002A3420..0x002A5BF8 is a dev-cart debugger stub (0xB1FFxxxx I/O). Stubbed.
+- `0x0026A944` is the game's own memset; libultra calls it too.
+
+## Debug aids
+
+- `sp_crash.cpp`: crash stack with file and line (needs the .pdb), first-chance
+  exception report, thread dump.
+- `[[patches.hook]]` in `southpark.us.toml.in` can call `sp_debug3(label, a, b, c)`
+  at any instruction. Two examples are kept as comments in that file.

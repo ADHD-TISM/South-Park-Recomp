@@ -1,0 +1,114 @@
+# Test a release zip the way a player and RecompLauncher start it.
+# Usage: pwsh -File tools/pkgtest.ps1 -Zip dist\SouthParkRecompiled-v0.1.0-Windows-x64.zip -Rom "South Park (USA).z64" -Work <scratch folder>
+# Unpacks to dist\pkgtest. ROM copies in other byte orders go to -Work and are deleted at the end.
+param([string]$Zip, [string]$Rom, [string]$Work)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$Zip = (Resolve-Path $Zip).Path; $Rom = (Resolve-Path $Rom).Path
+$test = Join-Path $root 'dist\pkgtest'
+if (Test-Path $test) { Remove-Item -Recurse -Force $test }
+Expand-Archive -Path $Zip -DestinationPath $test
+$exe = Join-Path $test 'SouthParkRecompiled.exe'
+New-Item -ItemType Directory -Force $Work | Out-Null
+$fails = 0
+function Report([string]$name, [bool]$ok, [string]$detail) {
+    if (-not $ok) { $script:fails++ }
+    Write-Output ("{0}  {1}  {2}" -f $(if ($ok) { 'PASS' } else { 'FAIL' }), $name, $detail)
+}
+function Start-Game([string[]]$arguments) {
+    $params = @{ FilePath = $exe; PassThru = $true; WorkingDirectory = $test }
+    if ($arguments) { $params.ArgumentList = $arguments }
+    $p = Start-Process @params
+    $null = $p.Handle
+    return $p
+}
+function Stop-Game($p, [int]$waitMs = 15000) {
+    # Returns the exit code after a normal window close, or 'killed'.
+    if ($p.HasExited) { return $p.ExitCode }
+    $p.Refresh()
+    $null = $p.CloseMainWindow()
+    if ($p.WaitForExit($waitMs)) { return $p.ExitCode }
+    $p.Kill(); $p.WaitForExit(); return 'killed'
+}
+function Problems([string]$log) {
+    if (-not (Test-Path $log)) { return -1 }
+    return @(Select-String -Path $log -Pattern 'crash\]|Failed to find|stalled').Count
+}
+function Arg([string]$path) { return '"' + $path + '"' }
+
+$env:SP_VOLUME = '50'; $env:SP_NOPAD = '1'; $env:SP_NOACTIVATE = '1'; $env:SP_WINDOW = '2760,40,640,480'
+
+# --- A: as RecompLauncher starts it, to the main menu --------------------------------------
+$data = Join-Path $test 'recompdata'
+New-Item -ItemType Directory -Force $data | Out-Null
+$cfg = Join-Path $data 'settings.cfg'
+Set-Content -Path $cfg -Value "aspect = expand`nvolume = 50" -NoNewline
+$cfgBefore = Get-Content $cfg -Raw
+$env:RECOMPLAUNCHER = '1'; $env:RECOMPLAUNCHER_MODE = 'desktop'; $env:RECOMPLAUNCHER_DATA = $data
+$env:SP_PAD_SCRIPT = '36000:START;36300:-;41000:START;41300:-;47000:START;47300:-;53000:A;53300:-;59000:START;59300:-'
+$p = Start-Game @('--data', (Arg $data), '--rom', (Arg $Rom))
+Start-Sleep -Seconds 66
+$shot = Join-Path $root 'shots\pkgtestA.png'
+$shotOut = & (Join-Path $PSScriptRoot 'shot.ps1') -Out $shot
+$alive = -not $p.HasExited
+$code = Stop-Game $p
+$log = Join-Path $data 'logs\southpark.log'
+Report 'A launcher start, runs 66 s' $alive "$shotOut"
+Report 'A window close exit code' ($code -eq 0) "code $code"
+Report 'A log file' ((Problems $log) -eq 0) "problem lines $(Problems $log), $log"
+Report 'A pak file made' (Test-Path (Join-Path $data 'controllerpak.mpk')) ''
+Report 'A settings file untouched' ((Get-Content $cfg -Raw) -eq $cfgBefore) ''
+Report 'A nothing written beside the program' (-not (Test-Path (Join-Path $test 'userdata'))) ''
+$env:SP_PAD_SCRIPT = $null
+
+# --- B: wrong ROM gives exit code 3, no message box ------------------------------------------
+$dataB = Join-Path $test 'dataB'
+$bad = Join-Path $Work 'wrong.z64'
+[IO.File]::WriteAllBytes($bad, (New-Object byte[] 1048576))
+$p = Start-Game @('--data', (Arg $dataB), '--rom', (Arg $bad))
+$exited = $p.WaitForExit(15000)
+if (-not $exited) { $p.Kill() }
+Report 'B wrong ROM exit code' ($exited -and $p.ExitCode -eq 3) "exited $exited code $(if ($exited) { $p.ExitCode })"
+$dataB2 = Join-Path $test 'dataB2'
+$p = Start-Game @('--data', (Arg $dataB2), '--rom', (Arg (Join-Path $Work 'none.z64')))
+$exited = $p.WaitForExit(15000)
+if (-not $exited) { $p.Kill() }
+Report 'B missing ROM exit code' ($exited -and $p.ExitCode -eq 3) "exited $exited code $(if ($exited) { $p.ExitCode })"
+
+# --- C: other byte orders ---------------------------------------------------------------------
+$bytes = [IO.File]::ReadAllBytes($Rom)
+foreach ($kind in 'v64', 'n64') {
+    $copy = New-Object byte[] $bytes.Length
+    if ($kind -eq 'v64') { for ($i = 0; $i -lt $bytes.Length; $i += 2) { $copy[$i] = $bytes[$i + 1]; $copy[$i + 1] = $bytes[$i] } }
+    else { for ($i = 0; $i -lt $bytes.Length; $i += 4) { $copy[$i] = $bytes[$i + 3]; $copy[$i + 1] = $bytes[$i + 2]; $copy[$i + 2] = $bytes[$i + 1]; $copy[$i + 3] = $bytes[$i] } }
+    $swapped = Join-Path $Work "South Park (USA).$kind"
+    [IO.File]::WriteAllBytes($swapped, $copy)
+    $dataC = Join-Path $test "data_$kind"
+    $p = Start-Game @('--data', (Arg $dataC), '--rom', (Arg $swapped))
+    Start-Sleep -Seconds 20
+    $alive = -not $p.HasExited
+    $code = Stop-Game $p
+    $logC = Join-Path $dataC 'logs\southpark.log'
+    $running = (Test-Path $logC) -and @(Select-String -Path $logC -Pattern 'vm region').Count -ge 2
+    Report "C .$kind ROM runs" ($alive -and $running -and (Problems $logC) -eq 0) "alive $alive, game code running $running, exit $code"
+    Remove-Item $swapped
+}
+Remove-Item $bad
+
+# --- D: plain start, no arguments, no launcher -------------------------------------------------
+$env:RECOMPLAUNCHER = $null; $env:RECOMPLAUNCHER_MODE = $null; $env:RECOMPLAUNCHER_DATA = $null
+$beside = Join-Path $test 'South Park (USA).z64'
+Copy-Item $Rom $beside
+$p = Start-Game @()
+Start-Sleep -Seconds 20
+$alive = -not $p.HasExited
+$code = Stop-Game $p
+$logD = Join-Path $test 'userdata\logs\southpark.log'
+$running = (Test-Path $logD) -and @(Select-String -Path $logD -Pattern 'vm region').Count -ge 2
+Report 'D plain start runs, logs to userdata' ($alive -and $running -and (Problems $logD) -eq 0) "alive $alive, game code running $running"
+Report 'D window close exit code' ($code -eq 0) "code $code"
+Report 'D settings file written with defaults' ((Test-Path (Join-Path $test 'userdata\settings.cfg')) -and (Get-Content (Join-Path $test 'userdata\settings.cfg') -Raw) -match 'invert_look = no') ''
+Remove-Item $beside
+
+Write-Output "pkgtest: $fails failures"
+exit $fails

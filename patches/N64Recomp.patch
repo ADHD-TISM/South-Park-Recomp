@@ -1,0 +1,69 @@
+diff --git a/include/recompiler/context.h b/include/recompiler/context.h
+index a071275..895b046 100644
+--- a/include/recompiler/context.h
++++ b/include/recompiler/context.h
+@@ -108,6 +108,8 @@ namespace N64Recomp {
+         bool fixed_address = false; // Only used in mods, indicates that the section shouldn't be relocated or placed into mod memory.
+         bool globally_loaded = false; // Only used in mods, indicates that the section's functions should be globally loaded. Does not actually load the section's contents into ram.
+         std::optional<uint32_t> got_ram_addr = std::nullopt;
++        // South Park: second virtual address the section is visible at (KSEG0 view of a TLB-mapped section).
++        std::optional<uint32_t> alias_ram_addr = std::nullopt;
+     };
+ 
+     struct ReferenceSection {
+diff --git a/src/analysis.cpp b/src/analysis.cpp
+index 1608da9..7a675d6 100644
+--- a/src/analysis.cpp
++++ b/src/analysis.cpp
+@@ -321,13 +321,29 @@ bool N64Recomp::analyze_function(const N64Recomp::Context& context, const N64Rec
+         }
+ 
+         // TODO this assumes that the jump table is in the same section as the function itself
+-        cur_jtbl.rom = cur_jtbl.vram + func.rom - func.vram;
++        // South Park: the table may be addressed through another section or through a section's alias view.
++        uint32_t jtbl_delta = func.rom - func.vram;
++        for (const auto& jtbl_section : context.sections) {
++            if (cur_jtbl.vram >= jtbl_section.ram_addr && cur_jtbl.vram < jtbl_section.ram_addr + jtbl_section.size) {
++                jtbl_delta = jtbl_section.rom_addr - jtbl_section.ram_addr;
++                break;
++            }
++            if (jtbl_section.alias_ram_addr.has_value() && cur_jtbl.vram >= jtbl_section.alias_ram_addr.value() &&
++                cur_jtbl.vram < jtbl_section.alias_ram_addr.value() + jtbl_section.size) {
++                jtbl_delta = jtbl_section.rom_addr - jtbl_section.alias_ram_addr.value();
++                break;
++            }
++        }
++        cur_jtbl.rom = cur_jtbl.vram + jtbl_delta;
+         cur_jtbl.section_index = func.section_index;
+ 
+         while (vram < end_address) {
+             // Retrieve the current entry of the jump table
+             // TODO same as above
+-            uint32_t rom_addr = vram + func.rom - func.vram;
++            uint32_t rom_addr = vram + jtbl_delta;
++            if (rom_addr + 4 > context.rom.size()) {
++                break;
++            }
+             uint32_t jtbl_word = byteswap(*reinterpret_cast<const uint32_t*>(&context.rom[rom_addr]));
+ 
+             if (cur_jtbl.got_offset.has_value() && got_ram_addr.has_value()) {
+diff --git a/src/config.cpp b/src/config.cpp
+index 1066aff..1d33b99 100644
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -566,6 +566,7 @@ bool N64Recomp::Context::from_symbol_file(const std::filesystem::path& symbol_fi
+                 std::optional<uint32_t> size = el["size"].template value<uint32_t>();
+                 std::optional<std::string> name = el["name"].template value<std::string>();
+                 std::optional<uint32_t> got_ram_addr = el["got_address"].template value<uint32_t>();
++                std::optional<uint32_t> alias_ram_addr = el["alias_vram"].template value<uint32_t>();
+ 
+                 if (!rom_addr.has_value() || !vram_addr.has_value() || !size.has_value() || !name.has_value()) {
+                     throw toml::parse_error("Section entry missing required field(s)", el.source());
+@@ -579,6 +580,7 @@ bool N64Recomp::Context::from_symbol_file(const std::filesystem::path& symbol_fi
+                 section.size = size.value();
+                 section.name = name.value();
+                 section.got_ram_addr = got_ram_addr;
++                section.alias_ram_addr = alias_ram_addr;
+                 section.executable = true;
+ 
+                 // Read functions for the section.

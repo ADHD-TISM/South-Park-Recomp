@@ -1,0 +1,129 @@
+# addr name [flags]   flags: i = ignored (native or never called), s = stub (empty body)
+# Names follow libultra; see NOTES.md for how each was identified.
+00200400 recomp_entrypoint i
+00291198 osMapTLB_sp i
+00291218 osUnmapTLB_sp i
+0029A700 osAiGetStatus_sp i
+0029A718 osAiSetFrequency
+0029A830 osAiSetNextBuffer_sp i
+0029A8C0 __osAiDeviceBusy i
+0029A8D8 osContStartQuery
+0029A960 osContGetQuery
+0029A980 osContStartReadData
+0029AA14 osContGetReadData
+0029AAAC __osPackReadData i
+0029AB60 osContReset
+0029AC6C __osPackResetData i
+0029ACA0 osContInit
+0029AE40 __osPackRequestData i
+0029AEF8 __osContGetInitData i
+0029AFB0 osDpSetNextBuffer
+0029B050 __osDpDeviceBusy i
+0029B068 osMotorStop
+0029B22C osMotorStart
+0029B3F0 osMotorInit
+0029B8D0 __osContRamRead_sp i
+0029BB00 __osPackRamReadData i
+0029BC88 __osContRamWrite_sp i
+0029BEA8 __osPackRamWriteData i
+0029C040 __osContAddressCrc
+0029C088 __osContDataCrc
+0029C0E8 osPiRawStartDma_sp i
+0029C1C0 __osSiCreateAccessQueue_sp i
+0029C214 __osSiGetAccess_sp i
+0029C280 __osSiRelAccess_sp i
+0029C2A8 __osSiRawStartDma i
+0029C360 __osSiDeviceBusy i
+0029C378 _VirtualToPhysicalTask i
+0029C460 osSpTaskLoad
+0029C564 osSpTaskStartGo_sp i
+0029C590 __osSpDeviceBusy i
+0029C5A8 __osSpRawStartDma i
+0029C6A8 __osSpSetPc
+0029C6D8 __osSpSetStatus i
+0029C6F0 osSpTaskYield
+0029C710 osSpTaskYielded
+0029C760 __osSpGetStatus i
+0029C778 osViBlack
+0029C7D8 __osViInit i
+0029C8D8 osViGetCurrentFramebuffer
+0029C910 osCreateViManager
+0029CA80 viMgrMain i
+0029CC00 __osViGetCurrentContext i
+0029CC10 osViSetEvent
+0029CC68 osViSetMode
+0029CCB8 osViSetSpecialFeatures
+0029CE20 osViSetYScale
+0029CE68 osViSwapBuffer
+0029CEB0 __osViSwapContext i
+0029D1F8 osCreateMesgQueue
+0029D220 osCreateThread
+0029D2F8 __osGetCurrFaultedThread_sp i
+0029D308 osGetMemSize
+0029D358 osGetThreadPri
+0029D378 osGetTime
+0029D3F8 osInitialize
+0029D618 osPiRawReadIo_sp i
+0029D6B0 __osSiRawReadIo i
+0029D740 __osSiRawWriteIo i
+0029D7B0 osJamMesg
+0029D8E8 osRecvMesg
+0029DA10 osSendMesg
+0029DB40 osSetEventMesg_sp i
+0029DBA0 osSetThreadPri
+0029DC68 osSetTimer
+0029DCF8 osStartThread
+0029DE10 __osDequeueThread i
+0029DE48 __osTimerInterrupt i
+0029DF90 __osTimerServicesInit i
+0029DFE4 __osSetTimerIntr i
+0029E044 __osInsertTimer i
+0029E150 osVirtualToPhysical
+0029E1B0 __osExceptionPreamble i
+0029E1C0 __osException_blob i
+0029F1C8 sp_exc_page_read i
+0029F29C sp_exc_helper i
+0029F358 __osEPiRawStartDma i
+0029F530 osLeoDiskInit_sp i
+0029F608 osCreatePiManager
+0029F780 osCartRomInit
+0029F840 __osDevMgrMain i
+0029FBD8 __osEPiRawReadIo i
+0029FD70 __osEPiRawWriteIo i
+0029FEB0 __osPiCreateAccessQueue i
+0029FF04 __osPiGetAccess
+0029FF70 __osPiRelAccess
+0029FF98 osDestroyThread
+002A0070 __osResetGlobalIntMask i
+002A00B8 __osSetGlobalIntMask i
+002A00F8 osYieldThread
+002A0140 osGetCount
+002A0150 __osGetFpcCsr
+002A0160 __osGetSR_sp i
+002A0170 __osDisableInt
+002A0190 __osRestoreInt
+002A01B0 osInvalDCache
+002A0248 osInvalICache
+002A02B0 __osProbeTLB i
+002A0378 __osSetCompare i
+002A0388 __osSetFpcCsr
+002A0398 osSetIntMask
+002A0440 __osSetSR_sp i
+002A0450 osUnmapTLBAll
+002A0498 osWritebackDCache
+002A0500 osWritebackDCacheAll
+0027D704 sp_set_watchlo s
+00291254 sp_dump_tlb s
+# SN-style dev cart debugger stub (0xB1FFxxxx I/O). No caller outside the range.
+range 002A3420 002A5BF8 s sn_dbg
+004005C4 qsort_sp
+# Controller Pak code in the paged segment (libultra osPfs*). Only the functions
+# that touch SI directly are replaced; the rest is recompiled.
+00410110 __osPfsGetStatus_sp i
+004101E8 __osPfsRequestOneChannel_sp i
+00410274 __osPfsGetOneChannelData_sp i
+00410BA8 osPfsIsPlug_sp i
+00410D24 __osPfsRequestData_sp i
+00410DC0 __osPfsGetInitData_sp i
+# Hand-written asm: starts in the delay slot of the previous function's jr ra.
+0027D7F0 func_0027D7F0 o

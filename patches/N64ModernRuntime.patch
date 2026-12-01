@@ -1,0 +1,253 @@
+diff --git a/librecomp/include/librecomp/game.hpp b/librecomp/include/librecomp/game.hpp
+index a4cf7e8..86ad7ec 100644
+--- a/librecomp/include/librecomp/game.hpp
++++ b/librecomp/include/librecomp/game.hpp
+@@ -126,6 +126,11 @@ namespace recomp {
+     /// 
+     void start(const Configuration& cfg);
+ 
++    /// South Park: map physical memory at a TLB virtual address. See recomp.cpp.
++    bool map_tlb_view(uint32_t vaddr, uint32_t paddr, uint32_t size);
++    /// South Park: commit zeroed memory at a virtual address range. See recomp.cpp.
++    bool commit_virtual(uint32_t vaddr, uint32_t size);
++
+     SaveType get_save_type();
+     bool eeprom_allowed();
+     bool sram_allowed();
+diff --git a/librecomp/src/recomp.cpp b/librecomp/src/recomp.cpp
+index 850689d..b9e43ef 100644
+--- a/librecomp/src/recomp.cpp
++++ b/librecomp/src/recomp.cpp
+@@ -491,6 +491,59 @@ void run_thread_function(uint8_t* rdram, uint64_t addr, uint64_t sp, uint64_t ar
+     func(rdram, &ctx);
+ }
+ 
++#ifdef _WIN32
++static HANDLE rdram_section = nullptr;
++static uint8_t* rdram_base = nullptr;
++
++// South Park: make `size` bytes of physical memory at `paddr` visible at the 32-bit
++// virtual address `vaddr`. Recompiled code reaches a virtual address V at
++// rdram + (sign_extend(V) - 0xFFFFFFFF80000000), so a kuseg V lands 2GB above rdram.
++// vaddr, paddr and size must be multiples of 64KB. A previous view at vaddr is replaced.
++bool recomp::map_tlb_view(uint32_t vaddr, uint32_t paddr, uint32_t size) {
++    uint8_t* dst = rdram_base + uint64_t(uint32_t(vaddr + 0x80000000u));
++    if ((vaddr | paddr | size) & 0xFFFF) {
++        return false;
++    }
++    if (!UnmapViewOfFile2(GetCurrentProcess(), dst, MEM_PRESERVE_PLACEHOLDER)) {
++        // Nothing mapped here yet: carve a placeholder of the right size.
++        if (!VirtualFree(dst, size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER)) {
++            return false;
++        }
++    }
++    return MapViewOfFile3(rdram_section, nullptr, dst, paddr, size,
++        MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0) != nullptr;
++}
++
++// South Park: commit plain zeroed memory (not backed by RDRAM) for the 32-bit virtual
++// range [vaddr, vaddr + size). Works in 64KB chunks and is idempotent. Used for the
++// game's demand-paged ROM regions, which are filled once instead of faulted in.
++bool recomp::commit_virtual(uint32_t vaddr, uint32_t size) {
++    static std::unordered_set<uint32_t> committed_chunks;
++    static std::mutex commit_mutex;
++    std::lock_guard lock{ commit_mutex };
++    uint32_t first = vaddr >> 16;
++    uint32_t last = (vaddr + size - 1) >> 16;
++    for (uint32_t chunk = first; chunk <= last; chunk++) {
++        if (committed_chunks.contains(chunk)) {
++            continue;
++        }
++        uint8_t* dst = rdram_base + uint64_t(uint32_t((chunk << 16) + 0x80000000u));
++        if (!VirtualFree(dst, 0x10000, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER)) {
++            return false;
++        }
++        if (VirtualAlloc2(nullptr, dst, 0x10000, MEM_RESERVE | MEM_COMMIT | MEM_REPLACE_PLACEHOLDER,
++                PAGE_READWRITE, nullptr, 0) == nullptr) {
++            return false;
++        }
++        committed_chunks.insert(chunk);
++    }
++    return true;
++}
++#else
++bool recomp::map_tlb_view(uint32_t, uint32_t, uint32_t) { return false; }
++bool recomp::commit_virtual(uint32_t, uint32_t) { return false; }
++#endif
++
+ void init(uint8_t* rdram, recomp_context* ctx, gpr entrypoint) {
+     // Initialize the overlays
+     recomp::overlays::init_overlays();
+@@ -936,16 +989,26 @@ void recomp::start(const recomp::Configuration& cfg) {
+     uint8_t* rdram;
+     bool alloc_failed;
+ #ifdef _WIN32
+-    rdram = reinterpret_cast<uint8_t*>(VirtualAlloc(nullptr, allocation_size, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS));
+-    DWORD old_protect = 0;
++    // South Park: RDRAM is a pagefile-backed section inside a 4GB placeholder so that
++    // TLB-mapped virtual ranges can be mapped as extra views of the same memory.
++    // See recomp::map_tlb_view.
++    rdram = reinterpret_cast<uint8_t*>(VirtualAlloc2(nullptr, nullptr, allocation_size,
++        MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, nullptr, 0));
+     alloc_failed = (rdram == nullptr);
+     if (!alloc_failed) {
+-        // VirtualProtect returns 0 on failure.
+-        alloc_failed = (VirtualProtect(rdram, mem_size, PAGE_READWRITE, &old_protect) == 0);
+-        if (alloc_failed) {
+-            VirtualFree(rdram, 0, MEM_RELEASE);
+-        }
++        rdram_section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
++            (DWORD)(uint64_t(mem_size) >> 32), (DWORD)(mem_size & 0xFFFFFFFFu), nullptr);
++        alloc_failed = (rdram_section == nullptr);
++    }
++    if (!alloc_failed) {
++        // Split the placeholder, then replace the low part with the view.
++        alloc_failed = (VirtualFree(rdram, mem_size, MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER) == 0);
++    }
++    if (!alloc_failed) {
++        alloc_failed = (MapViewOfFile3(rdram_section, nullptr, rdram, 0, mem_size,
++            MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0) == nullptr);
+     }
++    rdram_base = rdram;
+ #else
+     rdram = (uint8_t*)mmap(NULL, allocation_size, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
+     alloc_failed = rdram == reinterpret_cast<uint8_t*>(MAP_FAILED);
+@@ -1000,7 +1063,8 @@ void recomp::start(const recomp::Configuration& cfg) {
+     bool free_failed;
+ #ifdef _WIN32
+     // VirtualFree returns zero on failure.
+-    free_failed = (VirtualFree(rdram, 0, MEM_RELEASE) == 0);
++    // The views and placeholders go away with the process.
++    free_failed = false;
+ #else
+     // munmap returns -1 on failure.
+     free_failed = (munmap(rdram, allocation_size) == -1);
+diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
+index 17d7a47..9306590 100644
+--- a/ultramodern/src/events.cpp
++++ b/ultramodern/src/events.cpp
+@@ -18,6 +18,9 @@
+ #include "ultramodern/rsp.hpp"
+ #include "ultramodern/renderer_context.hpp"
+ 
++// South Park: debug event ring (src/sp_os.cpp).
++extern "C" void sp_debug3(const char* label, uint32_t a, uint32_t b, uint32_t c);
++
+ static ultramodern::events::callbacks_t events_callbacks{};
+ 
+ void ultramodern::events::set_callbacks(const ultramodern::events::callbacks_t& callbacks) {
+@@ -74,6 +77,12 @@ static struct {
+             const OSViMode* next_mode = next_state->mode;
+             if (next_mode == nullptr) {
+                 // Skip the update if the next mode hasn't been set yet.
++                // South Park: the retrace event still takes effect, as on hardware. The game
++                // sets its first VI mode only after it has received a retrace message.
++                ViState* cur = get_cur_state();
++                cur->mq = next_state->mq;
++                cur->msg = next_state->msg;
++                cur->retrace_count = next_state->retrace_count;
+                 return;
+             }
+ 
+@@ -81,6 +90,14 @@ static struct {
+             const OSViFieldRegs* field_regs = &next_mode->fldRegs[field];
+             PTR(void) framebuffer = osVirtualToPhysical(next_state->framebuffer);
+             PTR(void) origin = framebuffer + field_regs->origin;
++            // South Park: its VI modes use an origin offset of 0. RT64 assumes the usual
++            // one-row offset and subtracts a row to find the frame buffer, which then
++            // points into the previous buffer and shows stale frames (flicker).
++            // Report the origin one row in, so RT64 lands on the real buffer start.
++            if (field_regs->origin == 0 && framebuffer != NULLPTR) {
++                uint32_t bytes_per_pixel = ((next_state->control & 0x3) == 0x3) ? 4 : 2;
++                origin += common_regs->width * bytes_per_pixel;
++            }
+ 
+             // Process the VI state flags.
+             uint32_t hStart = common_regs->hStart;
+@@ -227,13 +244,17 @@ void vi_thread_func() {
+             events_context.action_queue.enqueue(DummyWorkloadAction{events_context.vi.get_next_state()->framebuffer});
+         }
+ 
+-        // Queue a screen update for the graphics thread with the current VI register state.
+-        // Doing this before the VI update is equivalent to updating the screen after the previous frame's scanout finished.
+-        events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
+-
+         // Update VI registers and swap VI modes.
+         events_context.vi.update_vi();
+ 
++        // Queue a screen update for the graphics thread with the VI register state latched
++        // just now, as hardware starts scanning that buffer out at this retrace.
++        // South Park: upstream queued the update before update_vi(), one retrace late. This
++        // game rotates three frame buffers and starts drawing into a buffer at the retrace
++        // where the VI leaves it. One retrace late, RT64 was still showing that buffer while
++        // the next frame was drawn into it: half-drawn frames (fog and sky without scenery).
++        events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
++
+         // If the game has started, handle sending VI and AI events.
+         if (ultramodern::is_game_started()) {
+             remaining_retraces--;
+@@ -368,7 +389,10 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+                 // start another graphics task until the RDP is also complete. Games usually preserve the RSP inputs until the RDP
+                 // is finished as well, so sending this early shouldn't be an issue in most cases.
+                 // If this causes issues then the logic can be replaced with responding to yield requests.
+-                sp_complete();
++                // South Park: SP done is sent after the display list has been read (below).
++                // This game treats SP done as "frame data is free" and rebuilds its dynamic
++                // buffers at once; sending it early let it overwrite a list RT64 was still
++                // reading (garbage frames, hangs and crashes in the interpreter).
+                 ultramodern::measure_input_latency();
+ 
+                 PTR(u64) displaylist = task_action->task.t.data_ptr;
+@@ -378,6 +402,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+                 renderer_context->send_dl(&task_action->task);
+                 [[maybe_unused]] auto renderer_end = std::chrono::high_resolution_clock::now();
+ 
++                sp_complete();
+                 dp_complete();
+                 // TODO hook the parsed event up to the actual parsing point when a callback is added to RT64.
+                 ultramodern::extensions::on_displaylist_parsed(displaylist);
+@@ -386,6 +411,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+             }
+             else if (const auto* screen_update_action = std::get_if<ScreenUpdateAction>(&action)) {
+                 events_context.vi.update_screen_regs = screen_update_action->regs;
++                sp_debug3("screen update origin", screen_update_action->regs.VI_ORIGIN_REG, 0, 0);
+                 renderer_context->update_screen();
+                 display_refresh_rate = renderer_context->get_display_framerate();
+                 resolution_scale = renderer_context->get_resolution_scale();
+@@ -462,6 +488,7 @@ void set_dummy_vi(bool odd) {
+ extern "C" void osViSwapBuffer(RDRAM_ARG PTR(void) frameBufPtr) {
+     std::lock_guard lock{ events_context.message_mutex };
+     events_context.vi.get_next_state()->framebuffer = frameBufPtr;
++    sp_debug3("vi swap buffer", (uint32_t)frameBufPtr, 0, 0);
+ }
+ 
+ extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
+diff --git a/ultramodern/src/threadqueue.cpp b/ultramodern/src/threadqueue.cpp
+index f9c0fa1..543d7da 100644
+--- a/ultramodern/src/threadqueue.cpp
++++ b/ultramodern/src/threadqueue.cpp
+@@ -43,14 +43,18 @@ PTR(OSThread) ultramodern::thread_queue_pop(RDRAM_ARG PTR(PTR(OSThread)) queue_)
+ bool ultramodern::thread_queue_remove(RDRAM_ARG PTR(PTR(OSThread)) queue_, PTR(OSThread) t_) {
+     debug_printf("[Thread Queue] Removing thread %d from queue 0x%08X\n", TO_PTR(OSThread, t_)->id, (uintptr_t)queue_);
+ 
+-    PTR(PTR(OSThread)) cur = queue_;
+-    while (cur != NULLPTR) {
+-        PTR(OSThread)* cur_ptr = queue_to_ptr(PASS_RDRAM queue_);
+-        if (*cur_ptr == t_) {
+-            *cur_ptr = TO_PTR(OSThread, *cur_ptr)->next;
++    // South Park: the upstream loop only ever compared the queue head, so removing any
++    // other thread failed and osSetThreadPri then inserted it a second time.
++    if (queue_ == NULLPTR) {
++        return false;
++    }
++    PTR(OSThread)* cur = queue_to_ptr(PASS_RDRAM queue_);
++    while (*cur != NULLPTR) {
++        if (*cur == t_) {
++            *cur = TO_PTR(OSThread, t_)->next;
+             return true;
+         }
+-        cur = TO_PTR(OSThread, *cur_ptr)->next;
++        cur = &TO_PTR(OSThread, *cur)->next;
+     }
+ 
+     return false;

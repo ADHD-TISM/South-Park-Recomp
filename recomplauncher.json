@@ -1,0 +1,128 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "South Park: Recompiled",
+  "repo": "ADHD-TISM/South-Park-Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your South Park ROM for the Nintendo 64 (USA, game code NDTE): a .z64, .n64 or .v64 file.",
+      "formats": [{ "type": "file", "extensions": ["z64", "n64", "v64"] }],
+      "check": { "ids": ["NDTE"] },
+      "dumps": [
+        { "name": "USA (No-Intro, .z64)", "size": 16777216, "crc32": "7d666b9e" },
+        { "name": "USA (No-Intro, .v64)", "size": 16777216, "crc32": "faae9aa3" }
+      ]
+    }
+  ],
+  "start": {
+    "program": ["SouthParkRecompiled.exe"],
+    "args": ["--data", "{data}", "--rom", "{input:game}"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/settings.cfg" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "fullscreen", "label": "Window mode", "group": "Picture",
+      "help": "F11 or Alt+Enter switches while playing. Big Picture mode always starts fullscreen.",
+      "choices": [
+        { "label": "Window", "set": { "fullscreen": "no" } },
+        { "label": "Fullscreen", "set": { "fullscreen": "yes" } }
+      ],
+      "defaults": { "fullscreen": "no" }
+    },
+    {
+      "id": "aspect", "label": "Picture shape", "group": "Picture",
+      "help": "Widescreen shows more of the scene at the sides. The HUD and menus stay in the 4:3 centre.",
+      "choices": [
+        { "label": "Original (4:3)", "set": { "aspect": "original" } },
+        { "label": "Widescreen (fill the window)", "set": { "aspect": "expand" } }
+      ],
+      "defaults": { "aspect": "original" }
+    },
+    {
+      "id": "resolution", "label": "Render resolution", "group": "Picture",
+      "help": "How sharp the 3D is drawn. Match the window is the sharpest.",
+      "choices": [
+        { "label": "Match the window", "set": { "resolution": "auto" } },
+        { "label": "1x (original)", "set": { "resolution": "1x" } },
+        { "label": "2x", "set": { "resolution": "2x" } }
+      ],
+      "defaults": { "resolution": "auto" }
+    },
+    {
+      "id": "msaa", "label": "Anti-aliasing", "group": "Picture",
+      "help": "Smooths the edges of the 3D. Higher costs more graphics power.",
+      "choices": [
+        { "label": "Off", "set": { "msaa": "0" } },
+        { "label": "2x", "set": { "msaa": "2" } },
+        { "label": "4x", "set": { "msaa": "4" } },
+        { "label": "8x", "set": { "msaa": "8" } }
+      ],
+      "defaults": { "msaa": "2" }
+    },
+    {
+      "id": "framerate", "label": "Frame rate", "group": "Picture",
+      "help": "The game runs at 30. Match the display adds in-between frames; it is experimental and the game's speed stays the same.",
+      "choices": [
+        { "label": "Original (30)", "set": { "framerate": "original" } },
+        { "label": "Match the display (experimental)", "set": { "framerate": "display" } }
+      ],
+      "defaults": { "framerate": "original" }
+    },
+    {
+      "id": "api", "label": "Graphics API", "group": "Picture", "advanced": true,
+      "help": "Automatic uses Direct3D 12 on Windows.",
+      "choices": [
+        { "label": "Automatic", "set": { "api": "auto" } },
+        { "label": "Direct3D 12", "set": { "api": "d3d12" } },
+        { "label": "Vulkan", "set": { "api": "vulkan" } }
+      ],
+      "defaults": { "api": "auto" }
+    },
+    {
+      "id": "volume", "label": "Volume", "group": "Sound",
+      "help": "The game's sound in percent.",
+      "slider": { "key": "volume", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "volume": "100" }
+    },
+    {
+      "id": "sticks", "label": "Gamepad sticks", "group": "Controls",
+      "help": "Twin stick: the left stick moves (the N64's C buttons) and the right stick aims. N64 layout: the left stick is the N64 stick, the right stick is the C buttons.",
+      "choices": [
+        { "label": "Twin stick", "set": { "sticks": "twin" } },
+        { "label": "N64 layout", "set": { "sticks": "n64" } }
+      ],
+      "defaults": { "sticks": "twin" }
+    },
+    {
+      "id": "invert_look", "label": "Look up and down", "group": "Controls",
+      "help": "Original: push the aim stick up to look down, as on the N64. Menus are not affected.",
+      "choices": [
+        { "label": "Original (up looks down)", "set": { "invert_look": "no" } },
+        { "label": "Up looks up", "set": { "invert_look": "yes" } }
+      ],
+      "defaults": { "invert_look": "no" }
+    }
+  ],
+  "saves": ["{data}/controllerpak.mpk", "{data}/settings.cfg"],
+  "folders": {
+    "saves": [{ "path": "{data}" }],
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "actions": [
+    { "id": "saves", "label": "Open the data folder", "help": "The Controller Pak file (controllerpak.mpk), settings.cfg and the logs folder.", "open": "saves" }
+  ],
+  "exit_codes": {
+    "0": "ok",
+    "3": "Your South Park ROM is missing, or it is not the USA release (game code NDTE, SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC). Pick your copy again on the game's page."
+  },
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d12": "12_0" } }
+  }
+}
