@@ -139,6 +139,23 @@ Iguana / Acclaim, Turok 2 engine.
   - `pad_*` cannot be bound to Back or Guide (they open the settings menu).
   Not changed: the redraw still replays the list from game memory (a retained frame would be
   the stricter design); zip extraction takes the first ROM-named member.
+- Codex bug hunt over all of src/ (2026-12-01, two follow-up Codex reviews of the fixes). Fixed:
+  Controller Pak written block by block in place (was: whole 32 KB truncated and rewritten per
+  32-byte block); an unreadable pak file is moved to `controllerpak.mpk.bad-<time>[-n]`, and if
+  it cannot be moved it is never written (saving off until restart); a failed block write is
+  undone in memory and returns PFS error 4; start-up quit no longer throws from
+  `current_game.value()` or `init_saving` (runtime patch); audio FIFO count changed with
+  compare-exchange, count read before the bytes left, one AI event per drained buffer;
+  `main_volume`, sample rates (port and runtime) atomic; `get_graphics_config` returns a copy
+  (runtime patch); F11 sets the setting under the menu lock; closing the window with the menu
+  open saves; a failed menu save keeps its keys; settings temp file per process plus a read
+  error check; menu stick latch per pad, erased on disconnect; Escape/F11 not bindable; the
+  per-frame list scan for the debug ring only with SP_RING_DUMP/SP_TRACE/SP_MENU_DEBUG; backdrop
+  grouping by one stable sort. Not changed: two game copies saving settings to one folder at
+  once (not supported); the audio count can still be off by one in a rare overlap (suspected,
+  no stall seen). Checked: save, over, delete on a fresh pak; damaged pak twice (two backups);
+  audio capture 144.6 s in a 146 s run, no clicks in play; 34-stage widescreen chain, 0 problem
+  lines; widescreen star sky full width; window close with the menu open saves.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
