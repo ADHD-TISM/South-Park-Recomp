@@ -11,7 +11,7 @@
 namespace sp {
     namespace menu {
         enum class Key { Toggle, Up, Down, Left, Right, Ok, Back };
-        enum class Result { None, Changed, Quit };
+        enum class Result { None, Changed, Quit, RumbleTest };
 
         // Window thread. Changed: a setting in sp::settings() changed and must be applied.
         Result press(Key key);

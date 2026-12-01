@@ -30,6 +30,7 @@ EOF
 total=$((126 + play + 6))
 shots=""
 for t in $(seq 150 60 $((total - 8))); do shots="$shots $t"; done
+[ -n "$SOAK_SHOTS" ] && shots="$SOAK_SHOTS"   # SOAK_SHOTS="t1 t2 ...": own screenshot times
 SP_PAD_SCRIPT="$BASE;$PLAY" tools/playshots.sh "$total" "$shots" soak > /dev/null
 cp run.log run.soak.log
 echo "soak seed $seed, ${play}s play: $(grep -c 'crash\]\|Failed to find\|stalled' run.log) problem lines"

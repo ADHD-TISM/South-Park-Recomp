@@ -39,7 +39,12 @@ Iguana / Acclaim, Turok 2 engine.
     motor does not move in 17 ms. `set_rumble` (`main.cpp`) now turns the pulses into a level
     (rise per pulse, about 110 ms fall, at least 45 % on a pulse), drives both motors, refreshes
     every 120 ms with a 300 ms limit, and logs once if SDL refuses rumble. The first 8 "on"
-    requests go to the log. Not yet felt on a real gamepad. Port 1 reports a Controller Pak
+    requests go to the log. Trigger: the player taking damage (health 100 to 77 with red
+    flashes at the pulse times, `shots/rmsheet.png`); walking gives none. The user's own
+    sessions logged 0 requests, so whether they were hit is open. The settings menu has a
+    "Test rumble" row: half a second on every gamepad, outcome in the log (SDL said "sent" for
+    the user's Xbox One pad). Gamepads are opened even with `SP_NOPAD`, so scripted runs can
+    rumble a connected pad. Not yet felt on a real gamepad. Port 1 reports a Controller Pak
     and a Rumble Pak at once.
 - Not verified: save over a note, delete a note,
   rumble, a real gamepad, frame pacing, more than 2 players.

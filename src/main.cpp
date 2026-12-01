@@ -195,6 +195,16 @@ namespace {
         case sp::menu::Result::Quit:
             ultramodern::quit();
             break;
+        case sp::menu::Result::RumbleTest:
+            // Half a second on every connected gamepad, with the outcome in the log.
+            for (int i = 0; i < 4; i++) {
+                if (pads[i] != nullptr) {
+                    int failed = SDL_GameControllerRumble(pads[i], 0xC000, 0xC000, 500);
+                    fprintf(stderr, "[sp] rumble test, port %d (%s): %s\n", i + 1, SDL_GameControllerName(pads[i]),
+                        failed ? SDL_GetError() : "sent");
+                }
+            }
+            break;
         default:
             break;
         }

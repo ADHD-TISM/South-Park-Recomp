@@ -19,10 +19,10 @@ namespace {
     int cursor = 0;
     std::vector<std::string> changed_keys;
 
-    enum Row { RowResume, RowVolume, RowWindow, RowAspect, RowResolution, RowMsaa, RowFramerate, RowSticks, RowLook, RowQuit, RowCount };
+    enum Row { RowResume, RowVolume, RowWindow, RowAspect, RowResolution, RowMsaa, RowFramerate, RowSticks, RowLook, RowRumbleTest, RowQuit, RowCount };
     const char* const labels[RowCount] = {
         "Resume", "Volume", "Window mode", "Picture shape", "Render resolution", "Anti-aliasing",
-        "Frame rate", "Gamepad sticks", "Look up and down", "Quit game",
+        "Frame rate", "Gamepad sticks", "Look up and down", "Test rumble", "Quit game",
     };
 
     std::string value_text(int row) {
@@ -300,6 +300,9 @@ sp::menu::Result sp::menu::press(Key key) {
             close_menu();
             return Result::None;
         }
+        if (cursor == RowRumbleTest) {
+            return Result::RumbleTest;
+        }
         if (cursor == RowQuit) {
             close_menu();
             return Result::Quit;
@@ -328,7 +331,7 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     w.cmd(0xED000000, (w.fx(480.0f) << 12) | w.fx(360.0f));
 
     const float left = 70.0f, right = 410.0f, top = 28.0f, bottom = 332.0f;
-    const float row_top = 72.0f, row_pitch = 22.0f;
+    const float row_top = 68.0f, row_pitch = 21.0f;
     w.fill_mode();
     w.color(200, 170, 60, 255);
     w.rect(left - 2, top - 2, right + 2, bottom + 2);
