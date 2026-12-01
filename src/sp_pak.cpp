@@ -66,9 +66,43 @@ namespace {
         }
     }
 
-    void save_pak() {
-        std::ofstream out{ pak_path(), std::ios::binary | std::ios::trunc };
-        out.write(reinterpret_cast<const char*>(pak.data()), pak.size());
+    // The whole image: written to controllerpak.mpk.new, then swapped in, so a full disk or a
+    // crash never leaves a short pak file behind.
+    bool save_pak() {
+        std::filesystem::path path = pak_path();
+        std::filesystem::path temp = path;
+        temp += ".new";
+        std::error_code ec;
+        {
+            std::ofstream out{ temp, std::ios::binary | std::ios::trunc };
+            out.write(reinterpret_cast<const char*>(pak.data()), pak.size());
+            out.close();
+            if (out.fail()) {
+                std::filesystem::remove(temp, ec);
+                return false;
+            }
+        }
+        std::filesystem::rename(temp, path, ec);
+        if (ec) {
+            std::filesystem::remove(temp, ec);
+            return false;
+        }
+        return true;
+    }
+
+    // One 32-byte block, written in place: the game writes a note block by block, and the
+    // file already holds the whole image. Before, every block rewrote and truncated the whole
+    // 32 KB file, so a failure in the middle of a save could shorten it and lose every note.
+    bool save_block(uint32_t address) {
+        std::fstream file{ pak_path(), std::ios::in | std::ios::out | std::ios::binary };
+        if (!file) {
+            return save_pak();
+        }
+        file.seekp((std::streamoff)address * 32);
+        file.write(reinterpret_cast<const char*>(pak.data() + address * 32), 32);
+        file.flush();
+        file.close();
+        return !file.fail();
     }
 
     void load_pak() {
@@ -76,12 +110,26 @@ namespace {
             return;
         }
         pak_loaded = true;
-        std::ifstream in{ pak_path(), std::ios::binary };
-        if (in && in.read(reinterpret_cast<char*>(pak.data()), pak.size())) {
-            return;
+        std::filesystem::path path = pak_path();
+        std::error_code ec;
+        bool exists = std::filesystem::exists(path, ec);
+        {
+            std::ifstream in{ path, std::ios::binary };
+            if (in && in.read(reinterpret_cast<char*>(pak.data()), pak.size())) {
+                return;
+            }
+        }
+        if (exists) {
+            // A pak file that is there but short or unreadable is kept, not formatted over.
+            std::filesystem::path bad = path;
+            bad += ".bad";
+            std::filesystem::rename(path, bad, ec);
+            fprintf(stderr, "[sp] controllerpak.mpk could not be read; kept as controllerpak.mpk.bad, a new pak was made\n");
         }
         format_pak();
-        save_pak();
+        if (!save_pak()) {
+            fprintf(stderr, "[sp] could not write controllerpak.mpk\n");
+        }
     }
 }
 
@@ -119,7 +167,17 @@ extern "C" void __osContRamWrite_sp(uint8_t* rdram, recomp_context* ctx) {
         for (int i = 0; i < 32; i++) {
             pak[address * 32 + i] = (uint8_t)MEM_B(i, buffer);
         }
-        save_pak();
+        if (!save_block(address)) {
+            // Tell the game: it then reports the save as failed instead of successful.
+            constexpr int PFS_ERR_CONTRFAIL = 4;
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                fprintf(stderr, "[sp] could not write controllerpak.mpk (disk full or file locked?)\n");
+            }
+            ctx->r2 = PFS_ERR_CONTRFAIL;
+            return;
+        }
     }
     ctx->r2 = 0;
 }

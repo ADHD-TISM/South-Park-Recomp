@@ -280,6 +280,11 @@ namespace {
     };
 }
 
+void sp::menu::set_fullscreen(bool fullscreen) {
+    std::lock_guard guard{ lock };
+    sp::settings().fullscreen = fullscreen;
+}
+
 bool sp::menu::is_open() {
     return open_flag.load(std::memory_order_relaxed);
 }

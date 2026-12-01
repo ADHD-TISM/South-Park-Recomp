@@ -202,8 +202,10 @@ extern "C" void osAiSetNextBuffer_sp(uint8_t* rdram, recomp_context* ctx) {
     uint32_t bytes = (uint32_t)ctx->r5;
     last_ai_buffer_bytes = bytes;
     ultramodern::queue_audio_buffer(rdram, (PTR(s16))ctx->r4, bytes);
+    // One atomic step: the VI thread lowers the count at the same time (audio_vi_tick).
     int count = ai_fifo_count.load();
-    ai_fifo_count = count < 2 ? count + 1 : 2;
+    while (count < 2 && !ai_fifo_count.compare_exchange_weak(count, count + 1)) {
+    }
     ctx->r2 = 0;
 }
 
@@ -240,10 +242,13 @@ void sp::audio_vi_tick() {
     }
     int left = ai_buffers_left();
     int count = ai_fifo_count.load();
+    // Lower the count in one atomic step, so a buffer the game queues meanwhile is not lost,
+    // and raise one AI event for each buffer that finished (two can finish in one VI).
+    while (left < count && !ai_fifo_count.compare_exchange_weak(count, left)) {
+    }
     if (left < count) {
-        ai_fifo_count = left;
         PTR(OSMesgQueue) mq = ai_event_mq.load();
-        if (mq != NULLPTR) {
+        for (int i = left; i < count && mq != NULLPTR; i++) {
             ultramodern::enqueue_external_message_src(mq, ai_event_msg.load(), false, ultramodern::EventMessageSource::Ai);
         }
     }

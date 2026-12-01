@@ -16,6 +16,8 @@ namespace sp {
         // Window thread. Changed: a setting in sp::settings() changed and must be applied.
         Result press(Key key);
         bool is_open();
+        // F11 and Alt+Enter: change the fullscreen setting under the menu's lock.
+        void set_fullscreen(bool fullscreen);
         // GetTickCount() time of the last frame the menu was put into a display list; 0 = never.
         uint32_t last_draw_ms();
         // The colour image (frame buffer address) the last drawn menu went into; 0 = none.

@@ -6,6 +6,8 @@
 #include <fstream>
 #include <sstream>
 
+#include <Windows.h>
+
 namespace {
     sp::Settings make_defaults() {
         sp::Settings s;
@@ -240,6 +242,10 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
             }
             lines.push_back(line);
         }
+        if (in.bad()) {
+            error = "Could not read " + settings_path.string() + "; settings not saved";
+            return false;
+        }
     }
     for (const std::string& key : keys) {
         std::string replacement = key + " = " + value_of(key);
@@ -265,7 +271,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
     // Write a new file beside the old one and swap it in only when it is complete, so a full
     // disk or a crash cannot leave half a settings file.
     std::filesystem::path temp = settings_path;
-    temp += ".new";
+    temp += "." + std::to_string(GetCurrentProcessId()) + ".new"; // one per process
     {
         std::ofstream out{ temp, std::ios::trunc };
         out << text.str();

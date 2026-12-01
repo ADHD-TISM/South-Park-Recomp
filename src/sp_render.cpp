@@ -256,7 +256,7 @@ sp::renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Wi
     app = std::make_unique<RT64::Application>(appCore, appConfig);
 
     // Set initial user config settings based on the current settings.
-    auto& cur_config = ultramodern::renderer::get_graphics_config();
+    const auto cur_config = ultramodern::renderer::get_graphics_config();
     set_application_user_config(app.get(), cur_config);
     app->userConfig.developerMode = debug;
     // Force gbi depth branches to prevent LODs from kicking in.
@@ -535,21 +535,26 @@ static void widen_backdrop(uint8_t* rdram, uint32_t dl_address, float widen) {
         return;
     }
 
-    // Pass 2: test every call target that is drawn 40 times or more.
-    for (size_t first = 0; first < draws.size(); first++) {
-        uint32_t target = draws[first].target;
-        if (target == 0) {
+    // Pass 2: test every call target that is drawn 40 times or more. The draws are grouped by
+    // target in one sort (stable, so each group keeps list order); before, each distinct target
+    // rescanned the rest of the list.
+    static std::vector<uint32_t> order;
+    order.resize(draws.size());
+    for (uint32_t k = 0; k < (uint32_t)order.size(); k++) {
+        order[k] = k;
+    }
+    std::stable_sort(order.begin(), order.end(), [](uint32_t a, uint32_t b) { return draws[a].target < draws[b].target; });
+    for (size_t group = 0, group_end = 0; group < order.size(); group = group_end) {
+        group_end = group;
+        while (group_end < order.size() && draws[order[group_end]].target == draws[order[group]].target) {
+            group_end++;
+        }
+        if (group_end - group < 40) {
             continue;
         }
         wall.clear();
-        for (size_t k = first; k < draws.size(); k++) {
-            if (draws[k].target == target) {
-                wall.push_back(draws[k]);
-                draws[k].target = 0;
-            }
-        }
-        if (wall.size() < 40) {
-            continue;
+        for (size_t k = group; k < group_end; k++) {
+            wall.push_back(draws[order[k]]);
         }
 
         // Same projection, same rotation and scale for every tile.
@@ -750,7 +755,8 @@ void sp::renderer::RT64Context::send_dl(const OSTask* task) {
     }
     // Debug ring: the list address and the last colour image the top-level list selects.
     uint32_t target_image = 0;
-    {
+    static const bool want_target = std::getenv("SP_RING_DUMP") != nullptr || std::getenv("SP_TRACE") != nullptr || std::getenv("SP_MENU_DEBUG") != nullptr;
+    if (want_target) {
         uint32_t list = (uint32_t)task->t.data_ptr;
         if ((list >> 23) == (0x80000000u >> 23)) {
             const uint32_t* w = reinterpret_cast<const uint32_t*>(app->core.RDRAM + (list & 0x7FFFFF));

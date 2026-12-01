@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -64,7 +65,7 @@ namespace {
         return count;
     }
     std::filesystem::path rom_path;
-    float main_volume = 1.0f;
+    std::atomic<float> main_volume{ 1.0f }; // written by the window thread, read for each audio buffer
     // Guards pads[]: the window thread opens and closes gamepads, the game thread reads them
     // and sends rumble. Without it a pad that disconnects mid-read leaves a closed handle in use.
     std::mutex pads_mutex;
@@ -344,6 +345,11 @@ namespace {
         while (SDL_PollEvent(&event)) {
             switch (event.type) {
             case SDL_QUIT:
+                // Window closed with the settings menu open: close it first, which saves changes.
+                if (sp::menu::is_open()) {
+                    sp::menu::press(sp::menu::Key::Toggle);
+                }
+                ultramodern_hold_retrace.store(false);
                 ultramodern::quit();
                 break;
             case SDL_KEYDOWN:
@@ -351,7 +357,7 @@ namespace {
                 if (event.key.repeat == 0 && (event.key.keysym.scancode == SDL_SCANCODE_F11 ||
                         (event.key.keysym.scancode == SDL_SCANCODE_RETURN && (event.key.keysym.mod & KMOD_ALT)))) {
                     fullscreen_now = !fullscreen_now;
-                    sp::settings().fullscreen = fullscreen_now;
+                    sp::menu::set_fullscreen(fullscreen_now);
                     ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
                 }
                 else if (event.key.repeat == 0 && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
@@ -397,10 +403,12 @@ namespace {
             case SDL_CONTROLLERAXISMOTION:
                 // Either stick moves the settings menu: one step per push.
                 if (event.caxis.axis <= SDL_CONTROLLER_AXIS_RIGHTY) {
-                    static int held[4] = {};
-                    int dir = event.caxis.value > 20000 ? 1 : event.caxis.value < -20000 ? -1 : (event.caxis.value > -9000 && event.caxis.value < 9000) ? 0 : held[event.caxis.axis];
-                    if (dir != held[event.caxis.axis]) {
-                        held[event.caxis.axis] = dir;
+                    // One latch per gamepad and axis, so a second pad's push is not hidden by the first.
+                    static std::map<SDL_JoystickID, std::array<int, 4>> latches;
+                    int& held = latches[event.caxis.which][event.caxis.axis];
+                    int dir = event.caxis.value > 20000 ? 1 : event.caxis.value < -20000 ? -1 : (event.caxis.value > -9000 && event.caxis.value < 9000) ? 0 : held;
+                    if (dir != held) {
+                        held = dir;
                         if (dir != 0 && sp::menu::is_open()) {
                             bool horizontal = event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || event.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTX;
                             menu_key(horizontal ? (dir > 0 ? sp::menu::Key::Right : sp::menu::Key::Left)
@@ -440,8 +448,8 @@ namespace {
     // ---------------------------------------------------------------- audio
     SDL_AudioCVT audio_convert;
     SDL_AudioDeviceID audio_device = 0;
-    uint32_t sample_rate = 48000;
-    uint32_t output_sample_rate = 48000;
+    std::atomic<uint32_t> sample_rate{ 48000 };        // set by the game's audio set-up, read by the VI thread
+    std::atomic<uint32_t> output_sample_rate{ 48000 };
     constexpr uint32_t input_channels = 2;
     uint32_t output_channels = 2;
     constexpr uint32_t duplicated_input_frames = 4;
@@ -471,9 +479,10 @@ namespace {
             swap_buffer[i] = duplicated_sample_buffer[i];
         }
         // Samples arrive word-swapped: left and right are exchanged by the endian handling.
+        const float gain = (0.5f / 32768.0f) * main_volume.load(std::memory_order_relaxed); // one value per buffer
         for (size_t i = 0; i < sample_count; i += input_channels) {
-            swap_buffer[i + 0 + duplicated_input_frames * input_channels] = audio_data[i + 1] * (0.5f / 32768.0f) * main_volume;
-            swap_buffer[i + 1 + duplicated_input_frames * input_channels] = audio_data[i + 0] * (0.5f / 32768.0f) * main_volume;
+            swap_buffer[i + 0 + duplicated_input_frames * input_channels] = audio_data[i + 1] * gain;
+            swap_buffer[i + 1 + duplicated_input_frames * input_channels] = audio_data[i + 0] * gain;
         }
         if (sample_count <= duplicated_input_frames * input_channels) {
             return;
@@ -700,7 +709,7 @@ namespace {
                 }
             }
             if (key_binds[i].empty()) {
-                fprintf(stderr, "[sp] key_%s has no key (',' and '#' cannot be bound)\n", bind_names[i]);
+                fprintf(stderr, "[sp] key_%s has no usable key, so it does nothing on the keyboard (',' and '#' cannot be bound)\n", bind_names[i]);
             }
         }
         for (int i = 0; i < 6; i++) {
