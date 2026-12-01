@@ -16,6 +16,8 @@
 namespace {
     std::mutex lock;                 // guards everything below and sp::settings() while the menu edits it
     std::atomic_bool open_flag{ false };
+    std::atomic<uint32_t> drawn_at{ 0 };
+    std::atomic<uint32_t> drawn_into{ 0 };
     int cursor = 0;
     std::vector<std::string> changed_keys;
 
@@ -186,21 +188,26 @@ namespace {
         uint32_t* sync = nullptr;      // the list's FullSync command
         uint32_t* last_end = nullptr;  // the top-level list's EndDL
         bool patched = false;          // the list already calls the menu list (a redraw)
+        bool patched_branch = false;   // ... as a branch (in place of EndDL), not a call
         uint32_t fb_width = 0;
+        uint32_t cimg = 0;             // the colour image selected when the walk stopped
     };
 
     // Follow the display list as the renderer will, up to its FullSync.
     bool walk(uint8_t* rdram, uint32_t address, int depth, Found& found, int& budget) {
-        if (depth > 12 || (address >> 24) != 0x80) {
+        if (depth > 12 || (address >> 24) != 0x80 || (address & 7) != 0) {
             return false;
         }
         uint32_t* words = reinterpret_cast<uint32_t*>(rdram + (address & 0x00FFFFFF));
-        for (int i = 0; budget-- > 0; i++) {
+        // Commands left before the end of the 16 MB the renderer addresses.
+        int span = (int)((0x01000000u - (address & 0x00FFFFFF)) / 8);
+        for (int i = 0; budget-- > 0 && i < span; i++) {
             uint32_t w0 = words[i * 2];
             uint32_t w1 = words[i * 2 + 1];
             uint32_t op = w0 >> 24;
             if (op == 0xFF) {
                 found.fb_width = (w0 & 0xFFF) + 1;
+                found.cimg = w1;
             }
             else if (op == 0xE9) {
                 found.sync = &words[i * 2];
@@ -208,6 +215,7 @@ namespace {
             }
             else if (op == 0xDE && w1 == (0x80000000u | list_phys)) {
                 found.patched = true;
+                found.patched_branch = ((w0 >> 16) & 0xFF) != 0;
                 return true;
             }
             else if (op == 0xDE) {
@@ -276,6 +284,14 @@ bool sp::menu::is_open() {
     return open_flag.load(std::memory_order_relaxed);
 }
 
+uint32_t sp::menu::last_draw_ms() {
+    return drawn_at.load(std::memory_order_relaxed);
+}
+
+uint32_t sp::menu::last_target() {
+    return drawn_into.load(std::memory_order_relaxed);
+}
+
 sp::menu::Result sp::menu::press(Key key) {
     std::lock_guard guard{ lock };
     if (!open_flag.load()) {
@@ -325,14 +341,18 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     Found found;
     int budget = 60000;
     walk(rdram, dl_address, 0, found, budget);
+    static int debug_lines = 0;
+    if (std::getenv("SP_MENU_DEBUG") != nullptr && debug_lines++ < 12) {
+        fprintf(stderr, "[sp] menu draw: list %08X sync %d end %d patched %d branch %d width %u budget %d\n", dl_address,
+            found.sync != nullptr, found.last_end != nullptr, (int)found.patched, (int)found.patched_branch, found.fb_width, budget);
+    }
     if (found.sync == nullptr && found.last_end == nullptr && !found.patched) {
         return;
     }
-    // Remember how the list was patched, for a redraw of the same list while the game is held.
-    static bool sync_form = true;
-    if (!found.patched) {
-        sync_form = found.sync != nullptr;
-    }
+    // A redraw of an already patched list: the command found tells which form was used.
+    bool sync_form = found.patched ? !found.patched_branch : found.sync != nullptr;
+    drawn_at.store(GetTickCount(), std::memory_order_relaxed);
+    drawn_into.store(found.cimg, std::memory_order_relaxed);
     Writer w{ reinterpret_cast<uint32_t*>(rdram + list_phys), (found.fb_width >= 160 ? (float)found.fb_width : 480.0f) / 480.0f };
 
     // One-cycle mode, blended, no depth, bilinear text; whole-screen scissor.

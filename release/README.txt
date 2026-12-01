@@ -58,7 +58,7 @@ Controls can be changed there too: key_a, key_b, key_z, key_start, key_l, key_r,
 key_c_down, key_c_left, key_c_right, key_d_up, key_d_down, key_d_left, key_d_right,
 key_stick_up, key_stick_down, key_stick_left, key_stick_right take up to 4 key names each
 (for example: key_a = x, left shift). pad_a, pad_b, pad_z, pad_start, pad_l and pad_r take
-gamepad control names (a, b, x, y, start, back, leftshoulder, rightshoulder, leftstick,
+gamepad control names (a, b, x, y, start, leftshoulder, rightshoulder, leftstick,
 rightstick, lefttrigger, righttrigger). RecompLauncher shows the keyboard keys on the game's page.
 
 Data folder

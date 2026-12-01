@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -64,6 +65,9 @@ namespace {
     }
     std::filesystem::path rom_path;
     float main_volume = 1.0f;
+    // Guards pads[]: the window thread opens and closes gamepads, the game thread reads them
+    // and sends rumble. Without it a pad that disconnects mid-read leaves a closed handle in use.
+    std::mutex pads_mutex;
     std::atomic_bool sticks_n64{ false }; // sp::settings().sticks == "n64", for the input thread
     std::atomic_int rumble_calls{ 0 }, rumble_on_calls{ 0 }; // the game's motor requests so far
     std::atomic_bool game_start_requested = false;
@@ -200,11 +204,13 @@ namespace {
             apply_live_settings();
             break;
         case sp::menu::Result::Quit:
+            ultramodern_hold_retrace.store(false);
             ultramodern::quit();
             break;
         case sp::menu::Result::RumbleTest:
             // Half a second on every connected gamepad, with the outcome in the log.
             for (int i = 0; i < 4; i++) {
+                std::lock_guard pad_lock{ pads_mutex };
                 if (pads[i] != nullptr) {
                     int failed = SDL_GameControllerRumble(pads[i], 0xC000, 0xC000, 500);
                     fprintf(stderr, "[sp] rumble test, port %d (%s): %s\n", i + 1, SDL_GameControllerName(pads[i]),
@@ -284,14 +290,28 @@ namespace {
         run_menu_script();
         // The game stands still while the settings menu is open (no retrace messages).
         {
-            static bool held = false;
+            static bool held = false, gave_up = false;
+            static uint32_t opened_at = 0;
             bool open = sp::menu::is_open();
-            if (open != held) {
-                held = open;
-                if (!open) {
+            if (!open) {
+                gave_up = false;
+            }
+            else if (!held && !gave_up) {
+                opened_at = GetTickCount();   // the same clock as sp::menu::last_draw_ms()
+            }
+            // If the menu could not be put into the game's display list for 700 ms, it is not
+            // on screen: let the game run, so the player is not left with a frozen picture.
+            if (open && held && GetTickCount() - opened_at > 700 && sp::menu::last_draw_ms() < opened_at) {
+                gave_up = true;
+                fprintf(stderr, "[sp] settings menu could not be drawn; the game is not held\n");
+            }
+            bool want = open && !gave_up;
+            if (want != held) {
+                held = want;
+                if (!want) {
                     sp::stall_reset.store(true);
                 }
-                ultramodern_hold_retrace.store(open);
+                ultramodern_hold_retrace.store(want);
             }
         }
         // Window shape for the widescreen culling hook (sp_widen_cull). 0 = 4:3 picture.
@@ -371,7 +391,8 @@ namespace {
                     }
                 }
                 break;
-            case SDL_CONTROLLERDEVICEADDED:
+            case SDL_CONTROLLERDEVICEADDED: {
+                std::lock_guard pad_lock{ pads_mutex };
                 for (auto& pad : pads) {
                     // SP_NOPAD: scripted runs leave the gamepad alone (no input, no rumble).
                     if (pad == nullptr && std::getenv("SP_NOPAD") == nullptr) {
@@ -380,7 +401,9 @@ namespace {
                     }
                 }
                 break;
-            case SDL_CONTROLLERDEVICEREMOVED:
+            }
+            case SDL_CONTROLLERDEVICEREMOVED: {
+                std::lock_guard pad_lock{ pads_mutex };
                 for (auto& pad : pads) {
                     if (pad != nullptr &&
                         SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == event.cdevice.which) {
@@ -389,6 +412,7 @@ namespace {
                     }
                 }
                 break;
+            }
             default:
                 break;
             }
@@ -661,7 +685,10 @@ namespace {
             for (const std::string& name : split_names(it != table.end() ? it->second : std::string())) {
                 SDL_GameControllerButton button = SDL_GameControllerGetButtonFromString(name.c_str());
                 SDL_GameControllerAxis trigger = SDL_GameControllerGetAxisFromString(name.c_str());
-                if (button != SDL_CONTROLLER_BUTTON_INVALID) {
+                if (button == SDL_CONTROLLER_BUTTON_BACK || button == SDL_CONTROLLER_BUTTON_GUIDE) {
+                    fprintf(stderr, "[sp] pad_%s: \"%s\" opens the settings menu and cannot be bound\n", bind_names[i], name.c_str());
+                }
+                else if (button != SDL_CONTROLLER_BUTTON_INVALID) {
                     pad_binds[i].push_back({ false, (int)button });
                 }
                 else if (trigger == SDL_CONTROLLER_AXIS_TRIGGERLEFT || trigger == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
@@ -808,6 +835,7 @@ namespace {
             return false;
         }
         static const bool no_pads = std::getenv("SP_NOPAD") != nullptr;
+        std::lock_guard pad_lock{ pads_mutex };
         SDL_GameController* controller = no_pads ? nullptr : pads[controller_num];
         if (controller_num != 0 && controller == nullptr && controller_num >= forced_ports()) {
             return false;
@@ -924,33 +952,33 @@ namespace {
                 // nothing rumbled. Guard: when a block is enabled but inactive for 3 s of real
                 // gameplay (mode 13, no menu open, not paused), switch it on. Each change of the
                 // switch goes to the log (60 lines at most).
-                uint32_t menu_depth, paused, active;
+                uint32_t menu_depth, paused;
                 std::memcpy(&menu_depth, sp::rdram_base + 0x000CC4C0, 4);
                 std::memcpy(&paused, sp::rdram_base + 0x000CD360, 4);
-                std::memcpy(&active, sp::rdram_base + 0x000E3EB0 + 0xD8, 4);
-                static uint32_t last_active = 0, inactive_since = 0;
-                static int changes = 0;
-                if (active != last_active && changes++ < 60) {
-                    fprintf(stderr, "[sp] rumble active %u at %u ms (mode %u, menu depth %u, paused %u)\n", active, now_ms, mode, menu_depth, paused);
-                }
-                last_active = active;
                 bool playing = mode == 13 && menu_depth == 0 && paused == 0;
-                if (!playing || active != 0) {
-                    inactive_since = now_ms;
-                }
-                else if (now_ms - inactive_since >= 3000) {
-                    inactive_since = now_ms;
-                    for (int n = 0; n < 4; n++) {
-                        uint32_t block = 0x000E3EB0 + n * 0x230, enabled;
-                        std::memcpy(&enabled, sp::rdram_base + block + 0xD4, 4);
-                        if (enabled != 0) {
-                            uint32_t one = 1;
-                            std::memcpy(sp::rdram_base + block + 0xD8, &one, 4);
-                        }
+                static uint32_t last_active[4] = {}, inactive_since[4] = {};
+                static int changes = 0;
+                // Each port by itself: only a block that is present and enabled is touched.
+                for (int n = 0; n < 4; n++) {
+                    uint32_t block = 0x000E3EB0 + n * 0x230, present, enabled, active;
+                    std::memcpy(&present, sp::rdram_base + block, 4);
+                    std::memcpy(&enabled, sp::rdram_base + block + 0xD4, 4);
+                    std::memcpy(&active, sp::rdram_base + block + 0xD8, 4);
+                    if (active != last_active[n] && changes++ < 60) {
+                        fprintf(stderr, "[sp] rumble active %u on port %d at %u ms (mode %u, menu depth %u, paused %u)\n", active, n + 1, now_ms, mode, menu_depth, paused);
                     }
-                    last_active = 1;
-                    if (changes++ < 60) {
-                        fprintf(stderr, "[sp] rumble switched active by the port at %u ms (it was off for 3 s of play)\n", now_ms);
+                    last_active[n] = active;
+                    if (!playing || active != 0 || present == 0 || enabled == 0) {
+                        inactive_since[n] = now_ms;
+                    }
+                    else if (now_ms - inactive_since[n] >= 3000) {
+                        inactive_since[n] = now_ms;
+                        uint32_t one = 1;
+                        std::memcpy(sp::rdram_base + block + 0xD8, &one, 4);
+                        last_active[n] = 1;
+                        if (changes++ < 60) {
+                            fprintf(stderr, "[sp] rumble switched active by the port, port %d at %u ms (it was off for 3 s of play)\n", n + 1, now_ms);
+                        }
                     }
                 }
             }
@@ -1088,6 +1116,7 @@ namespace {
         static uint32_t sent_at[4] = {};
         static bool failure_logged = false;
         level[controller_num] = rumble ? level[controller_num] * 0.6f + 0.4f : level[controller_num] * 0.8f;
+        std::lock_guard pad_lock{ pads_mutex };
         if (!rumble || pads[controller_num] == nullptr) {
             return;
         }
@@ -1169,6 +1198,13 @@ namespace {
     // Write the N64 ROM inside a zip archive to <data_dir>/rom_from_zip.tmp and return that
     // path. Empty, with `error` set, when the archive cannot be read or holds no ROM.
     std::filesystem::path extract_rom_from_zip(const std::filesystem::path& zip_path, const std::filesystem::path& data_dir, std::string& error) {
+        // An N64 ROM is 64 MB at most, so a far larger archive is not one: do not load it.
+        std::error_code size_error;
+        std::uintmax_t archive_size = std::filesystem::file_size(zip_path, size_error);
+        if (size_error || archive_size > 0x8000000) {
+            error = "Could not read the zip file (missing, or over 128 MB): " + zip_path.string();
+            return {};
+        }
         std::ifstream in{ zip_path, std::ios::binary };
         std::vector<char> archive{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
         mz_zip_archive zip{};
@@ -1194,11 +1230,17 @@ namespace {
             if (!mz_zip_reader_extract_to_mem(&zip, i, rom.data(), rom.size(), 0)) {
                 continue;
             }
-            std::filesystem::path target = data_dir / "rom_from_zip.tmp";
+            // One name per process, so two games started at once do not share the file.
+            std::filesystem::path target = data_dir / ("rom_from_zip." + std::to_string(GetCurrentProcessId()) + ".tmp");
             std::ofstream file{ target, std::ios::binary | std::ios::trunc };
             file.write(rom.data(), (std::streamsize)rom.size());
-            if (file) {
+            file.close();
+            if (!file.fail()) {
                 out = target;
+            }
+            else {
+                std::error_code remove_error;
+                std::filesystem::remove(target, remove_error);
             }
         }
         mz_zip_reader_end(&zip);

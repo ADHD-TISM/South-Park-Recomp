@@ -16,6 +16,10 @@ namespace sp {
         // Window thread. Changed: a setting in sp::settings() changed and must be applied.
         Result press(Key key);
         bool is_open();
+        // SDL_GetTicks() time of the last frame the menu was put into a display list; 0 = never.
+        uint32_t last_draw_ms();
+        // The colour image (frame buffer address) the last drawn menu went into; 0 = none.
+        uint32_t last_target();
 
         // Render thread, before the display list at `dl_address` is processed.
         void draw(uint8_t* rdram, uint32_t dl_address);

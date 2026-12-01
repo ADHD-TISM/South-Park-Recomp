@@ -178,7 +178,7 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
         out << default_file;
         out << "\n# Controls. Up to 4 names per line, separated by commas.\n"
                "# key_*: keyboard keys by name (a, 1, space, return, up, left shift, f5, ...).\n"
-               "# pad_*: gamepad controls (a, b, x, y, start, back, leftshoulder, rightshoulder,\n"
+               "# pad_*: gamepad controls (a, b, x, y, start, leftshoulder, rightshoulder,\n"
                "#        leftstick, rightstick, lefttrigger, righttrigger).\n"
                "# The gamepad sticks follow \"sticks\"; its D-pad is the N64 D-pad.\n";
         for (const auto& entry : binding_defaults()) {
@@ -225,7 +225,14 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
     }
     std::vector<std::string> lines;
     {
+        // A file that exists but cannot be read must not be replaced by a shorter one.
+        std::error_code exists_error;
+        bool exists = std::filesystem::exists(settings_path, exists_error);
         std::ifstream in{ settings_path };
+        if (exists && !in) {
+            error = "Could not read " + settings_path.string() + "; settings not saved";
+            return false;
+        }
         std::string line;
         while (std::getline(in, line)) {
             if (!line.empty() && line.back() == '\r') {
@@ -242,7 +249,8 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
             std::string body = hash == std::string::npos ? line : line.substr(0, hash);
             size_t equals = body.find('=');
             if (equals != std::string::npos && lower(trim(body.substr(0, equals))) == key) {
-                line = replacement;
+                // Keep a comment that follows the value on the same line.
+                line = hash == std::string::npos ? replacement : replacement + "  " + line.substr(hash);
                 found = true;
             }
         }
@@ -254,10 +262,27 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
     for (const std::string& line : lines) {
         text << line << "\n";
     }
-    std::ofstream out{ settings_path, std::ios::trunc };
-    out << text.str();
-    if (!out) {
-        error = "Could not write " + settings_path.string();
+    // Write a new file beside the old one and swap it in only when it is complete, so a full
+    // disk or a crash cannot leave half a settings file.
+    std::filesystem::path temp = settings_path;
+    temp += ".new";
+    {
+        std::ofstream out{ temp, std::ios::trunc };
+        out << text.str();
+        out.close();
+        if (out.fail()) {
+            std::error_code ignored;
+            std::filesystem::remove(temp, ignored);
+            error = "Could not write " + temp.string();
+            return false;
+        }
+    }
+    std::error_code ec;
+    std::filesystem::rename(temp, settings_path, ec);
+    if (ec) {
+        std::error_code ignored;
+        std::filesystem::remove(temp, ignored);
+        error = "Could not replace " + settings_path.string();
         return false;
     }
     return true;

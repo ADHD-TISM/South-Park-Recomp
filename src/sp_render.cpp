@@ -28,6 +28,12 @@ extern std::atomic_bool ultramodern_hold_retrace;
 // The last display list task, kept to draw the frame again while the game is held.
 static OSTask last_task{};
 static bool have_last_task = false;
+// Screen updates since the last display list arrived. The held game still finishes the frame
+// it was building, so the redraw waits until no list has come for a few retraces: then the
+// game's threads are blocked and the list's memory is no longer being rewritten.
+static int updates_since_list = 0;
+// The colour image (frame buffer) the last display list drew into.
+static uint32_t last_target = 0;
 
 static RT64::UserConfiguration::Antialiasing device_max_msaa = RT64::UserConfiguration::Antialiasing::None;
 static bool sample_positions_supported = false;
@@ -759,6 +765,8 @@ void sp::renderer::RT64Context::send_dl(const OSTask* task) {
     sp::menu::draw(app->core.RDRAM, (uint32_t)task->t.data_ptr);
     last_task = *task;
     have_last_task = true;
+    updates_since_list = 0;
+    last_target = target_image;
     sp_debug3("dl begin", (uint32_t)task->t.data_ptr, target_image, 0);
     app->state->rsp->reset();
     app->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
@@ -769,11 +777,31 @@ void sp::renderer::RT64Context::send_dl(const OSTask* task) {
 void sp::renderer::RT64Context::update_screen() {
     // The settings menu holds the game: no new display lists arrive. Draw the last frame again
     // with the menu's current state, so the menu still moves on screen.
-    if (have_last_task && ultramodern_hold_retrace.load(std::memory_order_relaxed) && sp::menu::is_open()) {
+    updates_since_list++;
+    static int debug_lines = 0;
+    if (std::getenv("SP_MENU_DEBUG") != nullptr && sp::menu::is_open() && debug_lines++ < 12) {
+        fprintf(stderr, "[sp] update_screen: since list %d, held %d, have task %d, target %08X, origin %08X, width %u\n", updates_since_list,
+            (int)ultramodern_hold_retrace.load(), (int)have_last_task, last_target,
+            (uint32_t)ultramodern::renderer::get_vi_regs()->VI_ORIGIN_REG, (uint32_t)ultramodern::renderer::get_vi_regs()->VI_WIDTH_REG);
+    }
+    static const int gate = std::getenv("SP_MENU_GATE") ? std::atoi(std::getenv("SP_MENU_GATE")) : 4;
+    if (have_last_task && updates_since_list >= gate && ultramodern_hold_retrace.load(std::memory_order_relaxed) && sp::menu::is_open()) {
         sp::menu::draw(app->core.RDRAM, (uint32_t)last_task.t.data_ptr);
         app->state->rsp->reset();
         app->interpreter->loadUCodeGBI(last_task.t.ucode & 0x3FFFFFF, last_task.t.ucode_data & 0x3FFFFFF, true);
         app->processDisplayLists(app->core.RDRAM, last_task.t.data_ptr & 0x3FFFFFF, 0, true);
+        // Show the buffer that was just drawn. The held game may not have swapped to its last
+        // frame yet (it waits for a retrace first), and then the VI still points at the frame
+        // before it. Same origin rule as update_vi in events.cpp: one row into the buffer.
+        // The target comes from the menu's walk of the list: the colour image in force at the
+        // list's FullSync. (The last one named in the top-level list alone can be another buffer.)
+        static const bool no_origin = std::getenv("SP_MENU_NO_ORIGIN") != nullptr;
+        uint32_t shown = sp::menu::last_target();
+        if ((shown >> 24) == 0x80 && !no_origin) {
+            ultramodern::renderer::ViRegs* vi = ultramodern::renderer::get_vi_regs();
+            uint32_t bytes_per_pixel = (vi->VI_STATUS_REG & 0x3) == 0x3 ? 4 : 2;
+            vi->VI_ORIGIN_REG = (shown & 0x00FFFFFF) + vi->VI_WIDTH_REG * bytes_per_pixel;
+        }
     }
     app->updateScreen();
 }

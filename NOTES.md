@@ -106,6 +106,27 @@ Iguana / Acclaim, Turok 2 engine.
   0, 0x800CD360 = 0) is switched on. Every change of the switch is logged (`rumble active`,
   `rumble switched active by the port`). The guard also fires in the opening cutscene.
   CONFIRMED by the user (2026-12-01): throws and hits rumble, wired and wireless.
+- Codex review before v0.1.1 (2026-12-01, range v0.1.0..HEAD, verdict "fix first"). Fixed:
+  - Pause redraw. It was racy: it only showed when the held game's last display list happened to
+    target the buffer on screen (the game swaps after a retrace, which the hold withholds). Now
+    the redraw waits 4 screen updates after the last list (the game's threads are then blocked),
+    and `update_screen` points the VI origin at the list's real target. The target is the
+    colour image in force at the list's FullSync, from the menu's own walk
+    (`sp::menu::last_target`); the last one in the top-level list alone is a different buffer.
+    Checked 2 runs in level 1 and 1 at the main menu: menu shown, cursor moves, play resumes.
+    `SP_MENU_DEBUG=1`, `SP_MENU_GATE=n`, `SP_MENU_NO_ORIGIN=1` are test switches for this.
+  - If the menu cannot be put into a list for 700 ms, the game is not held (no frozen picture).
+  - `pads_mutex`: gamepad handles are opened and closed on the window thread and used on the
+    game thread; a pad that disconnected mid-read could leave a closed handle in use.
+  - `save_settings`: keeps a comment after the value, refuses to replace a file it could not
+    read, writes `settings.cfg.new` and renames it.
+  - Zip: archives over 128 MB are refused before loading; the temporary ROM is named per process.
+  - Rumble guard: each port by itself, present and enabled blocks only.
+  - Display list walk: 8-byte aligned addresses only, never past the 16 MB the renderer reads;
+    the redraw reads call or branch from the patched command.
+  - `pad_*` cannot be bound to Back or Guide (they open the settings menu).
+  Not changed: the redraw still replays the list from game memory (a retained frame would be
+  the stricter design); zip extraction takes the first ROM-named member.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
