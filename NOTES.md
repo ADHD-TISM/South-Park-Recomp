@@ -142,6 +142,21 @@ Iguana / Acclaim, Turok 2 engine.
   - `pad_*` cannot be bound to Back or Guide (they open the settings menu).
   Not changed: the redraw still replays the list from game memory (a retained frame would be
   the stricter design); zip extraction takes the first ROM-named member.
+- After v0.1.1 (2026-12-01):
+  - Widescreen cutscenes. Word 0x800B0D34 is 1 while a cutscene or intro movie plays (logos
+    and intro: game modes 5 to 9; level 1 opening; the Chef cutscene) and 0 in play and menus.
+    Found with RAM dumps (`SP_RAM_DUMP`, cutscene vs play) and the new `SP_WATCH=addr,addr` test
+    aid (logs each change). In a 14-stage watch run it was never set in play. `update_gfx`
+    draws 4:3 while it is set (read as a relaxed atomic). Checked: `shots/cutsheet.png`. Its
+    only setter is in RecompiledFuncs/funcs_42.c near 6993 (Codex); not proven never set in
+    play, so a level that flips to 4:3 mid-play would point here.
+  - Chef cutscene black bar across the counter: not judged. No reference picture found; it may
+    be the sneeze guard's top rail.
+  - Motion survey: `tools/flickerhunt.sh LEVELS [total_s] [step_s] [game args]` takes 24-frame
+    bursts during the level chain; `tools/flickerscore.ps1` ranks them by A, B, A pixels. 10
+    stages each in widescreen and 4:3: the top scores are character animation (blinking faces,
+    the snowball bob, turkeys), no frame flicker seen. Bursts are 25 ms apart in a 640x480
+    window, so a fault shorter than that or only at high resolution would be missed.
 - Codex bug hunt over all of src/ (2026-12-01, two follow-up Codex reviews of the fixes). Fixed:
   Controller Pak written block by block in place (was: whole 32 KB truncated and rewritten per
   32-byte block); an unreadable pak file is moved to `controllerpak.mpk.bad-<time>[-n]`, and if

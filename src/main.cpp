@@ -328,10 +328,11 @@ namespace {
         // Chef scene showed a green wedge at the left). The game keeps a word at 0x800B0D34 that
         // is 1 while a cutscene or movie plays and 0 in play and menus (found with SP_WATCH).
         {
+            // The game thread writes these words: read them as relaxed atomics (aligned words).
             uint32_t mode = 0, cutscene = 0;
             if (sp::rdram_base != nullptr) {
-                std::memcpy(&mode, sp::rdram_base + 0x000CD344, 4);
-                std::memcpy(&cutscene, sp::rdram_base + 0x000B0D34, 4);
+                mode = std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + 0x000CD344)).load(std::memory_order_relaxed);
+                cutscene = std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + 0x000B0D34)).load(std::memory_order_relaxed);
             }
             bool wide = sp::settings().aspect == "expand" && mode != 14 && mode != 15 && cutscene == 0;
             if (wide != wide_now.load(std::memory_order_relaxed)) {

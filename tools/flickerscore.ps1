@@ -26,11 +26,12 @@ public class SpFlick {
     // Returns { flicker pixels, changed pixels, worst triple index }.
     public static long[] Score(string[] files, int threshold, int step) {
         int w, h;
+        if (step < 1) { step = 1; }
         byte[] a = Load(files[0], out w, out h), b = Load(files[1], out w, out h);
         long flick = 0, changed = 0, worst = 0, worstAt = 0;
         for (int f = 2; f < files.Length; f++) {
             byte[] c = Load(files[f], out w, out h);
-            if (c.Length != a.Length) { a = b; b = c; continue; }
+            if (c.Length != a.Length || b.Length != a.Length) { a = b; b = c; continue; }
             long here = 0;
             for (int y = 0; y < h; y += step) {
                 for (int x = 0; x < w; x += step) {
