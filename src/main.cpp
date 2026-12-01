@@ -738,8 +738,14 @@ namespace {
     }
 
     void set_rumble(int controller_num, bool rumble) {
+        // The first few requests go to the log, so a run shows whether the game rumbles at all.
+        static std::atomic_int logged{ 0 };
+        if (rumble && logged.fetch_add(1) < 8) {
+            fprintf(stderr, "[sp] rumble on, port %d\n", controller_num + 1);
+        }
         if (controller_num >= 0 && controller_num < 4 && pads[controller_num] != nullptr) {
-            SDL_GameControllerRumble(pads[controller_num], 0, rumble ? 0xFFFF : 0, 2000);
+            // The Rumble Pak has one strong motor: drive both gamepad motors.
+            SDL_GameControllerRumble(pads[controller_num], rumble ? 0xC000 : 0, rumble ? 0xC000 : 0, 2000);
         }
     }
 

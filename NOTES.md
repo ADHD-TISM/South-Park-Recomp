@@ -23,6 +23,17 @@ Iguana / Acclaim, Turok 2 engine.
   70 s run gave 69.5 s of 22050 Hz stereo, sane levels, no clipping, no click jumps.
   Logos are silent for the first 16 s.
 - User play check (2026-11-30): level 1 cleared by play, and the save after it works.
+- Checks on 2026-12-01 (scripted, 0 problem lines each):
+  - Vulkan (`--set api=vulkan`): title, level 1 and the settings menu draw right (`shots/vksheet.png`).
+  - Big Picture start (`RECOMPLAUNCHER_MODE=bigpicture`): 3440x1440 fullscreen, the settings menu
+    shows Window mode = Fullscreen and draws right there (`shots/bpsheet.png`).
+  - 4 players (`SP_PORTS=4`): Multiplayer > START GAME gives a 4-way split, the timer runs, the
+    pause menu opens (`shots/mpsheet.png`). 3 players (`SP_PORTS=3`): 3 views (`shots/mp3sheet.png`).
+    Menu path: main menu, 50 ms DOWN, A (Multiplayer; cursor starts on START GAME), A, A (the
+    Rumble Pak notice), then the match. Only port 1 was driven.
+  - Rumble: the game calls osMotorStart during play (`[sp] rumble on, port 1` in the log, first 8
+    requests). `set_rumble` now drives both gamepad motors at 75 % (before: the weak motor only).
+    Not felt on a real gamepad. Port 1 reports a Controller Pak and a Rumble Pak at once.
 - Not verified: save over a note, delete a note,
   rumble, a real gamepad, frame pacing, more than 2 players.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
