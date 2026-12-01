@@ -185,6 +185,7 @@ namespace {
     struct Found {
         uint32_t* sync = nullptr;      // the list's FullSync command
         uint32_t* last_end = nullptr;  // the top-level list's EndDL
+        bool patched = false;          // the list already calls the menu list (a redraw)
         uint32_t fb_width = 0;
     };
 
@@ -203,6 +204,10 @@ namespace {
             }
             else if (op == 0xE9) {
                 found.sync = &words[i * 2];
+                return true;
+            }
+            else if (op == 0xDE && w1 == (0x80000000u | list_phys)) {
+                found.patched = true;
                 return true;
             }
             else if (op == 0xDE) {
@@ -320,8 +325,13 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     Found found;
     int budget = 60000;
     walk(rdram, dl_address, 0, found, budget);
-    if (found.sync == nullptr && found.last_end == nullptr) {
+    if (found.sync == nullptr && found.last_end == nullptr && !found.patched) {
         return;
+    }
+    // Remember how the list was patched, for a redraw of the same list while the game is held.
+    static bool sync_form = true;
+    if (!found.patched) {
+        sync_form = found.sync != nullptr;
     }
     Writer w{ reinterpret_cast<uint32_t*>(rdram + list_phys), (found.fb_width >= 160 ? (float)found.fb_width : 480.0f) / 480.0f };
 
@@ -371,16 +381,20 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     render_strip(rdram, slot, "Esc / Back: close", 1, 1);
     w.strip(slot++, right - 16 - strip_w / 2.0f, 306.0f);
 
-    if (found.sync != nullptr) {
+    if (sync_form) {
         // Take the place of the list's FullSync: draw, sync, return to the list.
         w.cmd(0xE9000000, 0);
         w.cmd(0xDF000000, 0);
-        found.sync[0] = 0xDE000000;
-        found.sync[1] = 0x80000000u | list_phys;
+        if (!found.patched) {
+            found.sync[0] = 0xDE000000;
+            found.sync[1] = 0x80000000u | list_phys;
+        }
     }
     else {
         w.cmd(0xDF000000, 0);
-        found.last_end[0] = 0xDE010000;
-        found.last_end[1] = 0x80000000u | list_phys;
+        if (!found.patched) {
+            found.last_end[0] = 0xDE010000;
+            found.last_end[1] = 0x80000000u | list_phys;
+        }
     }
 }

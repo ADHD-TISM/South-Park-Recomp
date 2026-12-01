@@ -45,6 +45,8 @@
 static const std::string version_string = "0.1.0";
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
+// Holds back the game's retrace message (events.cpp in ultramodern).
+extern std::atomic_bool ultramodern_hold_retrace;
 extern RspUcodeFunc aspMain;
 
 namespace {
@@ -261,6 +263,18 @@ namespace {
             recomp::start_game(sp::game_id, "");
         }
         run_menu_script();
+        // The game stands still while the settings menu is open (no retrace messages).
+        {
+            static bool held = false;
+            bool open = sp::menu::is_open();
+            if (open != held) {
+                held = open;
+                if (!open) {
+                    sp::stall_reset.store(true);
+                }
+                ultramodern_hold_retrace.store(open);
+            }
+        }
         // Window shape for the widescreen culling hook (sp_widen_cull). 0 = 4:3 picture.
         if (window != nullptr) {
             int window_w = 0, window_h = 0;

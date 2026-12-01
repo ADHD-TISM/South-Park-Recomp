@@ -363,7 +363,7 @@ extern "C" void sp_debug3(const char* label, uint32_t a, uint32_t b, uint32_t c)
     static uint32_t last_frame_ms = 0;
     static bool stall_written = false;
     if (std::strcmp(label, "main msg type") == 0) {
-        if (a == 2) {
+        if (a == 2 || sp::stall_reset.exchange(false)) {
             last_frame_ms = ms;
         }
         else if (!stall_written && last_frame_ms != 0 && ms - last_frame_ms > 1000) {
@@ -432,6 +432,7 @@ extern "C" void osSpTaskStartGo_sp(uint8_t* rdram, recomp_context* ctx) {
 // Widescreen culling. 0 = picture is 4:3 (no change). Written by the window thread.
 std::atomic<float> sp::window_aspect{ 0.0f };
 std::atomic_bool sp::level_end_request{ false };
+std::atomic_bool sp::stall_reset{ false };
 
 // Hook in the camera set-up, func_0025B68C at 0x0025C160. There f21 = fovy (degrees) * aspect
 // and f22 = pi / 360, and the game is about to make f21 the half horizontal angle of its

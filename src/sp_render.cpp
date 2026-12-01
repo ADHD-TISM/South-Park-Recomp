@@ -22,6 +22,12 @@
 #include "sp_menu.h"
 
 extern "C" void sp_debug3(const char* label, uint32_t a, uint32_t b, uint32_t c);
+// Set while the settings menu holds the game (events.cpp in ultramodern).
+extern std::atomic_bool ultramodern_hold_retrace;
+
+// The last display list task, kept to draw the frame again while the game is held.
+static OSTask last_task{};
+static bool have_last_task = false;
 
 static RT64::UserConfiguration::Antialiasing device_max_msaa = RT64::UserConfiguration::Antialiasing::None;
 static bool sample_positions_supported = false;
@@ -751,6 +757,8 @@ void sp::renderer::RT64Context::send_dl(const OSTask* task) {
     }
     // In-game settings menu: appended to the list in place of its FullSync.
     sp::menu::draw(app->core.RDRAM, (uint32_t)task->t.data_ptr);
+    last_task = *task;
+    have_last_task = true;
     sp_debug3("dl begin", (uint32_t)task->t.data_ptr, target_image, 0);
     app->state->rsp->reset();
     app->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
@@ -759,6 +767,14 @@ void sp::renderer::RT64Context::send_dl(const OSTask* task) {
 }
 
 void sp::renderer::RT64Context::update_screen() {
+    // The settings menu holds the game: no new display lists arrive. Draw the last frame again
+    // with the menu's current state, so the menu still moves on screen.
+    if (have_last_task && ultramodern_hold_retrace.load(std::memory_order_relaxed) && sp::menu::is_open()) {
+        sp::menu::draw(app->core.RDRAM, (uint32_t)last_task.t.data_ptr);
+        app->state->rsp->reset();
+        app->interpreter->loadUCodeGBI(last_task.t.ucode & 0x3FFFFFF, last_task.t.ucode_data & 0x3FFFFFF, true);
+        app->processDisplayLists(app->core.RDRAM, last_task.t.data_ptr & 0x3FFFFFF, 0, true);
+    }
     app->updateScreen();
 }
 

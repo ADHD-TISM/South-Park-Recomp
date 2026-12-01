@@ -123,10 +123,10 @@ index 850689d..b9e43ef 100644
      // munmap returns -1 on failure.
      free_failed = (munmap(rdram, allocation_size) == -1);
 diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
-index 17d7a47..9306590 100644
+index 17d7a47..83727ef 100644
 --- a/ultramodern/src/events.cpp
 +++ b/ultramodern/src/events.cpp
-@@ -18,6 +18,9 @@
+@@ -18,12 +18,20 @@
  #include "ultramodern/rsp.hpp"
  #include "ultramodern/renderer_context.hpp"
  
@@ -136,7 +136,18 @@ index 17d7a47..9306590 100644
  static ultramodern::events::callbacks_t events_callbacks{};
  
  void ultramodern::events::set_callbacks(const ultramodern::events::callbacks_t& callbacks) {
-@@ -74,6 +77,12 @@ static struct {
+     events_callbacks = callbacks;
+ }
+ 
++// South Park: while this is set the game gets no retrace message, so its main loop and
++// scheduler stand still. VI updates, screen updates and the AI event carry on. Used by the
++// in-game settings menu to pause the game.
++std::atomic_bool ultramodern_hold_retrace{ false };
++
+ struct SpTaskAction {
+     OSTask task;
+ };
+@@ -74,6 +82,12 @@ static struct {
              const OSViMode* next_mode = next_state->mode;
              if (next_mode == nullptr) {
                  // Skip the update if the next mode hasn't been set yet.
@@ -149,7 +160,7 @@ index 17d7a47..9306590 100644
                  return;
              }
  
-@@ -81,6 +90,14 @@ static struct {
+@@ -81,6 +95,14 @@ static struct {
              const OSViFieldRegs* field_regs = &next_mode->fldRegs[field];
              PTR(void) framebuffer = osVirtualToPhysical(next_state->framebuffer);
              PTR(void) origin = framebuffer + field_regs->origin;
@@ -164,7 +175,7 @@ index 17d7a47..9306590 100644
  
              // Process the VI state flags.
              uint32_t hStart = common_regs->hStart;
-@@ -227,13 +244,17 @@ void vi_thread_func() {
+@@ -227,13 +249,17 @@ void vi_thread_func() {
              events_context.action_queue.enqueue(DummyWorkloadAction{events_context.vi.get_next_state()->framebuffer});
          }
  
@@ -186,7 +197,16 @@ index 17d7a47..9306590 100644
          // If the game has started, handle sending VI and AI events.
          if (ultramodern::is_game_started()) {
              remaining_retraces--;
-@@ -368,7 +389,10 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+@@ -241,7 +267,7 @@ void vi_thread_func() {
+             std::lock_guard lock{ events_context.message_mutex };
+             ViState* cur_state = events_context.vi.get_cur_state();
+             if (remaining_retraces == 0) {
+-                if (cur_state->mq != NULLPTR) {
++                if (cur_state->mq != NULLPTR && !ultramodern_hold_retrace.load(std::memory_order_relaxed)) {
+                     // Send a message to the VI queue, and do not set it to be requeued if the queue was full.
+                     // The worst case scenario is that the game misses a VI message and has to wait a little longer for the next. 
+                     ultramodern::enqueue_external_message_src(cur_state->mq, cur_state->msg, false, ultramodern::EventMessageSource::Vi);
+@@ -368,7 +394,10 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                  // start another graphics task until the RDP is also complete. Games usually preserve the RSP inputs until the RDP
                  // is finished as well, so sending this early shouldn't be an issue in most cases.
                  // If this causes issues then the logic can be replaced with responding to yield requests.
@@ -198,7 +218,7 @@ index 17d7a47..9306590 100644
                  ultramodern::measure_input_latency();
  
                  PTR(u64) displaylist = task_action->task.t.data_ptr;
-@@ -378,6 +402,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+@@ -378,6 +407,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                  renderer_context->send_dl(&task_action->task);
                  [[maybe_unused]] auto renderer_end = std::chrono::high_resolution_clock::now();
  
@@ -206,7 +226,7 @@ index 17d7a47..9306590 100644
                  dp_complete();
                  // TODO hook the parsed event up to the actual parsing point when a callback is added to RT64.
                  ultramodern::extensions::on_displaylist_parsed(displaylist);
-@@ -386,6 +411,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+@@ -386,6 +416,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
              }
              else if (const auto* screen_update_action = std::get_if<ScreenUpdateAction>(&action)) {
                  events_context.vi.update_screen_regs = screen_update_action->regs;
@@ -214,7 +234,7 @@ index 17d7a47..9306590 100644
                  renderer_context->update_screen();
                  display_refresh_rate = renderer_context->get_display_framerate();
                  resolution_scale = renderer_context->get_resolution_scale();
-@@ -462,6 +488,7 @@ void set_dummy_vi(bool odd) {
+@@ -462,6 +493,7 @@ void set_dummy_vi(bool odd) {
  extern "C" void osViSwapBuffer(RDRAM_ARG PTR(void) frameBufPtr) {
      std::lock_guard lock{ events_context.message_mutex };
      events_context.vi.get_next_state()->framebuffer = frameBufPtr;

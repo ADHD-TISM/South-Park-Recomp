@@ -6,8 +6,8 @@
 // In-game settings menu, drawn over the game's picture.
 // Open: Escape on the keyboard, Back (Select) or Guide on a gamepad.
 // The menu is drawn with N64 display list commands appended to the game's own list, so it
-// works with every graphics API and shows in screenshots. The game keeps running under it;
-// the game gets no input while it is open.
+// works with every graphics API and shows in screenshots. The game stands still while it is
+// open: main.cpp holds back the retrace message, and the renderer draws the last frame again.
 namespace sp {
     namespace menu {
         enum class Key { Toggle, Up, Down, Left, Right, Ok, Back };

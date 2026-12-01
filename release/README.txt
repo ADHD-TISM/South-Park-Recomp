@@ -9,7 +9,7 @@ How to play
 1. Unzip this folder anywhere. No install and no admin rights are needed.
 2. Put your ROM beside SouthParkRecompiled.exe, named "South Park (USA).z64".
    Or start with:  SouthParkRecompiled.exe --rom "C:\path\to\your rom.z64"
-   A .z64, .n64 or .v64 file works. Zipped ROMs do not: unzip first.
+   A .z64, .n64 or .v64 file works, also inside a .zip.
    The ROM must be South Park (USA), game code NDTE,
    SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC (as a .z64).
 3. Start SouthParkRecompiled.exe. After the first start the game keeps its own checked
@@ -38,7 +38,8 @@ at any time. Up / down choose a row, left / right change it, A or Enter selects,
 B or Escape closes. It changes volume, window mode, picture shape, render resolution,
 anti-aliasing, frame rate, gamepad sticks and look direction at once, and saves them to
 settings.cfg when it closes. "Quit game" ends the game.
-The game keeps running under the menu and gets no input: pause first with Start.
+The game stands still while the menu is open.
+"Test rumble" shakes every connected gamepad for half a second.
 
 Saving
 ------

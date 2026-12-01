@@ -36,6 +36,10 @@ namespace sp {
     // (sp_os.cpp). Set by SP_AUTOPLAY in main.cpp.
     extern std::atomic_bool level_end_request;
 
+    // Set when the game resumes after the settings menu held it: the stall detector then
+    // starts counting again (sp_os.cpp).
+    extern std::atomic_bool stall_reset;
+
     // Put a thread context in FR=1 FPU mode (sp_os.cpp).
     void enable_fr_mode(uint8_t* rdram, recomp_context* ctx);
 }
