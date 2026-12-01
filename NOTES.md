@@ -105,8 +105,8 @@ Iguana / Acclaim, Turok 2 engine.
   `get_input`: an enabled block that is inactive for 3 s of real gameplay (mode 13, menu depth
   0, 0x800CD360 = 0) is switched on. Every change of the switch is logged (`rumble active`,
   `rumble switched active by the port`). The guard also fires in the opening cutscene.
-  Not yet confirmed by the user.
-- Not verified: rumble in the user's play after the guard, gamepad rebinding on a pad, sound during the pause,
+  CONFIRMED by the user (2026-12-01): throws and hits rumble, wired and wireless.
+- Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
 - Controller Pak: port 1 has a file-backed pak (`src/sp_pak.cpp`,
