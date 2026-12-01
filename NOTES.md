@@ -46,7 +46,10 @@ Iguana / Acclaim, Turok 2 engine.
     the user's Xbox One pad). Gamepads are opened even with `SP_NOPAD`, so scripted runs can
     rumble a connected pad. Not yet felt on a real gamepad. Port 1 reports a Controller Pak
     and a Rumble Pak at once.
-- Work on 2026-12-01 (after v0.1.0; version_string is now 0.1.1, not released):
+- Work on 2026-12-01, RELEASED as v0.1.1 the same day (tag at 6aa44f9, Latest; Windows zip
+  sha256 8422b145..., VirusTotal 0 of 66, program 0 of 69). Listed in the RecompLauncher catalog
+  as `south-park-recomp` (https://recomplauncher.com/game/south-park-recomp); the README badge
+  links there.
   - Level chain. `SP_AUTOPLAY="start_ms,play_ms,levels"` (`main.cpp`) drives the game with no
     player: in gameplay (mode 13, no menu) it waits, then asks for the game's own level end
     (`sp::level_end_request`, served in `osSpTaskStartGo_sp`); elsewhere it presses START and A
