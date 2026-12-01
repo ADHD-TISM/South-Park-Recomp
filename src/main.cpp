@@ -65,6 +65,7 @@ namespace {
     std::filesystem::path rom_path;
     float main_volume = 1.0f;
     std::atomic_bool sticks_n64{ false }; // sp::settings().sticks == "n64", for the input thread
+    std::atomic_int rumble_calls{ 0 }, rumble_on_calls{ 0 }; // the game's motor requests so far
     std::atomic_bool game_start_requested = false;
 
     void message_box(const char* msg) {
@@ -208,6 +209,24 @@ namespace {
                     int failed = SDL_GameControllerRumble(pads[i], 0xC000, 0xC000, 500);
                     fprintf(stderr, "[sp] rumble test, port %d (%s): %s\n", i + 1, SDL_GameControllerName(pads[i]),
                         failed ? SDL_GetError() : "sent");
+                }
+            }
+            // The game's own rumble state, to see what holds it back: motor requests so far,
+            // game mode, and for each controller block (0x800E3C60 + n * 0x250) the words the
+            // rumble routine func_0022D1B0 tests.
+            if (sp::rdram_base != nullptr) {
+                auto word = [](uint32_t address) {
+                    uint32_t v;
+                    std::memcpy(&v, sp::rdram_base + (address & 0x00FFFFFF), 4);
+                    return v;
+                };
+                fprintf(stderr, "[sp] rumble state: %d motor requests, %d on; mode %u, CD360 %08X, ADA50 %08X\n",
+                    rumble_calls.load(), rumble_on_calls.load(), word(0x800CD344), word(0x800CD360), word(0x800ADA50));
+                for (int n = 0; n < 6; n++) {
+                    uint32_t base = 0x800E3C60 + n * 0x250;
+                    fprintf(stderr, "[sp]   block %08X: +00 %08X +04 %08X +D4 %08X +D8 %08X +DC %08X +E0 %08X +E4 %08X %08X\n", base,
+                        word(base), word(base + 4), word(base + 0xD4), word(base + 0xD8), word(base + 0xDC), word(base + 0xE0),
+                        word(base + 0xE4), word(base + 0xE8));
                 }
             }
             break;
@@ -878,6 +897,26 @@ namespace {
         if (controller_num == 0) {
             apply_pad_script(b, fx, fy);
             apply_autoplay(b, fx, fy);
+            // Every 10 s of gameplay, one log line with the game's rumble state (40 lines at
+            // most): motor requests so far, and for controller 1 the enable words the rumble
+            // routine tests, the buttons held now, and the player's health word.
+            if (sp::rdram_base != nullptr) {
+                static uint32_t last_line = 0;
+                static int lines = 0;
+                uint32_t now_ms = SDL_GetTicks();
+                uint32_t mode;
+                std::memcpy(&mode, sp::rdram_base + 0x000CD344, 4);
+                if (mode == 13 && now_ms - last_line >= 10000 && lines < 40) {
+                    last_line = now_ms;
+                    lines++;
+                    uint32_t d4, d8, present;
+                    std::memcpy(&present, sp::rdram_base + 0x000E3EB0, 4);
+                    std::memcpy(&d4, sp::rdram_base + 0x000E3EB0 + 0xD4, 4);
+                    std::memcpy(&d8, sp::rdram_base + 0x000E3EB0 + 0xD8, 4);
+                    fprintf(stderr, "[sp] rumble state %u ms: %d motor requests, %d on; pad %s; block present %u enabled %u active %u; buttons %04X\n",
+                        now_ms, rumble_calls.load(), rumble_on_calls.load(), controller != nullptr ? "open" : "none", present, d4, d8, b);
+                }
+            }
         }
 
         // invert_look: flip the aim stick's up and down, in gameplay only. The stick also
@@ -971,6 +1010,10 @@ namespace {
     void set_rumble(int controller_num, bool rumble) {
         // The first few requests go to the log, so a run shows whether the game rumbles at all.
         static std::atomic_int logged{ 0 };
+        rumble_calls.fetch_add(1);
+        if (rumble) {
+            rumble_on_calls.fetch_add(1);
+        }
         if (rumble && logged.fetch_add(1) < 8) {
             fprintf(stderr, "[sp] rumble on, port %d\n", controller_num + 1);
         }
