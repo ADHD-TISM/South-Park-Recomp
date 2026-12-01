@@ -42,7 +42,7 @@ def main():
     # Each patch file must match the library it records, so the program holds what is shipped.
     import subprocess
     for lib in ('N64Recomp', 'N64ModernRuntime', 'rt64'):
-        diff = subprocess.run(['git', '-C', 'lib/' + lib, 'diff'], capture_output=True).stdout.replace(b'\r\n', b'\n')
+        diff = subprocess.run(['git', '-C', 'lib/' + lib, 'diff', 'HEAD'], capture_output=True).stdout.replace(b'\r\n', b'\n')
         saved = open('patches/%s.patch' % lib, 'rb').read().replace(b'\r\n', b'\n')
         if diff != saved:
             fail('patches/%s.patch does not match lib/%s: save the patch first' % (lib, lib))

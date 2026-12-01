@@ -116,7 +116,8 @@ namespace {
         pak_loaded = true;
         std::filesystem::path path = pak_path();
         std::error_code ec;
-        bool exists = std::filesystem::exists(path, ec);
+        // If even the check fails, act as if a file is there: never format over what may be a save.
+        bool exists = std::filesystem::exists(path, ec) || ec;
         {
             std::ifstream in{ path, std::ios::binary };
             if (in && in.read(reinterpret_cast<char*>(pak.data()), pak.size())) {
@@ -126,8 +127,15 @@ namespace {
         if (exists) {
             // A pak file that is there but short or unreadable is kept, not formatted over.
             // Each copy gets its own name, so an earlier one is not replaced.
-            std::filesystem::path bad = path;
-            bad += ".bad-" + std::to_string((long long)std::time(nullptr));
+            std::filesystem::path bad;
+            for (int n = 0; n < 1000; n++) {
+                bad = path;
+                bad += ".bad-" + std::to_string((long long)std::time(nullptr)) + (n > 0 ? "-" + std::to_string(n) : std::string());
+                std::error_code exists_error;
+                if (!std::filesystem::exists(bad, exists_error) && !exists_error) {
+                    break;
+                }
+            }
             std::filesystem::rename(path, bad, ec);
             if (ec) {
                 pak_write_blocked = true;
@@ -139,8 +147,8 @@ namespace {
         }
         format_pak();
         if (!save_pak()) {
-            pak_write_blocked = true;
-            fprintf(stderr, "[sp] could not write controllerpak.mpk; saving is off\n");
+            // No file is there now, so the next block write tries the whole image again.
+            fprintf(stderr, "[sp] could not write controllerpak.mpk; the next save tries again\n");
         }
     }
 }
