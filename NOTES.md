@@ -46,8 +46,47 @@ Iguana / Acclaim, Turok 2 engine.
     the user's Xbox One pad). Gamepads are opened even with `SP_NOPAD`, so scripted runs can
     rumble a connected pad. Not yet felt on a real gamepad. Port 1 reports a Controller Pak
     and a Rumble Pak at once.
-- Not verified: save over a note, delete a note,
-  rumble, a real gamepad, frame pacing, more than 2 players.
+- Work on 2026-12-01 (after v0.1.0; version_string is now 0.1.1, not released):
+  - Level chain. `SP_AUTOPLAY="start_ms,play_ms,levels"` (`main.cpp`) drives the game with no
+    player: in gameplay (mode 13, no menu) it waits, then asks for the game's own level end
+    (`sp::level_end_request`, served in `osSpTaskStartGo_sp`); elsewhere it presses START and A
+    in turn; on the save question and the pak screen it goes to row 2 (NO / EXIT).
+    `tools/chain.sh LEVELS [play_ms] [total_s] [shot_step]`. Result: 89 level ends in 1150 s,
+    0 problem lines; the end credits were reached twice (game mode 15 at 432 s and 901 s) and the
+    story restarted in between (modes 10 main menu, 11 Select Kid, 12 load, 14 level complete).
+    The story is 32 level ends long: episode stages with a town defence stage between them.
+    Stages were ended by force, not played. `shots/chainsheet.png`.
+  - Open menus: 0x800CC4B0 points at the top menu block; +0x00 top half = cursor row, +0x14 =
+    row count, +0x18 = table address (0x00415DD0 LEVEL COMPLETE, 0x00416EE8 unlock box,
+    0x00416A60 save question: question / yes / no, 0x00415EA0 pak screen: SAVE / DELETE /
+    EXIT); 0x800CC4C0 is the menu depth. `SP_AUTOPLAY_DUMP=1` prints a menu's words and text.
+  - Pause under the settings menu. `ultramodern_hold_retrace` (events.cpp, in the runtime
+    patch) holds back the retrace message, so the main loop and scheduler stand still.
+    `RT64Context::update_screen` draws the last display list again each VI with the menu's
+    current state; `sp::menu::draw` sees its own call in the list and only rewrites the menu
+    list. `sp::stall_reset` keeps the stall detector quiet on resume. Checked: frozen frame,
+    moving cursor, play resumes (`shots/pssheet.png`). Sound during the pause was not heard.
+  - Zipped ROMs: `--rom file.zip` takes the first .z64/.n64/.v64 of 1 to 64 MB out with miniz
+    to `<data>/rom_from_zip.tmp`, selects it, deletes it. A zip with no ROM exits 3. The
+    launcher file lists zip; RecompLauncher's own check of a zipped ROM was not tried.
+  - Save over a note and delete a note work on a test pak (`tools/savetest.sh over`, `delete`;
+    `shots/ovsheet.png`, `shots/dlsheet.png`). The user's own pak was put back
+    (`controllerpak.user.mpk` is the copy).
+  - Remapping: settings `key_*` (18, keyboard, SDL key names, up to 4 each) and `pad_*` (A, B,
+    Z, Start, L, R; SDL gamepad names). `build_bindings` in `main.cpp`; unknown names are
+    logged and left out. RecompLauncher shows the keyboard keys (bindings setting).
+    `tools/keytest.ps1` presses real keys in the focused window: with `key_a=p`, P skipped the
+    intro and opened Options, S moved the cursor (`shots/keysheet.png`). Arrow keys in that
+    test need the extended-key flag, so it uses S. Gamepad rebinding was not tried on a pad.
+  - `framerate = display`: `tools/fpscheck.ps1` (Windows PowerShell 5) counts distinct window
+    grabs while the camera turns: original 29.5 per second, display 90.8 per second at 120
+    grabs per second on the 120 Hz monitor. 4 pictures in display mode look right
+    (`shots/fdsheet.png`).
+  - `SP_NOPAD` no longer opens gamepads, so scripted runs neither read nor shake a pad.
+  - Seen, not looked into: the Chef cutscene shows a black band across the picture in two
+    captures (`shots/chainsheet.png`, around 334 s and 442 s).
+- Not verified: rumble felt on a hit, gamepad rebinding on a pad, sound during the pause,
+  frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
 - Controller Pak: port 1 has a file-backed pak (`src/sp_pak.cpp`,
   `build/userdata/controllerpak.mpk`, standard 32 KB image, created formatted). The game's
@@ -269,7 +308,7 @@ IJKL = C buttons, TFGH = D-pad. Gamepad: A, X = B, triggers = Z, right stick = C
 
 Environment switches for the game: `SP_VOLUME=0..100`, `SP_NOPAD=1` (ignore gamepads),
 `SP_PAD_SCRIPT` (scripted input, format in `src/main.cpp`), `SP_WINDOW=x,y,w,h`,
-`SP_MENU_SCRIPT`, `SP_STICKS=n64`, `SP_PORTS=n`, `SP_NOPAK=1`, `SP_LEVEL_END=ms`, `SP_POKE=...`, `SP_AUDIO_DUMP=file`, `SP_TRACE_VI=1`,
+`SP_MENU_SCRIPT`, `SP_AUTOPLAY`, `SP_TRACE_RUMBLE=1`, `SP_STICKS=n64`, `SP_PORTS=n`, `SP_NOPAK=1`, `SP_LEVEL_END=ms`, `SP_POKE=...`, `SP_AUDIO_DUMP=file`, `SP_TRACE_VI=1`,
 `SP_DISPLAY=n`, `SP_TRACE=1` (PI DMA, RSP task log), `SP_TRACE_DL=1` (display list
 address check), `SP_DUMP_AT=n` (thread stacks after n seconds; read with
 `python -P tools/gamestacks.py run.log`), `SP_RT64_DEV=1`.
