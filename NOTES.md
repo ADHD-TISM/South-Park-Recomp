@@ -31,9 +31,16 @@ Iguana / Acclaim, Turok 2 engine.
     pause menu opens (`shots/mpsheet.png`). 3 players (`SP_PORTS=3`): 3 views (`shots/mp3sheet.png`).
     Menu path: main menu, 50 ms DOWN, A (Multiplayer; cursor starts on START GAME), A, A (the
     Rumble Pak notice), then the match. Only port 1 was driven.
-  - Rumble: the game calls osMotorStart during play (`[sp] rumble on, port 1` in the log, first 8
-    requests). `set_rumble` now drives both gamepad motors at 75 % (before: the weak motor only).
-    Not felt on a real gamepad. Port 1 reports a Controller Pak and a Rumble Pak at once.
+  - Rumble. User report (2026-12-01): no rumble felt. Cause: the game sets strength by pulse
+    density. `func_0022D1B0` runs 60 times a second and either starts or stops the motor
+    (accumulator at +0xE0 of the player's rumble block against the float at 0x800A81A0; only
+    in game mode 13 and when +0xD4 is set). Measured with `SP_TRACE_RUMBLE=1`: walking gives
+    one 17 ms "on" every 400 ms, stronger effects 2 or 3 pulses close together. A gamepad
+    motor does not move in 17 ms. `set_rumble` (`main.cpp`) now turns the pulses into a level
+    (rise per pulse, about 110 ms fall, at least 45 % on a pulse), drives both motors, refreshes
+    every 120 ms with a 300 ms limit, and logs once if SDL refuses rumble. The first 8 "on"
+    requests go to the log. Not yet felt on a real gamepad. Port 1 reports a Controller Pak
+    and a Rumble Pak at once.
 - Not verified: save over a note, delete a note,
   rumble, a real gamepad, frame pacing, more than 2 players.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
