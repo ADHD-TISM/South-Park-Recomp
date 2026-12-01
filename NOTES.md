@@ -116,7 +116,10 @@ Iguana / Acclaim, Turok 2 engine.
     ROMs run, plain start with the ROM beside the program. Big Picture start gave a
     3440x1440 window. `dist/pkgtest` is the clean unpacked build.
   - NOT checked: inside RecompLauncher itself (add `dist/pkgtest` with "Add a build"),
-    a VirusTotal scan, zipped ROMs (not supported), Linux (no build).
+    zipped ROMs (not supported), Linux (no build).
+  - VirusTotal 2026-11-30 (zip uploaded by hand, zip sha256 63d5ff23...): zip 1/67, program 1/68,
+    Rising only (Trojan.Kryptik@AI.82, a machine-learning verdict). Same as the earlier test
+    build. Not reported to Rising yet. The user-level VT_API_KEY is wrong (10 characters).
   - A full rebuild takes about 75 s.
 - FIXED 2026-11-30: intermittent freeze or interpreter crash in level 1 (3 runs in 11).
   ultramodern sent SP done before RT64 had read the display list. This game treats SP
