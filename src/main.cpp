@@ -324,12 +324,16 @@ namespace {
         // mode 14) and the credits (mode 15). Drawn wide, the scene behind shows at the sides
         // (player report, v0.1.0). So those modes are drawn 4:3 even with widescreen on; the
         // culling hook and the backdrop widening follow wide_now too, through window_aspect.
+        // Cutscenes and the intro movies are 4:3 as well: their sets end at the 4:3 edges (the
+        // Chef scene showed a green wedge at the left). The game keeps a word at 0x800B0D34 that
+        // is 1 while a cutscene or movie plays and 0 in play and menus (found with SP_WATCH).
         {
-            uint32_t mode = 0;
+            uint32_t mode = 0, cutscene = 0;
             if (sp::rdram_base != nullptr) {
                 std::memcpy(&mode, sp::rdram_base + 0x000CD344, 4);
+                std::memcpy(&cutscene, sp::rdram_base + 0x000B0D34, 4);
             }
-            bool wide = sp::settings().aspect == "expand" && mode != 14 && mode != 15;
+            bool wide = sp::settings().aspect == "expand" && mode != 14 && mode != 15 && cutscene == 0;
             if (wide != wide_now.load(std::memory_order_relaxed)) {
                 wide_now.store(wide, std::memory_order_relaxed);
                 ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
@@ -960,6 +964,31 @@ namespace {
         if (controller_num == 0) {
             apply_pad_script(b, fx, fy);
             apply_autoplay(b, fx, fy);
+            // SP_WATCH="addr,addr,...": log each change of these game words (hex addresses, 400
+            // lines at most), with the game mode. Test aid for finding state variables.
+            static const std::vector<uint32_t> watch = [] {
+                std::vector<uint32_t> out;
+                if (const char* env = std::getenv("SP_WATCH")) {
+                    for (const std::string& item : split_names(env)) {
+                        out.push_back((uint32_t)std::strtoul(item.c_str(), nullptr, 16));
+                    }
+                }
+                return out;
+            }();
+            if (!watch.empty() && sp::rdram_base != nullptr) {
+                static std::vector<uint32_t> last(watch.size(), 0xDEADBEEF);
+                static int watch_lines = 0;
+                for (size_t k = 0; k < watch.size(); k++) {
+                    uint32_t value;
+                    std::memcpy(&value, sp::rdram_base + (watch[k] & 0x00FFFFFC), 4);
+                    if (value != last[k] && watch_lines++ < 400) {
+                        uint32_t mode;
+                        std::memcpy(&mode, sp::rdram_base + 0x000CD344, 4);
+                        fprintf(stderr, "[sp] watch %u ms: %08X = %08X (was %08X), mode %u\n", SDL_GetTicks(), watch[k], value, last[k], mode);
+                    }
+                    last[k] = value;
+                }
+            }
             // Every 10 s of gameplay, one log line with the game's rumble state (40 lines at
             // most): motor requests so far, and for controller 1 the enable words the rumble
             // routine tests, the buttons held now, and the player's health word.
