@@ -100,7 +100,10 @@ Iguana / Acclaim, Turok 2 engine.
     .v64 faae9aa3), start `--data {data} --rom {input:game}`, config `{data}/settings.cfg`
     as ini, 9 settings, saves = pak file + settings, logs folder, exit codes 0 ok / 3 ROM.
     `repo` is `ADHD-TISM/South-Park-Recomp` (public, created 2026-11-30; the tracked files
-    are the own source only, see `.gitignore`). No GitHub release yet.
+    are the own source only, see `.gitignore`).
+  - RELEASED v0.1.0 on 2026-11-30 (tag at 1c406b6, Latest): Windows zip sha256 6d4e1653..., source
+    zip 18fdf2d2.... Release notes in `dist/notes_v0.1.0.md`. This Windows zip was not scanned
+    on VirusTotal (the scan below covered the build before the settings menu).
   - Game changes for it: `--data <dir>` (else `RECOMPLAUNCHER_DATA`, else `userdata` beside
     the program); log file `<data>/logs/southpark.log` (+ `southpark.prev.log`) when there
     is no console or redirect, and always under `RECOMPLAUNCHER=1`; exit code 3 for a
