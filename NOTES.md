@@ -101,6 +101,10 @@ Iguana / Acclaim, Turok 2 engine.
     as ini, 9 settings, saves = pak file + settings, logs folder, exit codes 0 ok / 3 ROM.
     `repo` is `ADHD-TISM/South-Park-Recomp` (public, created 2026-11-30; the tracked files
     are the own source only, see `.gitignore`).
+  - SUBMITTED to the RecompLauncher catalog on 2026-11-30 (recomplauncher.com/submit, as the
+    repository owner's developer account). Art and the field sheet: `dist/catalog-art/`
+    (`tools/catalogart.ps1`, `tools/cutlogo.py`). The form wants in-game screenshots, not menus.
+    After it is listed: point the README badge at the game's page.
   - RELEASED v0.1.0 on 2026-11-30 (tag at 1c406b6, Latest): Windows zip sha256 6d4e1653..., source
     zip 18fdf2d2.... Release notes in `dist/notes_v0.1.0.md`.
   - VirusTotal for the released Windows zip (2026-11-30, `vtcheck.py --inner --upload`, report
