@@ -116,7 +116,16 @@ Iguana / Acclaim, Turok 2 engine.
     alone, nothing written beside the program, wrong and missing ROM exit 3, .v64 and .n64
     ROMs run, plain start with the ROM beside the program. Big Picture start gave a
     3440x1440 window. `dist/pkgtest` is the clean unpacked build.
-  - NOT checked: inside RecompLauncher itself (add `dist/pkgtest` with "Add a build"),
+  - RecompLauncher check (2026-11-30, driven by computer use): Settings > Developers >
+    Developer tools on > Add a Build > `dist/pkgtest`. Developer tab: "Everything checks out"
+    after the first start (before it, 3 yellow notes: pak and settings files not made yet).
+    Easy Setup took the .z64 and showed "Matches the verified USA (No-Intro, .z64) disc".
+    Play started `SouthParkRecompiled.exe --data <pkgtest>/recompdata --rom <ROM>`; the game ran,
+    wrote the pak, the log and the ROM copy under recompdata. Close Game ended it with no
+    crash report. Game Settings shows all 9 settings and read volume 50 from the file; a
+    change of Anti-aliasing wrote `msaa = 4` to settings.cfg.
+    Not checked there: Big Picture mode, the exit code 3 message, the Saves tab, cloud saves.
+  - NOT checked:
     zipped ROMs (not supported), Linux (no build).
   - VirusTotal 2026-11-30 (zip uploaded by hand, zip sha256 63d5ff23...): zip 1/67, program 1/68,
     Rising only (Trojan.Kryptik@AI.82, a machine-learning verdict). Same as the earlier test
