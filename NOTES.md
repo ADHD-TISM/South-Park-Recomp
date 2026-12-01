@@ -186,7 +186,8 @@ Iguana / Acclaim, Turok 2 engine.
   - Test aid: `SP_MENU_SCRIPT="ms:key;..."`, keys toggle, up, down, left, right, ok, back.
   - Checked by script: main menu (`shots/hm73.png`), level 1 in a 1280x540 widescreen
     window (`shots/hgsheet.png`), value changes saved to the file, Quit game exits, 0 problem
-    lines. Not checked: a real gamepad, fullscreen, Vulkan.
+    lines. The user confirmed it works with a real gamepad (2026-11-30). Not checked:
+    fullscreen, Vulkan.
 - Gamepad sticks: left stick = C buttons (move), right stick = analog (aim), as the user
   asked. `SP_STICKS=n64` restores left = analog, right = C.
 
