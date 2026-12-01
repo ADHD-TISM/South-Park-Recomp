@@ -102,8 +102,10 @@ Iguana / Acclaim, Turok 2 engine.
     `repo` is `ADHD-TISM/South-Park-Recomp` (public, created 2026-11-30; the tracked files
     are the own source only, see `.gitignore`).
   - RELEASED v0.1.0 on 2026-11-30 (tag at 1c406b6, Latest): Windows zip sha256 6d4e1653..., source
-    zip 18fdf2d2.... Release notes in `dist/notes_v0.1.0.md`. This Windows zip was not scanned
-    on VirusTotal (the scan below covered the build before the settings menu).
+    zip 18fdf2d2.... Release notes in `dist/notes_v0.1.0.md`.
+  - VirusTotal for the released Windows zip (2026-11-30, `vtcheck.py --inner --upload`, report
+    saved beside the zip): zip 1/66, program 1/67, Rising only (Trojan.Kryptik@AI.82);
+    SDL2.dll 0/71, dxcompiler.dll 0/69, dxil.dll 0/71. Not reported to Rising yet.
   - Game changes for it: `--data <dir>` (else `RECOMPLAUNCHER_DATA`, else `userdata` beside
     the program); log file `<data>/logs/southpark.log` (+ `southpark.prev.log`) when there
     is no console or redirect, and always under `RECOMPLAUNCHER=1`; exit code 3 for a
