@@ -69,6 +69,8 @@ namespace {
     // Guards pads[]: the window thread opens and closes gamepads, the game thread reads them
     // and sends rumble. Without it a pad that disconnects mid-read leaves a closed handle in use.
     std::mutex pads_mutex;
+    // Settings-menu stick latches, one per gamepad (SDL instance id) and axis. Window thread.
+    std::map<SDL_JoystickID, std::array<int, 4>> menu_latches;
     std::atomic_bool sticks_n64{ false }; // sp::settings().sticks == "n64", for the input thread
     // Widescreen applies now: the setting is "expand" and the game is not on a 4:3 screen (below).
     std::atomic_bool wide_now{ false };
@@ -404,8 +406,7 @@ namespace {
                 // Either stick moves the settings menu: one step per push.
                 if (event.caxis.axis <= SDL_CONTROLLER_AXIS_RIGHTY) {
                     // One latch per gamepad and axis, so a second pad's push is not hidden by the first.
-                    static std::map<SDL_JoystickID, std::array<int, 4>> latches;
-                    int& held = latches[event.caxis.which][event.caxis.axis];
+                    int& held = menu_latches[event.caxis.which][event.caxis.axis];
                     int dir = event.caxis.value > 20000 ? 1 : event.caxis.value < -20000 ? -1 : (event.caxis.value > -9000 && event.caxis.value < 9000) ? 0 : held;
                     if (dir != held) {
                         held = dir;
@@ -429,6 +430,7 @@ namespace {
                 break;
             }
             case SDL_CONTROLLERDEVICEREMOVED: {
+                menu_latches.erase(event.cdevice.which);
                 std::lock_guard pad_lock{ pads_mutex };
                 for (auto& pad : pads) {
                     if (pad != nullptr &&

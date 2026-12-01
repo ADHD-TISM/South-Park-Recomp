@@ -105,9 +105,12 @@ namespace {
         if (!changed_keys.empty()) {
             std::string error;
             if (!sp::save_settings(changed_keys, error)) {
+                // Keep the keys: the next close of the menu tries again.
                 fprintf(stderr, "[sp] %s\n", error.c_str());
             }
-            changed_keys.clear();
+            else {
+                changed_keys.clear();
+            }
         }
     }
 

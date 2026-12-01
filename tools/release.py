@@ -35,9 +35,17 @@ def main():
     exe = 'build/%s.exe' % NAME
     if not os.path.exists(exe):
         fail(exe + ' is missing: build first')
-    newest = max(os.path.getmtime(os.path.join('src', n)) for n in os.listdir('src'))
+    sources = [os.path.join('src', n) for n in os.listdir('src')] + [os.path.join('patches', n) for n in os.listdir('patches')]
+    newest = max(os.path.getmtime(f) for f in sources)
     if os.path.getmtime(exe) < newest:
-        fail('the program is older than src/: build first')
+        fail('the program is older than src/ or patches/: build first')
+    # Each patch file must match the library it records, so the program holds what is shipped.
+    import subprocess
+    for lib in ('N64Recomp', 'N64ModernRuntime', 'rt64'):
+        diff = subprocess.run(['git', '-C', 'lib/' + lib, 'diff'], capture_output=True).stdout.replace(b'\r\n', b'\n')
+        saved = open('patches/%s.patch' % lib, 'rb').read().replace(b'\r\n', b'\n')
+        if diff != saved:
+            fail('patches/%s.patch does not match lib/%s: save the patch first' % (lib, lib))
     data = open(exe, 'rb').read()
     home = os.path.expanduser('~').replace('\\', '/').encode()
     if home in data or home.replace(b'/', b'\\') in data:

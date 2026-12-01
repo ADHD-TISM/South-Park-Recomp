@@ -240,11 +240,14 @@ void sp::audio_vi_tick() {
                 regs.VI_V_START_REG, regs.VI_H_START_REG, regs.VI_X_SCALE_REG, regs.VI_Y_SCALE_REG);
         }
     }
-    int left = ai_buffers_left();
+    // Read the count first, then measure what is left: the game queues the samples before it
+    // raises the count, so a buffer queued in between is already in `left`. If the count
+    // changes before the exchange, measure again: never retire a buffer on an old reading.
+    // One AI event goes out for each buffer that finished (two can finish in one VI).
     int count = ai_fifo_count.load();
-    // Lower the count in one atomic step, so a buffer the game queues meanwhile is not lost,
-    // and raise one AI event for each buffer that finished (two can finish in one VI).
+    int left = ai_buffers_left();
     while (left < count && !ai_fifo_count.compare_exchange_weak(count, left)) {
+        left = ai_buffers_left();
     }
     if (left < count) {
         PTR(OSMesgQueue) mq = ai_event_mq.load();

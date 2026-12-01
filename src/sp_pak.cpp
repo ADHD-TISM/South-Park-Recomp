@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -31,6 +32,9 @@ namespace {
     std::mutex pak_mutex;
     std::array<uint8_t, pak_size> pak{};
     bool pak_loaded = false;
+    // Set when an unreadable pak file could not be moved aside: the old file is then never
+    // written, so whatever it still holds stays for recovery. Saves fail until restart.
+    bool pak_write_blocked = false;
 
     bool pak_present() {
         static const bool absent = std::getenv("SP_NOPAK") != nullptr;
@@ -121,14 +125,22 @@ namespace {
         }
         if (exists) {
             // A pak file that is there but short or unreadable is kept, not formatted over.
+            // Each copy gets its own name, so an earlier one is not replaced.
             std::filesystem::path bad = path;
-            bad += ".bad";
+            bad += ".bad-" + std::to_string((long long)std::time(nullptr));
             std::filesystem::rename(path, bad, ec);
-            fprintf(stderr, "[sp] controllerpak.mpk could not be read; kept as controllerpak.mpk.bad, a new pak was made\n");
+            if (ec) {
+                pak_write_blocked = true;
+                format_pak();
+                fprintf(stderr, "[sp] controllerpak.mpk could not be read or moved aside; it is left as it is and saving is off\n");
+                return;
+            }
+            fprintf(stderr, "[sp] controllerpak.mpk could not be read; kept as %s, a new pak was made\n", bad.filename().string().c_str());
         }
         format_pak();
         if (!save_pak()) {
-            fprintf(stderr, "[sp] could not write controllerpak.mpk\n");
+            pak_write_blocked = true;
+            fprintf(stderr, "[sp] could not write controllerpak.mpk; saving is off\n");
         }
     }
 }
@@ -164,10 +176,14 @@ extern "C" void __osContRamWrite_sp(uint8_t* rdram, recomp_context* ctx) {
     load_pak();
     sp_debug3("pak write block", address, 0, 0);
     if (address < pak_blocks) {
+        // Stage the block: if the file write fails, the image the game reads stays as it was.
+        uint8_t previous[32];
+        std::memcpy(previous, pak.data() + address * 32, 32);
         for (int i = 0; i < 32; i++) {
             pak[address * 32 + i] = (uint8_t)MEM_B(i, buffer);
         }
-        if (!save_block(address)) {
+        if (pak_write_blocked || !save_block(address)) {
+            std::memcpy(pak.data() + address * 32, previous, 32);
             // Tell the game: it then reports the save as failed instead of successful.
             constexpr int PFS_ERR_CONTRFAIL = 4;
             static bool logged = false;
