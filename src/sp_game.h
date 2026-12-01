@@ -32,6 +32,10 @@ namespace sp {
     // Window width / height, written by the window thread (main.cpp). 0 until the window exists.
     extern std::atomic<float> window_aspect;
 
+    // Test aid: set to have the game's own level end routine called at the next RSP task
+    // (sp_os.cpp). Set by SP_AUTOPLAY in main.cpp.
+    extern std::atomic_bool level_end_request;
+
     // Put a thread context in FR=1 FPU mode (sp_os.cpp).
     void enable_fr_mode(uint8_t* rdram, recomp_context* ctx);
 }

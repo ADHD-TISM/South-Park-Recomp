@@ -403,6 +403,15 @@ extern "C" void osSpTaskStartGo_sp(uint8_t* rdram, recomp_context* ctx) {
     // Test aid. SP_LEVEL_END=ms ends the current level once, that many ms after the first
     // RSP task: it calls the game's own level end routine (func_004078AC, player struct in
     // a0), which shows LEVEL COMPLETE and then the save question. Use in gameplay only.
+    if (sp::level_end_request.exchange(false)) {
+        uint32_t player = (uint32_t)MEM_W(0, (gpr)(int32_t)0x800CBE68);
+        if (player != 0) {
+            recomp_context saved = *ctx;
+            ctx->r4 = (gpr)(int32_t)player;
+            func_004078AC(rdram, ctx);
+            *ctx = saved;
+        }
+    }
     static const long long level_end_ms = std::getenv("SP_LEVEL_END") ? std::atoll(std::getenv("SP_LEVEL_END")) : 0;
     if (level_end_ms > 0) {
         static const auto first = std::chrono::steady_clock::now();
@@ -422,6 +431,7 @@ extern "C" void osSpTaskStartGo_sp(uint8_t* rdram, recomp_context* ctx) {
 
 // Widescreen culling. 0 = picture is 4:3 (no change). Written by the window thread.
 std::atomic<float> sp::window_aspect{ 0.0f };
+std::atomic_bool sp::level_end_request{ false };
 
 // Hook in the camera set-up, func_0025B68C at 0x0025C160. There f21 = fovy (degrees) * aspect
 // and f22 = pi / 360, and the game is about to make f21 the half horizontal angle of its

@@ -8,6 +8,8 @@
 #include <array>
 #include <atomic>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -15,6 +17,8 @@
 #define SDL_MAIN_HANDLED
 #include "SDL.h"
 #include "SDL_syswm.h"
+#include "miniz.h"
+#include "miniz_zip.h"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -336,7 +340,8 @@ namespace {
                 break;
             case SDL_CONTROLLERDEVICEADDED:
                 for (auto& pad : pads) {
-                    if (pad == nullptr) {
+                    // SP_NOPAD: scripted runs leave the gamepad alone (no input, no rumble).
+                    if (pad == nullptr && std::getenv("SP_NOPAD") == nullptr) {
                         pad = SDL_GameControllerOpen(event.cdevice.which);
                         break;
                     }
@@ -561,6 +566,135 @@ namespace {
         }
     }
 
+    // SP_AUTOPLAY="start_ms,play_ms,levels" (test aid): from start_ms on, drive the game through
+    // `levels` levels with no player. In gameplay (game mode 13, no menu open) it waits play_ms
+    // and then asks for the game's own level end (sp::level_end_request). Everywhere else it
+    // presses START and A in turn, which passes LEVEL COMPLETE, the unlock box, level cards and
+    // cutscenes; on the "do you want to save?" box it moves down to NO first. Mode and menu
+    // changes go to the log.
+    void apply_autoplay(uint16_t& buttons, float& x, float& y) {
+        struct Config { uint32_t start = 0, play = 0; int levels = 0; };
+        static const Config config = [] {
+            Config c;
+            if (const char* env = std::getenv("SP_AUTOPLAY")) {
+                std::sscanf(env, "%u,%u,%d", &c.start, &c.play, &c.levels);
+            }
+            return c;
+        }();
+        if (config.levels <= 0 || sp::rdram_base == nullptr) {
+            return;
+        }
+        static const uint32_t begin = SDL_GetTicks();
+        uint32_t now = SDL_GetTicks() - begin;
+        if (now < config.start) {
+            return;
+        }
+        uint32_t mode, menu_open, menu;
+        std::memcpy(&mode, sp::rdram_base + 0x000CD344, 4);
+        std::memcpy(&menu_open, sp::rdram_base + 0x000CC4C0, 4);
+        std::memcpy(&menu, sp::rdram_base + 0x000CC4B0, 4);
+        static uint32_t last_mode = ~0u, last_menu = ~0u, last_open = ~0u;
+        static int logged = 0;
+        if ((mode != last_mode || menu != last_menu || menu_open != last_open) && logged++ < 2000) {
+            fprintf(stderr, "[sp] autoplay %u ms: mode %u menu %08X open %u\n", now, mode, menu, menu_open);
+            // SP_AUTOPLAY_DUMP=1: the menu's first words, and text found one and two pointers away.
+            static const bool dump = std::getenv("SP_AUTOPLAY_DUMP") != nullptr;
+            auto phys = [](uint32_t a) -> uint32_t {
+                if ((a >> 24) == 0x80 && (a & 0x00FFFFFF) < 0x00800000) return a & 0x00FFFFFF;
+                if (a >= 0x00400000 && a < 0x00417000) return 0x00780000 + (a - 0x00400000); // paged segment
+                return 0;
+            };
+            auto text_at = [&](uint32_t a) {
+                std::string out;
+                uint32_t p = phys(a);
+                for (int i = 0; p != 0 && i < 24; i++) {
+                    char c = (char)sp::rdram_base[(p + i) ^ 3];
+                    if (c < 32 || c > 126) break;
+                    out += c;
+                }
+                return out.size() >= 3 ? out : std::string();
+            };
+            if (dump && phys(menu) != 0) {
+                for (int i = 0; i < 12; i++) {
+                    uint32_t w;
+                    std::memcpy(&w, sp::rdram_base + phys(menu) + i * 4, 4);
+                    std::string line = text_at(w);
+                    if (phys(w) != 0 && line.empty()) {
+                        for (int k = 0; k < 40; k++) {
+                            uint32_t w2;
+                            std::memcpy(&w2, sp::rdram_base + phys(w) + k * 4, 4);
+                            std::string t = text_at(w2);
+                            if (!t.empty()) line += "[" + std::to_string(k) + ":" + t + "]";
+                        }
+                    }
+                    fprintf(stderr, "[sp]   +%02X %08X %s\n", i * 4, w, line.c_str());
+                }
+            }
+        }
+        last_mode = mode;
+        last_menu = menu;
+        last_open = menu_open;
+
+        static int levels_done = 0;
+        static uint32_t gameplay_since = 0;
+        static bool in_gameplay = false, ended = false;
+        bool gameplay = mode == 13 && menu_open == 0;
+        if (gameplay) {
+            if (!in_gameplay) {
+                in_gameplay = true;
+                ended = false;
+                gameplay_since = now;
+            }
+            if (!ended && now - gameplay_since >= config.play && levels_done < config.levels) {
+                ended = true;
+                levels_done++;
+                fprintf(stderr, "[sp] autoplay %u ms: level end %d of %d\n", now, levels_done, config.levels);
+                sp::level_end_request.store(true);
+            }
+            return;
+        }
+        in_gameplay = false;
+        if (levels_done >= config.levels && mode != 14) {
+            // All levels ended: leave the last LEVEL COMPLETE screen, then stop.
+            static uint32_t stop_at = 0;
+            if (stop_at == 0) {
+                stop_at = now + 20000;
+            }
+            if (now > stop_at) {
+                return;
+            }
+        }
+        uint32_t phase = now % 3000;
+        // An open menu is a block with its cursor row in the top half of word 0 and its table
+        // address at +0x18: 0x00415DD0 LEVEL COMPLETE, 0x00416EE8 unlock box, 0x00416A60
+        // "do you want to save?" (rows: question, yes, no), 0x00415EA0 the pak screen (SAVE,
+        // DELETE, EXIT).
+        uint32_t table = 0, cursor = 0;
+        if ((menu >> 24) == 0x80 && (menu & 0x00FFFFFF) < 0x007FFF00) {
+            std::memcpy(&table, sp::rdram_base + (menu & 0x00FFFFFF) + 0x18, 4);
+            std::memcpy(&cursor, sp::rdram_base + (menu & 0x00FFFFFF), 4);
+            cursor >>= 16;
+        }
+        if (table == 0x00416A60 || table == 0x00415EA0) {
+            // Answer NO, or leave the pak screen through EXIT: both are row 2.
+            uint32_t step = now % 1000;
+            if (cursor != 2) {
+                if (step < 100) {
+                    y -= 1.0f;
+                }
+            }
+            else if (step >= 500 && step < 650) {
+                buttons |= BTN_A;
+            }
+        }
+        else if (phase < 150) {
+            buttons |= BTN_START;
+        }
+        else if (phase >= 1500 && phase < 1650) {
+            buttons |= BTN_A;
+        }
+    }
+
     bool get_input(int controller_num, uint16_t* buttons, float* x, float* y) {
         if (controller_num < 0 || controller_num > 3) {
             return false;
@@ -657,6 +791,7 @@ namespace {
 
         if (controller_num == 0) {
             apply_pad_script(b, fx, fy);
+            apply_autoplay(b, fx, fy);
         }
 
         // invert_look: flip the aim stick's up and down, in gameplay only. The stick also
@@ -857,6 +992,48 @@ namespace {
         recomp::overlays::register_overlays(sections, overlays);
     }
 
+    // Write the N64 ROM inside a zip archive to <data_dir>/rom_from_zip.tmp and return that
+    // path. Empty, with `error` set, when the archive cannot be read or holds no ROM.
+    std::filesystem::path extract_rom_from_zip(const std::filesystem::path& zip_path, const std::filesystem::path& data_dir, std::string& error) {
+        std::ifstream in{ zip_path, std::ios::binary };
+        std::vector<char> archive{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+        mz_zip_archive zip{};
+        if (archive.empty() || !mz_zip_reader_init_mem(&zip, archive.data(), archive.size(), 0)) {
+            error = "Could not read the zip file: " + zip_path.string();
+            return {};
+        }
+        std::filesystem::path out;
+        mz_uint count = mz_zip_reader_get_num_files(&zip);
+        for (mz_uint i = 0; i < count && out.empty(); i++) {
+            mz_zip_archive_file_stat stat{};
+            if (!mz_zip_reader_file_stat(&zip, i, &stat) || stat.m_is_directory) {
+                continue;
+            }
+            std::string name = stat.m_filename;
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+            bool rom_name = name.size() > 4 && (name.ends_with(".z64") || name.ends_with(".n64") || name.ends_with(".v64"));
+            // N64 cartridges hold 4 to 64 MB.
+            if (!rom_name || stat.m_uncomp_size < 0x100000 || stat.m_uncomp_size > 0x4000000) {
+                continue;
+            }
+            std::vector<char> rom((size_t)stat.m_uncomp_size);
+            if (!mz_zip_reader_extract_to_mem(&zip, i, rom.data(), rom.size(), 0)) {
+                continue;
+            }
+            std::filesystem::path target = data_dir / "rom_from_zip.tmp";
+            std::ofstream file{ target, std::ios::binary | std::ios::trunc };
+            file.write(rom.data(), (std::streamsize)rom.size());
+            if (file) {
+                out = target;
+            }
+        }
+        mz_zip_reader_end(&zip);
+        if (out.empty()) {
+            error = "The zip file holds no .z64, .n64 or .v64 ROM: " + zip_path.string();
+        }
+        return out;
+    }
+
     std::filesystem::path find_rom(const std::filesystem::path& exe_dir) {
         const char* name = "South Park (USA).z64";
         std::error_code ec;
@@ -992,7 +1169,23 @@ int main(int argc, char** argv) {
         if (rom_path.empty()) {
             exit_error("ROM not found. Put \"South Park (USA).z64\" beside the program or pass --rom <path>.", exit_code_rom);
         }
-        switch (recomp::select_rom(rom_path, sp::game_id)) {
+        // A zipped ROM: take the one .z64 / .n64 / .v64 file out to a temporary file.
+        std::filesystem::path unzipped;
+        std::string extension = rom_path.extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        if (extension == ".zip") {
+            std::string zip_error;
+            unzipped = extract_rom_from_zip(rom_path, data_dir, zip_error);
+            if (unzipped.empty()) {
+                exit_error(zip_error, exit_code_rom);
+            }
+        }
+        recomp::RomValidationError rom_result = recomp::select_rom(unzipped.empty() ? rom_path : unzipped, sp::game_id);
+        if (!unzipped.empty()) {
+            std::error_code ec;
+            std::filesystem::remove(unzipped, ec);
+        }
+        switch (rom_result) {
         case recomp::RomValidationError::Good:
             break;
         case recomp::RomValidationError::FailedToOpen:
