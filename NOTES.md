@@ -249,6 +249,24 @@ Iguana / Acclaim, Turok 2 engine.
     refreshed after a later projection MUL or ViewProj INSERT.
   - Present diagnostics (shown buffer vs batch target, slot writer stamps) were used and removed:
     batches and slots matched (3 stale slots in 600, 1 replay in 300).
+  - Second hunt (2026-12-02). Measuring: gdigrab tears and undercounts. Use Desktop Duplication
+    (ffmpeg `ddagrab=output_idx=1` = the Dell only; output 0 is the primary screen, never record it),
+    script `turn_dda.sh` (scratch), and count holes. 10 s turn, widescreen: 30 fps ~100k hole pixels;
+    Match display 1.0M to 1.9M. Showing only the last picture of each batch: ~100k (the in-between
+    picture is the odd one). Camera blend off: 0.55M to 0.8M; object blend off: 0.85M to 0.96M; both
+    off: 51k. Frame pairing and weights are right (prev = N-1, weights 0.5 and 1.0).
+  - Found: the landscape shares one placement matrix (scale -0.35, about 60 distinct static object
+    matrices per frame); one-to-one transform matching paired newly visible pieces with other objects.
+  - Tried, not proven, kept out of the build in `patches/wip-popping-experiments.patch` (apply on
+    top of `patches/rt64.patch`): world-space camera eye blend (`SP_RT64_EYE_LERP`), exact-matrix
+    match pass with reuse, 150-unit match distance limit, plus test switches (NO_WORLD_LERP,
+    NO_DECOMPOSE, NOTILE, ONLY_LAST, LOG_TRIS). Best runs 0.41M to 0.64M, others no better.
+    Not it: tile blend, entry-by-entry object blend, wider game culling (+30 degrees), RT64 culling
+    (G_CULLDL is a TODO in RT64, nothing is culled).
+  - Measurement flaw found last: in these runs turkeys hit the player (health 100 to 93), and each hit
+    shakes the camera. Match display blends between shake positions, which the A-B-A and hole counters
+    score as faults; 30 fps does not. A clean test needs a run without hits (player health address
+    to freeze, or a spot without enemies) before judging the experiments.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.

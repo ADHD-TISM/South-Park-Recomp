@@ -1,0 +1,864 @@
+diff --git a/src/common/rt64_math.cpp b/src/common/rt64_math.cpp
+index b35f824..f70a047 100644
+--- a/src/common/rt64_math.cpp
++++ b/src/common/rt64_math.cpp
+@@ -5,6 +5,7 @@
+ #include "rt64_math.h"
+ 
+ #include <cassert>
++#include <algorithm>
+ #include <cmath>
+ #include <memory>
+ 
+@@ -41,7 +42,21 @@ namespace RT64 {
+         return scaleMatrix;
+     }
+ 
+-    void matrixDecomposeViewProj(const hlslpp::float4x4 &vp, hlslpp::float4x4 &v, hlslpp::float4x4 &p) {
++    static bool matrixIsFinite(const hlslpp::float4x4 &m) {
++        for (uint32_t i = 0; i < 4; i++) {
++            for (uint32_t j = 0; j < 4; j++) {
++                if (!std::isfinite(float(m[i][j]))) {
++                    return false;
++                }
++            }
++        }
++
++        return true;
++    }
++
++    // Split vp into v and p using the given p[2][2]. Returns the largest error of v * p against vp,
++    // or infinity if the split is not finite.
++    static float splitViewProjWith(const hlslpp::float4x4 &vp, float p22, hlslpp::float4x4 &v, hlslpp::float4x4 &p) {
+         v = hlslpp::float4x4::identity();
+         p = hlslpp::float4x4::identity();
+ 
+@@ -52,7 +67,7 @@ namespace RT64 {
+         v[2][2] = -vp[2][3];
+         v[3][2] = -vp[3][3];
+ 
+-        p[2][2] = vp[0][2] / v[0][2];
++        p[2][2] = p22;
+         p[3][2] = vp[3][2] - p[2][2] * v[3][2];
+ 
+         p[0][0] = sqrtf(sqr(vp[0][0]) + sqr(vp[1][0]) + sqr(vp[2][0]));
+@@ -68,9 +83,66 @@ namespace RT64 {
+         v[2][1] = vp[2][1] / p[1][1];
+         v[3][1] = vp[3][1] / p[1][1];
+ 
+-        if (matrixIsNaN(v) || matrixIsNaN(p)) {
++        if (!matrixIsFinite(v) || !matrixIsFinite(p)) {
++            return INFINITY;
++        }
++
++        // Error relative to each entry's size, so large translations and small rotation terms count alike.
++        const hlslpp::float4x4 recomposed = hlslpp::mul(v, p);
++        float error = 0.0f;
++        for (uint32_t i = 0; i < 4; i++) {
++            for (uint32_t j = 0; j < 4; j++) {
++                const float entryError = fabsf(float(recomposed[i][j]) - float(vp[i][j])) / (1.0f + fabsf(float(vp[i][j])));
++                if (!std::isfinite(entryError)) {
++                    return INFINITY;
++                }
++
++                error = std::max(error, entryError);
++            }
++        }
++
++        return error;
++    }
++
++    bool matrixDecomposeViewProj(const hlslpp::float4x4 &vp, hlslpp::float4x4 &v, hlslpp::float4x4 &p) {
++        // South Park port: two candidates for p[2][2]. RT64 took it from the X axis alone
++        // (vp[0][2] / -vp[0][3]). When a baked-in camera faces along an axis that term is 0 in fixed point:
++        // the split was NaN and fell back to an unsplit matrix for that frame only, so frame interpolation
++        // blended a split camera with an unsplit one (geometry jumped or vanished in the in-between frames
++        // while turning); near 0 the quotient is also noisy. The fit over all three axes of the view's Z
++        // (= -W) column has no such zero. A noisy quotient still rebuilds its own frame almost exactly
++        // (p[3][2] absorbs the error), so the rebuild error cannot detect it: only consecutive frames
++        // disagree. So the fit is preferred whenever it rebuilds vp within fixed-point rounding (relative
++        // 1e-4; 16.16 steps are 1.5e-5); matrices it cannot rebuild (other layouts) keep the original split.
++        // With neither, fall back to the unsplit matrix and return false; the projection processor then
++        // does not interpolate the camera across that frame.
++        const float FitTolerance = 1e-4f;
++        hlslpp::float4x4 quotientV, quotientP, fitV, fitP;
++        float quotientError = INFINITY;
++        float fitError = INFINITY;
++        if (vp[0][3] != 0.0f) {
++            quotientError = splitViewProjWith(vp, vp[0][2] / -vp[0][3], quotientV, quotientP);
++        }
++
++        const float wDot = sqr(vp[0][3]) + sqr(vp[1][3]) + sqr(vp[2][3]);
++        if (wDot > 1e-12f) {
++            fitError = splitViewProjWith(vp, -(vp[0][2] * vp[0][3] + vp[1][2] * vp[1][3] + vp[2][2] * vp[2][3]) / wDot, fitV, fitP);
++        }
++
++        if (fitError <= FitTolerance) {
++            v = fitV;
++            p = fitP;
++            return true;
++        }
++        else if (std::isfinite(quotientError)) {
++            v = quotientV;
++            p = quotientP;
++            return true;
++        }
++        else {
+             v = hlslpp::float4x4::identity();
+             p = vp;
++            return false;
+         }
+     }
+ 
+diff --git a/src/common/rt64_math.h b/src/common/rt64_math.h
+index 5c48a6c..b881b08 100644
+--- a/src/common/rt64_math.h
++++ b/src/common/rt64_math.h
+@@ -15,7 +15,8 @@ namespace RT64 {
+     bool matrixIsNaN(const hlslpp::float4x4 &m);
+     hlslpp::float4x4 matrixScale(float scale);
+     hlslpp::float4x4 matrixScale(const hlslpp::float3& scale);
+-    void matrixDecomposeViewProj(const hlslpp::float4x4 &vp, hlslpp::float4x4 &v, hlslpp::float4x4 &p);
++    // Returns false when no usable split exists and v = identity, p = vp (South Park port).
++    bool matrixDecomposeViewProj(const hlslpp::float4x4 &vp, hlslpp::float4x4 &v, hlslpp::float4x4 &p);
+     hlslpp::float4x4 matrixTranslation(const hlslpp::float3 &t);
+     hlslpp::float3x3 matrixRotationX(float rad);
+     hlslpp::float3x3 matrixRotationY(float rad);
+diff --git a/src/d3d12/rt64_d3d12.cpp b/src/d3d12/rt64_d3d12.cpp
+index b5f04de..588ae75 100644
+--- a/src/d3d12/rt64_d3d12.cpp
++++ b/src/d3d12/rt64_d3d12.cpp
+@@ -3162,6 +3162,7 @@ namespace RT64 {
+         HRESULT res;
+         UINT adapterIndex = 0;
+         IDXGIAdapter1 *adapterOption = nullptr;
++        bool currentUserChoice = false;
+         while (renderInterface->dxgiFactory->EnumAdapters1(adapterIndex++, &adapterOption) != DXGI_ERROR_NOT_FOUND) {
+             DXGI_ADAPTER_DESC1 adapterDesc;
+             adapterOption->GetDesc1(&adapterDesc);
+@@ -3221,8 +3222,12 @@ namespace RT64 {
+             // Pick this adapter and device if it has better feature support than the current one.
+             bool preferOverNothing = (adapter == nullptr) || (d3d == nullptr);
+             bool preferVideoMemory = adapterDesc.DedicatedVideoMemory > description.dedicatedVideoMemory;
+-            bool preferUserChoice = false;//wcsstr(adapterDesc.Description, L"AMD") != nullptr;
+-            bool preferOption = preferOverNothing || preferVideoMemory || preferUserChoice;
++            // South Park port: a card matching the user's "gpu" setting wins over one that does not;
++            // among matching cards (e.g. "amd" with integrated graphics too) video memory decides.
++            const bool userChoice = RenderDeviceMatchesPreference(win32::Utf16ToUtf8(adapterDesc.Description), adapterDesc.VendorId);
++            bool preferUserChoice = userChoice && !currentUserChoice;
++            bool sameChoiceTier = (userChoice == currentUserChoice);
++            bool preferOption = preferOverNothing || preferUserChoice || (sameChoiceTier && preferVideoMemory);
+             if (preferOption) {
+                 if (d3d != nullptr) {
+                     d3d->Release();
+@@ -3248,9 +3253,7 @@ namespace RT64 {
+                     description.driverVersion = adapterVersion.QuadPart;
+                 }
+ 
+-                if (preferUserChoice) {
+-                    break;
+-                }
++                currentUserChoice = userChoice;
+             }
+             else {
+                 deviceOption->Release();
+@@ -3263,6 +3266,8 @@ namespace RT64 {
+             return;
+         }
+ 
++        fprintf(stderr, "RT64: D3D12 device: %s%s\n", description.name.c_str(), currentUserChoice ? " (gpu setting)" : "");
++
+         D3D12MA::ALLOCATOR_DESC allocatorDesc = {};
+         allocatorDesc.pDevice = d3d;
+         allocatorDesc.pAdapter = adapter;
+diff --git a/src/gbi/rt64_gbi.cpp b/src/gbi/rt64_gbi.cpp
+index 7006549..f9900f0 100644
+--- a/src/gbi/rt64_gbi.cpp
++++ b/src/gbi/rt64_gbi.cpp
+@@ -118,7 +118,8 @@ namespace RT64 {
+     const GBIInstance   F3DEX2_NON_FIFO_2_03      = { "F3DEX2.NoN.fifo 2.03",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
+     const GBIInstance   F3DEX2_NON_FIFO_2_04      = { "F3DEX2.NoN.fifo 2.04",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
+     const GBIInstance   F3DEX2_NON_FIFO_2_05      = { "F3DEX2.NoN.fifo 2.05",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } };
+-    const GBIInstance   F3DEX2_NON_FIFO_ACCLAIM   = { "F3DEX2.NoN.fifo 2.05 (Acclaim)",            GBIUCode::Unknown,     { false,  true,   false,  false,  false } }; // Needs confirmation.
++    // South Park: treated as plain F3DEX2. Acclaim's build differs in its light handling (point lights).
++    const GBIInstance   F3DEX2_NON_FIFO_ACCLAIM   = { "F3DEX2.NoN.fifo 2.05 (Acclaim)",            GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
+     const GBIInstance   F3DEX2_NON_FIFO_2_06      = { "F3DEX2.NoN.fifo 2.06",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
+     const GBIInstance   F3DEX2_NON_FIFO_2_07      = { "F3DEX2.NoN.fifo 2.07",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
+     const GBIInstance   F3DEX2_NON_FIFO_2_08      = { "F3DEX2.NoN.fifo 2.08",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } };
+diff --git a/src/hle/rt64_game_frame.cpp b/src/hle/rt64_game_frame.cpp
+index 0b1eb0d..6b72433 100644
+--- a/src/hle/rt64_game_frame.cpp
++++ b/src/hle/rt64_game_frame.cpp
+@@ -9,6 +9,8 @@
+ 
+ #include "xxHash/xxh3.h"
+ 
++#include <cstring>
++
+ namespace RT64 {
+     // GameFrame
+     
+@@ -360,6 +362,23 @@ namespace RT64 {
+                     continue;
+                 }
+ 
++                // TEMP diagnostics: SP_RT64_LOG_SCENES=1.
++                static const bool logScenes = (getenv("SP_RT64_LOG_SCENES") != nullptr);
++                static int sceneLines = 0;
++                if (logScenes && (sceneLines++ < 30000)) {
++                    auto viewOf = [&](const GameScene &scene) -> hlslpp::float4x4 {
++                        const GameIndices::Projection fp = scene.projections[0];
++                        const Workload &wl = workloadQueue.workloads[fp.workloadIndex];
++                        const Projection &pr = wl.fbPairs[fp.fbPairIndex].projections[fp.projectionIndex];
++                        return wl.drawData.viewTransforms[pr.transformsIndex];
++                    };
++                    const hlslpp::float4x4 cv = viewOf(curScenes[candidate.curIndex]);
++                    const hlslpp::float4x4 pv = viewOf(prevScenes[candidate.prevIndex]);
++                    fprintf(stderr, "TEMP scene: cur %zu prev %zu match %u<-%u diff %.3f curT %.1f %.1f %.1f prevT %.1f %.1f %.1f\n",
++                        curScenes.size(), prevScenes.size(), candidate.curIndex, candidate.prevIndex, candidate.difference,
++                        float(cv[3][0]), float(cv[3][1]), float(cv[3][2]), float(pv[3][0]), float(pv[3][1]), float(pv[3][2]));
++                }
++
+                 matchScene(workloadQueue, prevFrame, curScenes[candidate.curIndex], prevScenes[candidate.prevIndex], workloadsModified, tileInterpolationUsed);
+                 curScenesMatched[candidate.curIndex] = true;
+                 prevScenesMatched[candidate.prevIndex] = true;
+@@ -560,12 +579,43 @@ namespace RT64 {
+             prevRigidBody = (firstPrevWorkloadMap != nullptr) ? &firstPrevWorkloadMap->transforms[indices.second].rigidBody : nullptr;
+ 
+             TransformMatchResult matchResult = computeTransformMatch(curTransform, firstCurViewProj, prevTransform, firstPrevViewProj, prevRigidBody);
+-            if (matchResult.valid) {
++
++            // South Park port: no object moves this far in one frame here; such a pair is two different
++            // objects (one entering view, one leaving), and blending them drew one halfway across the
++            // screen in the in-between pictures. Leave both unmatched (drawn where they are).
++            const float MaxMatchDistance = 150.0f;
++            if (matchResult.valid && (matchResult.positionDifference <= MaxMatchDistance)) {
+                 matchCandidates.emplace_back(indices.first, indices.second, matchResult.computeDifference());
+             }
+         }
+ 
+         bool modifiedVelocityBuffer = false;
++
++        // South Park port: first pair every current transform with a previous transform of exactly the same
++        // matrix, whatever draw call it belongs to (a static object did not move). Only then match the rest
++        // by distance. See the shared-reuse note below.
++        {
++            thread_local std::unordered_map<uint64_t, uint32_t> prevByMatrix;
++            prevByMatrix.clear();
++            const auto &prevTransforms = firstPrevWorkload.drawData.worldTransforms;
++            const auto &curTransforms = firstCurWorkload.drawData.worldTransforms;
++            for (uint32_t prevIndex = 0; prevIndex < prevTransforms.size(); prevIndex++) {
++                prevByMatrix.emplace(XXH3_64bits(&prevTransforms[prevIndex], sizeof(interop::float4x4)), prevIndex);
++            }
++
++            for (const IndexPair &indices : transformCheckSet) {
++                const uint32_t curIndex = indices.first;
++                if ((curIndex >= curTransforms.size()) || firstCurWorkloadMap.transforms[curIndex].mapped) {
++                    continue;
++                }
++
++                auto it = prevByMatrix.find(XXH3_64bits(&curTransforms[curIndex], sizeof(interop::float4x4)));
++                if ((it != prevByMatrix.end()) && (std::memcmp(&curTransforms[curIndex], &prevTransforms[it->second], sizeof(interop::float4x4)) == 0)) {
++                    matchTransform(firstCurWorkload, firstPrevWorkload, firstCurWorkloadMap, firstPrevWorkloadMap, curIndex, it->second, modifiedVelocityBuffer);
++                }
++            }
++        }
++
+         std::stable_sort(matchCandidates.begin(), matchCandidates.end());
+         for (const MatchCandidate candidate : matchCandidates) {
+             if (firstCurWorkloadMap.transforms[candidate.curIndex].mapped) {
+@@ -573,7 +623,16 @@ namespace RT64 {
+             }
+ 
+             if (firstCurWorkloadMap.prevTransformsMapped[candidate.prevIndex]) {
+-                continue;
++                // South Park port: a previous transform may be shared by any number of current transforms
++                // with exactly the same matrix. This game loads one placement matrix for every landscape
++                // piece; each load is its own transform, and with one-to-one matching the pieces that came
++                // into view this frame were paired with other objects' matrices (a turkey's) and flew off in
++                // the in-between pictures, leaving holes while the camera turned.
++                const interop::float4x4 &curMatrix = firstCurWorkload.drawData.worldTransforms[candidate.curIndex];
++                const interop::float4x4 &prevMatrix = firstPrevWorkload.drawData.worldTransforms[candidate.prevIndex];
++                if (std::memcmp(&curMatrix, &prevMatrix, sizeof(interop::float4x4)) != 0) {
++                    continue;
++                }
+             }
+ 
+             matchTransform(firstCurWorkload, firstPrevWorkload, firstCurWorkloadMap, firstPrevWorkloadMap, candidate.curIndex, candidate.prevIndex, modifiedVelocityBuffer);
+@@ -712,7 +771,9 @@ namespace RT64 {
+ 
+                 const bool usesIdWithAutoOrdering = (group.matrixId != G_EX_ID_AUTO) && (group.matrixId != G_EX_ID_IGNORE) && (group.ordering == G_EX_ORDER_AUTO);
+                 doTransformMatching = doTransformMatching || (group.matrixId == G_EX_ID_AUTO) || usesIdWithAutoOrdering;
+-                doTileMatching = doTileMatching || (group.tileInterpolation != G_EX_COMPONENT_SKIP);
++                // TEMP diagnostics: SP_RT64_NOTILE=1 turns tile interpolation off.
++                static const bool noTile = (getenv("SP_RT64_NOTILE") != nullptr);
++                doTileMatching = doTileMatching || ((group.tileInterpolation != G_EX_COMPONENT_SKIP) && !noTile);
+             }
+ 
+             hashMap.emplace(hashFromCall(call, matrixIdHash), GameCallMap{ sceneProjIndex, c, doTransformMatching, doTileMatching });
+diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
+index 8579695..da2c4d1 100644
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -26,6 +26,11 @@ namespace RT64 {
+         }
+ 
+         presentIdCondition.notify_all();
++        {
++            std::scoped_lock<std::mutex> completedLock(completedPresentIdMutex);
++        }
++
++        completedPresentIdCondition.notify_all();
+     }
+ 
+     void PresentQueue::reset() {
+@@ -33,6 +38,7 @@ namespace RT64 {
+         writeCursor = 0;
+         barrierCursor = 0;
+         presentId = 0;
++        completedPresentId = 0;
+     }
+ 
+     void PresentQueue::advanceToNextPresent() {
+@@ -76,6 +82,31 @@ namespace RT64 {
+         std::unique_lock<std::mutex> threadLock(threadMutex);
+     }
+ 
++    void PresentQueue::notifyCompletedPresentId(uint64_t id) {
++        {
++            std::scoped_lock<std::mutex> completedLock(completedPresentIdMutex);
++            completedPresentId = std::max(completedPresentId, id);
++        }
++
++        completedPresentIdCondition.notify_all();
++    }
++
++    bool PresentQueue::waitForCompletedPresentId(uint64_t waitId, const std::atomic<bool> &keepWaiting) {
++        std::unique_lock<std::mutex> completedLock(completedPresentIdMutex);
++        while (true) {
++            // Shutdown wins over completion: nothing is reset or rendered once it has begun.
++            if (!presentThreadRunning || !keepWaiting) {
++                return false;
++            }
++
++            if (waitId <= completedPresentId) {
++                return true;
++            }
++
++            completedPresentIdCondition.wait_for(completedLock, std::chrono::milliseconds(20));
++        }
++    }
++
+     void PresentQueue::waitForPresentId(uint64_t waitId) {
+         std::unique_lock<std::mutex> presentLock(presentIdMutex);
+         presentIdCondition.wait(presentLock, [&]() {
+@@ -296,7 +327,9 @@ namespace RT64 {
+             }
+ 
+             uint32_t swapChainIndex = 0;
+-            const bool presentFrame = (i < framesToPresent) && swapChainValid;
++            // TEMP diagnostics: SP_RT64_ONLY_LAST=1 shows only the last picture of each batch.
++            static const bool onlyLast = (getenv("SP_RT64_ONLY_LAST") != nullptr);
++            const bool presentFrame = (i < framesToPresent) && swapChainValid && !(onlyLast && (i + 1 < framesToPresent));
+             if (presentFrame) {
+                 swapChainValid = ext.swapChain->acquireTexture(acquiredSemaphore.get(), &swapChainIndex);
+             }
+@@ -527,6 +560,8 @@ namespace RT64 {
+                     threadPresent(present, swapChainValid);
+                 }
+ 
++                notifyCompletedPresentId(present.presentId);
++
+                 if (!present.paused) {
+                     if (!present.fbOperations.empty()) {
+                         const std::scoped_lock lock(screenFbChangePoolMutex);
+diff --git a/src/hle/rt64_present_queue.h b/src/hle/rt64_present_queue.h
+index 7bec992..f71484f 100644
+--- a/src/hle/rt64_present_queue.h
++++ b/src/hle/rt64_present_queue.h
+@@ -65,6 +65,18 @@ namespace RT64 {
+         void repeatLastPresent();
+         uint32_t previousWriteCursor() const;
+         void waitForIdle();
++
++        // South Park port: id of the last present the present thread has fully finished (all of
++        // its interpolated frames shown, or skipped). A framebuffer reset waits on it.
++        uint64_t completedPresentId = 0;
++        std::mutex completedPresentIdMutex;
++        std::condition_variable completedPresentIdCondition;
++        void notifyCompletedPresentId(uint64_t id);
++
++        // Returns false if either thread stopped (keepWaiting false, or the present thread ended)
++        // before the id was reached. Rechecks keepWaiting every 20 ms.
++        bool waitForCompletedPresentId(uint64_t waitId, const std::atomic<bool> &keepWaiting);
++
+         void waitForPresentId(uint64_t waitId);
+         void setup(const External &ext);
+         void threadPresent(const Present &present, bool &swapChainValid);
+diff --git a/src/hle/rt64_rdp.cpp b/src/hle/rt64_rdp.cpp
+index c852a16..1f896a9 100644
+--- a/src/hle/rt64_rdp.cpp
++++ b/src/hle/rt64_rdp.cpp
+@@ -1181,6 +1181,23 @@ namespace RT64 {
+         drawCall.rectLeftOrigin = extAlignment.leftOrigin;
+         drawCall.rectRightOrigin = extAlignment.rightOrigin;
+ 
++        // South Park: the game frames the picture with black border columns up to 3 pixels
++        // wide at x = 0 and x = width. With a widened picture they would stay at the old 4:3
++        // edges as two vertical lines. Anchor them to the real screen edges instead. Only
++        // untextured rects, at least 100 pixels tall, with no extended alignment in use.
++        if ((extAlignment.leftOrigin == G_EX_ORIGIN_NONE) && (extAlignment.rightOrigin == G_EX_ORIGIN_NONE) && (dsdx == 0) && (dtdy == 0)) {
++            const int32_t fbRight = int32_t(colorImage.width) * 4;
++            const bool thinAndTall = ((drawRect.lrx - drawRect.ulx) <= 16) && ((drawRect.lry - drawRect.uly) >= 400);
++            if (thinAndTall && (drawRect.ulx <= 0)) {
++                drawCall.rectLeftOrigin = G_EX_ORIGIN_LEFT;
++                drawCall.rectRightOrigin = G_EX_ORIGIN_LEFT;
++            }
++            else if (thinAndTall && (drawRect.lrx >= fbRight - 4)) {
++                drawCall.rectLeftOrigin = G_EX_ORIGIN_RIGHT;
++                drawCall.rectRightOrigin = G_EX_ORIGIN_RIGHT;
++            }
++        }
++
+         if (flushedState) {
+             state->loadDrawState();
+         }
+diff --git a/src/hle/rt64_rigid_body.cpp b/src/hle/rt64_rigid_body.cpp
+index 3af8e16..e1ad69e 100644
+--- a/src/hle/rt64_rigid_body.cpp
++++ b/src/hle/rt64_rigid_body.cpp
+@@ -89,7 +89,9 @@ namespace RT64 {
+     
+     hlslpp::float4x4 RigidBody::lerp(float weight, const hlslpp::float4x4& fallbackPrev, const hlslpp::float4x4& fallbackCur, bool slerp) const {
+         // Return a linear component-wise interpolation of the fallback matrices if decomposition is disabled or if either decomposition is invalid.
+-        if (!lerpDecompose || !transforms[0].valid || !transforms[1].valid) {
++        // TEMP diagnostics: SP_RT64_NO_DECOMPOSE=1 always blends entry by entry.
++        static const bool noDecompose = (getenv("SP_RT64_NO_DECOMPOSE") != nullptr);
++        if (!lerpDecompose || !transforms[0].valid || !transforms[1].valid || noDecompose) {
+             return lerpMatrixComponents(fallbackPrev, fallbackCur, lerpTranslation, lerpRotation, lerpPerspective, weight);
+         }
+ 
+diff --git a/src/hle/rt64_rsp.cpp b/src/hle/rt64_rsp.cpp
+index ea0c1ac..c816d54 100644
+--- a/src/hle/rt64_rsp.cpp
++++ b/src/hle/rt64_rsp.cpp
+@@ -48,6 +48,7 @@ namespace RT64 {
+         modelMatrixPhysicalAddressStack.fill(0);
+         viewMatrixStack[0] = hlslpp::float4x4(0.0f);
+         projMatrixStack[0] = hlslpp::float4x4(0.0f);
++        viewProjUnsplitStack[0] = false;
+         viewProjMatrixStack[0] = hlslpp::float4x4(0.0f);
+         invViewProjMatrixStack[0] = hlslpp::float4x4(0.0f);
+         vertices.fill({});
+@@ -143,11 +144,12 @@ namespace RT64 {
+                 viewProjMatrix = floatMatrix;
+ 
+                 if (isMatrixViewProj(floatMatrix)) {
+-                    matrixDecomposeViewProj(floatMatrix, viewMatrix, projMatrix);
++                    viewProjUnsplitStack[projectionMatrixStackSize - 1] = !matrixDecomposeViewProj(floatMatrix, viewMatrix, projMatrix);
+                 }
+                 else {
+                     projMatrix = floatMatrix;
+                     viewMatrix = hlslpp::float4x4::identity();
++                    viewProjUnsplitStack[projectionMatrixStackSize - 1] = false;
+                 }
+             }
+             else {
+@@ -200,6 +202,7 @@ namespace RT64 {
+         if (projectionMatrixStackSize < RSP_EXTENDED_STACK_SIZE) {
+             viewMatrixStack[projectionMatrixStackSize] = viewMatrixStack[projectionMatrixStackSize - 1];
+             projMatrixStack[projectionMatrixStackSize] = projMatrixStack[projectionMatrixStackSize - 1];
++            viewProjUnsplitStack[projectionMatrixStackSize] = viewProjUnsplitStack[projectionMatrixStackSize - 1];
+             viewProjMatrixStack[projectionMatrixStackSize] = viewProjMatrixStack[projectionMatrixStackSize - 1];
+             invViewProjMatrixStack[projectionMatrixStackSize] = invViewProjMatrixStack[projectionMatrixStackSize - 1];
+             projectionMatrixSegmentedAddressStack[projectionMatrixStackSize] = projectionMatrixSegmentedAddressStack[projectionMatrixStackSize - 1];
+@@ -410,6 +413,7 @@ namespace RT64 {
+             workload.physicalAddressTransformMap.emplace(physicalAddress, uint32_t(drawData.viewProjTransformGroups.size()));
+             drawData.viewTransforms.emplace_back(viewMatrixStack[projectionMatrixStackSize - 1]);
+             drawData.projTransforms.emplace_back(projMatrixStack[projectionMatrixStackSize - 1]);
++            drawData.viewProjUnsplit.emplace_back(viewProjUnsplitStack[projectionMatrixStackSize - 1] ? 1 : 0);
+             drawData.viewProjTransforms.emplace_back(viewProjMatrixStack[projectionMatrixStackSize - 1]);
+             drawData.viewProjTransformGroups.emplace_back(extended.curViewProjMatrixIdGroupIndex);
+             drawData.rspViewports.emplace_back(viewportStack[viewportStackSize - 1]);
+diff --git a/src/hle/rt64_rsp.h b/src/hle/rt64_rsp.h
+index 1611b7a..4818aaa 100644
+--- a/src/hle/rt64_rsp.h
++++ b/src/hle/rt64_rsp.h
+@@ -136,6 +136,8 @@ namespace RT64 {
+         int modelMatrixStackSize;
+         std::array<hlslpp::float4x4, RSP_EXTENDED_STACK_SIZE> viewMatrixStack;
+         std::array<hlslpp::float4x4, RSP_EXTENDED_STACK_SIZE> projMatrixStack;
++        // South Park port: true when a combined view-projection could not be split (v = identity).
++        std::array<bool, RSP_EXTENDED_STACK_SIZE> viewProjUnsplitStack;
+         std::array<hlslpp::float4x4, RSP_EXTENDED_STACK_SIZE> viewProjMatrixStack;
+         std::array<hlslpp::float4x4, RSP_EXTENDED_STACK_SIZE> invViewProjMatrixStack;
+         std::array<uint32_t, RSP_EXTENDED_STACK_SIZE> projectionMatrixSegmentedAddressStack;
+diff --git a/src/hle/rt64_shared_queue_resources.h b/src/hle/rt64_shared_queue_resources.h
+index 8858dac..15adbc0 100644
+--- a/src/hle/rt64_shared_queue_resources.h
++++ b/src/hle/rt64_shared_queue_resources.h
+@@ -76,7 +76,7 @@ namespace RT64 {
+             std::scoped_lock<std::mutex> configurationLock(configurationMutex);
+             userConfig = newUserConfig;
+             userConfigChanged = true;
+-            fbConfigChanged = discardFBs;
++            fbConfigChanged = fbConfigChanged || discardFBs; // South Park port: keep a pending reset.
+             newConfigValidated = false;
+         }
+ 
+diff --git a/src/hle/rt64_workload.cpp b/src/hle/rt64_workload.cpp
+index 0233311..0b1b910 100644
+--- a/src/hle/rt64_workload.cpp
++++ b/src/hle/rt64_workload.cpp
+@@ -73,6 +73,7 @@ namespace RT64 {
+         drawData.worldTransforms.clear();
+         drawData.viewTransforms.clear();
+         drawData.projTransforms.clear();
++        drawData.viewProjUnsplit.clear();
+         drawData.viewProjTransforms.clear();
+         drawData.modViewTransforms.clear();
+         drawData.modProjTransforms.clear();
+@@ -97,6 +98,7 @@ namespace RT64 {
+         drawData.rspViewports.push_back(interop::RSPViewport::identity());
+         drawData.viewTransforms.push_back(interop::float4x4::identity());
+         drawData.projTransforms.push_back(interop::float4x4::identity());
++        drawData.viewProjUnsplit.push_back(0);
+         drawData.viewProjTransforms.push_back(interop::float4x4::identity());
+         drawData.worldTransforms.push_back(interop::float4x4::identity());
+         drawData.transformGroups.push_back(TransformGroup());
+diff --git a/src/hle/rt64_workload.h b/src/hle/rt64_workload.h
+index cd64c98..0921e9c 100644
+--- a/src/hle/rt64_workload.h
++++ b/src/hle/rt64_workload.h
+@@ -43,6 +43,8 @@ namespace RT64 {
+         std::vector<interop::RenderParams> renderParams;
+         std::vector<interop::float4x4> viewTransforms;
+         std::vector<interop::float4x4> projTransforms;
++        // South Park port: 1 where the view-projection could not be split (parallel to viewTransforms).
++        std::vector<uint8_t> viewProjUnsplit;
+         std::vector<interop::float4x4> viewProjTransforms;
+         std::vector<interop::float4x4> modViewTransforms;
+         std::vector<interop::float4x4> modProjTransforms;
+diff --git a/src/hle/rt64_workload_queue.cpp b/src/hle/rt64_workload_queue.cpp
+index 5b0b726..ec1ae43 100644
+--- a/src/hle/rt64_workload_queue.cpp
++++ b/src/hle/rt64_workload_queue.cpp
+@@ -8,6 +8,9 @@
+ 
+ #include "rt64_present_queue.h"
+ 
++#include <map>
++#include <tuple>
++
+ #define ENABLE_HIGH_RESOLUTION_RENDERER 1
+ 
+ namespace RT64 {
+@@ -121,8 +124,29 @@ namespace RT64 {
+         framebufferRenderer->updateMultisampling();
+     }
+ 
+-    void WorkloadQueue::threadConfigurationUpdate(WorkloadConfiguration &workloadConfig) {
+-        const std::scoped_lock lock(ext.sharedResources->configurationMutex);
++    bool WorkloadQueue::threadConfigurationUpdate(WorkloadConfiguration &workloadConfig, uint64_t retirePresentId) {
++        std::unique_lock<std::mutex> lock(ext.sharedResources->configurationMutex);
++
++        // South Park port: a framebuffer reset (fbConfigChanged, e.g. an aspect switch, or a swap
++        // chain resize) destroys the interpolated targets. Before it, wait with the configuration
++        // lock released until every present queued before this workload has finished; those are the
++        // only presents that can use the old targets (later ones wait for this workload). The old
++        // wait on the interpolated frame counters could wait forever when no present was ever queued
++        // for the last batch, while the present thread waited for this very workload.
++        // The settings are read only after the wait, so a change made during it is not lost.
++        bool resetWaited = false;
++        while ((ext.sharedResources->fbConfigChanged || ext.sharedResources->swapChainSizeChanged) && !resetWaited) {
++            lock.unlock();
++            const bool completed = ext.presentQueue->waitForCompletedPresentId(retirePresentId, threadsRunning);
++            lock.lock();
++            if (!completed) {
++                // Shutdown: the caller stops before rendering or validating anything.
++                return false;
++            }
++
++            resetWaited = true;
++        }
++
+         const bool sizeChanged = ext.sharedResources->swapChainSizeChanged;
+         ext.sharedResources->swapChainSizeChanged = false;
+ 
+@@ -252,14 +276,20 @@ namespace RT64 {
+         
+         if (ext.sharedResources->fbConfigChanged || sizeChanged) {
+             {
+-                // Wait until the other queue has stopped using the interpolated color targets.
+-                std::unique_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
+-                InterpolatedFrameCounters &curFrameCounters = ext.sharedResources->interpolatedFrames[ext.sharedResources->interpolatedFramesIndex];
+-                ext.sharedResources->interpolatedCondition.wait(interpolatedLock, [&]() {
+-                    return curFrameCounters.presented >= curFrameCounters.available;
+-                });
++                // South Park port: every present that could use the old targets has finished (see the
++                // wait at the top). Clear both sets of interpolated frame counters, so neither queue
++                // waits for frames of a batch whose targets are about to be destroyed.
++                std::scoped_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
++                for (InterpolatedFrameCounters &counters : ext.sharedResources->interpolatedFrames) {
++                    counters.presented = 0;
++                    counters.available = 0;
++                    counters.count = 0;
++                    counters.skipped = true;
++                }
+             }
+ 
++            ext.sharedResources->interpolatedCondition.notify_all();
++
+             std::scoped_lock<std::mutex> managerLock(ext.sharedResources->managerMutex);
+             FramebufferManager &fbManager = ext.sharedResources->framebufferManager;
+             RenderTargetManager &targetManager = ext.sharedResources->renderTargetManager;
+@@ -276,6 +306,8 @@ namespace RT64 {
+             idleMutex.unlock();
+             idleCondition.notify_all();
+         }
++
++        return true;
+     }
+ 
+     void WorkloadQueue::threadConfigurationValidate() {
+@@ -881,9 +913,33 @@ namespace RT64 {
+                     continue;
+                 }
+ 
++                // South Park port: false only on shutdown (see threadConfigurationUpdate), checked
++                // before the profiler starts. Like the threadsRunning check above, it leaves the loop.
++                if (!threadConfigurationUpdate(workloadConfig, workload.presentId)) {
++                    continue;
++                }
++
++                // TEMP diagnostics: SP_RT64_LOG_TRIS=1 logs the vertices each workload loads.
++                static const bool logTris = (getenv("SP_RT64_LOG_TRIS") != nullptr);
++                if (logTris) {
++                    fprintf(stderr, "TEMP wl %llu verts %zu tris %u rate %u\n", (unsigned long long)workload.workloadId,
++                        workload.drawData.posShorts.size() / 3, workload.drawData.rawTriVertexCount() / 3, workload.viOriginalRate);
++                    const auto &wt = workload.drawData.worldTransforms;
++                    std::map<std::tuple<float, float, float, float>, int> distinct;
++                    for (size_t t = 1; t < wt.size(); t++) {
++                        const hlslpp::float4x4 m = wt[t];
++                        distinct[{ float(m[0][0]), float(m[3][0]), float(m[3][1]), float(m[3][2]) }]++;
++                    }
++                    fprintf(stderr, "TEMP wt %llu: %zu transforms, %zu distinct:", (unsigned long long)workload.workloadId, wt.size() - 1, distinct.size());
++                    int shown = 0;
++                    for (const auto &d : distinct) {
++                        if (shown++ < 6) fprintf(stderr, " [s%.3f t%.0f,%.0f,%.0f x%d]", std::get<0>(d.first), std::get<1>(d.first), std::get<2>(d.first), std::get<3>(d.first), d.second);
++                    }
++                    fprintf(stderr, "\n");
++                }
++
+                 ElapsedTimer workloadTimer;
+                 workloadProfiler.start();
+-                threadConfigurationUpdate(workloadConfig);
+ 
+                 // FIXME: This is a very hacky way to find out if we need to advance the frame if the workload was paused for the first time.
+                 if (!workload.paused || (!gameFrames[curFrameIndex].workloads.empty() && (gameFrames[curFrameIndex].workloads[0] != (uint32_t)processCursor))) {
+@@ -1086,6 +1142,15 @@ namespace RT64 {
+                         ext.workloadExtrasUploader->submit(ext.workloadGraphicsWorker, { extrasUpload });
+                     }
+ 
++                    // TEMP diagnostics (SP_RT64_LOG_TRIS): frame pairing and weights per picture.
++                    if (logTris) {
++                        const uint64_t prevId = prevFrame.workloads.empty() ? 0 : workloads[prevFrame.workloads[0]].workloadId;
++                        const uint64_t curId = curFrame.workloads.empty() ? 0 : workloads[curFrame.workloads[0]].workloadId;
++                        fprintf(stderr, "TEMP pic wl %llu frame %u/%u prevFrame %llu curFrame %llu w %.3f %.3f slot %u matched %d\n",
++                            (unsigned long long)workload.workloadId, frame, displayFrames, (unsigned long long)prevId, (unsigned long long)curId,
++                            prevFrameWeight, curFrameWeight, overrideModifier, int(prevFrame.matched));
++                    }
++
+                     int64_t renderTimeMicro = workloadTimer.elapsedMicroseconds();
+                     threadRenderFrame(curFrame, prevFrame, workloadConfig, workload.debuggerRenderer, workload.debuggerCamera, curFrameWeight, prevFrameWeight, deltaTimeMs,
+                         interpolationTargetKey, interpolationTargetFbPairIndex, overrideTarget, overrideModifier, velocityUploaderUsed, uploadExtras, tileInterpolationUsed);
+diff --git a/src/hle/rt64_workload_queue.h b/src/hle/rt64_workload_queue.h
+index e9d7a02..205f4fa 100644
+--- a/src/hle/rt64_workload_queue.h
++++ b/src/hle/rt64_workload_queue.h
+@@ -108,7 +108,7 @@ namespace RT64 {
+         void waitForWorkloadId(uint64_t waitId);
+         void setup(const External &ext);
+         void updateMultisampling();
+-        void threadConfigurationUpdate(WorkloadConfiguration &workloadConfig);
++        bool threadConfigurationUpdate(WorkloadConfiguration &workloadConfig, uint64_t retirePresentId);
+         void threadConfigurationValidate();
+         void threadRenderFrame(GameFrame &curFrame, const GameFrame &prevFrame, const WorkloadConfiguration &workloadConfig,
+             const DebuggerRenderer &debuggerRenderer, const DebuggerCamera &debuggerCamera, float curFrameWeight, float prevFrameWeight,
+diff --git a/src/render/rt64_projection_processor.cpp b/src/render/rt64_projection_processor.cpp
+index 10a01cd..3019d48 100644
+--- a/src/render/rt64_projection_processor.cpp
++++ b/src/render/rt64_projection_processor.cpp
+@@ -4,6 +4,9 @@
+ 
+ #include "rt64_projection_processor.h"
+ 
++#include <cstdlib>
++#include <cstring>
++
+ #include "common/rt64_math.h"
+ #include "hle/rt64_workload_queue.h"
+ 
+@@ -98,10 +101,20 @@ namespace RT64 {
+             const interop::float4x4 *prevViewMatrix = nullptr;
+             const RigidBody *rigidBody = nullptr;
+             const GameFrameMap::WorkloadMap &workloadMap = p.curFrame->frameMap.workloads[sceneProj.workloadIndex];
+-            if ((p.prevFrame != nullptr) && workloadMap.mapped && !workload.debuggerCamera.enabled) {
++            // South Park port test aid: SP_RT64_NO_CAMERA_LERP=1 skips the previous camera.
++            static const bool noCameraLerp = [] { const char *e = std::getenv("SP_RT64_NO_CAMERA_LERP"); return (e != nullptr) && (std::strcmp(e, "1") == 0); }();
++            if ((p.prevFrame != nullptr) && workloadMap.mapped && !workload.debuggerCamera.enabled && !noCameraLerp) {
+                 const GameFrameMap::ViewProjectionMap &viewProjMap = workloadMap.viewProjections[proj.transformsIndex];
+-                if (viewProjMap.mapped) {
+-                    const Workload &prevWorkload = p.workloadQueue->workloads[workloadMap.prevWorkloadIndex];
++                const Workload &prevWorkload = p.workloadQueue->workloads[workloadMap.prevWorkloadIndex];
++
++                // South Park port: never blend a split camera with an unsplit one (either frame's combined
++                // view-projection could not be split); use the current camera for that frame instead.
++                auto unsplitAt = [](const DrawData &data, uint32_t index) {
++                    return (index < data.viewProjUnsplit.size()) && (data.viewProjUnsplit[index] != 0);
++                };
++
++                const bool unsplit = viewProjMap.mapped && (unsplitAt(drawData, proj.transformsIndex) || unsplitAt(prevWorkload.drawData, viewProjMap.prevTransformIndex));
++                if (viewProjMap.mapped && !unsplit) {
+                     prevViewMatrix = &prevWorkload.drawData.viewTransforms[viewProjMap.prevTransformIndex];
+                     prevProjMatrix = &prevWorkload.drawData.projTransforms[viewProjMap.prevTransformIndex];
+                     rigidBody = &viewProjMap.rigidBody;
+@@ -115,8 +128,39 @@ namespace RT64 {
+                 const interop::float4x4 curProjTransform = projMatrix;
+                 interop::float4x4 adjustedPrevProj = *prevProjMatrix;
+                 adjustProjectionMatrix(adjustedPrevProj, projRatioScale);
+-                viewMatrix = rigidBody->lerp(p.curFrameWeight, *prevViewMatrix, curViewTransform, true);
+-                prevViewTransform = rigidBody->lerp(p.prevFrameWeight, *prevViewMatrix, curViewTransform, true);
++                // South Park port: blend the camera's position in world space. RT64 blends the view matrix
++                // entry by entry, so its translation (-eye * R) is blended linearly while R turns. For a
++                // camera far from the world origin that swings the in-between camera off its path (about
++                // 40 units at 10 degrees per frame and 10000 units out here), showing scenery the game
++                // culled for the real camera. Here the rotation is blended as before and the translation
++                // is rebuilt from the blended eye position. SP_RT64_EYE_LERP=0 restores RT64's blend.
++                static const bool eyeLerp = [] { const char *e = std::getenv("SP_RT64_EYE_LERP"); return (e == nullptr) || (std::strcmp(e, "0") != 0); }();
++                const hlslpp::float4x4 prevViewH = *prevViewMatrix;
++                const hlslpp::float4x4 curViewH = curViewTransform;
++                auto lerpCamera = [&](float weight) -> hlslpp::float4x4 {
++                    hlslpp::float4x4 blended = rigidBody->lerp(weight, prevViewH, curViewH, true);
++                    if (!eyeLerp || !rigidBody->lerpTranslation || !rigidBody->lerpRotation) {
++                        return blended;
++                    }
++
++                    const hlslpp::float3x3 prevRotation = extract3x3(prevViewH);
++                    const hlslpp::float3x3 curRotation = extract3x3(curViewH);
++                    const float prevDet = hlslpp::determinant(prevRotation);
++                    const float curDet = hlslpp::determinant(curRotation);
++                    if ((fabsf(prevDet) < 1e-6f) || (fabsf(curDet) < 1e-6f)) {
++                        return blended;
++                    }
++
++                    // Row vectors: viewPos = worldPos * R + t, so the eye (viewPos = 0) is -t * inverse(R).
++                    const hlslpp::float3 prevEye = -hlslpp::mul(prevViewH[3].xyz, hlslpp::inverse(prevRotation));
++                    const hlslpp::float3 curEye = -hlslpp::mul(curViewH[3].xyz, hlslpp::inverse(curRotation));
++                    const hlslpp::float3 eye = hlslpp::lerp(prevEye, curEye, weight);
++                    blended[3].xyz = -hlslpp::mul(eye, extract3x3(blended));
++                    return blended;
++                };
++
++                viewMatrix = lerpCamera(p.curFrameWeight);
++                prevViewTransform = lerpCamera(p.prevFrameWeight);
+ 
+                 // We only interpolate the projection if the view matrix has been interpolated.
+                 const bool interpolateProjection = rigidBody->lerpTranslation || rigidBody->lerpRotation;
+diff --git a/src/render/rt64_transform_processor.cpp b/src/render/rt64_transform_processor.cpp
+index cd8004d..cae3407 100644
+--- a/src/render/rt64_transform_processor.cpp
++++ b/src/render/rt64_transform_processor.cpp
+@@ -39,7 +39,9 @@ namespace RT64 {
+                 const DrawData &prevDrawData = p.workloadQueue->workloads[workloadMap.prevWorkloadIndex].drawData;
+                 for (size_t t = 0; t < drawData.worldTransforms.size(); t++) {
+                     const GameFrameMap::TransformMap &transformMap = workloadMap.transforms[t];
+-                    if (transformMap.mapped) {
++                    // TEMP diagnostics: SP_RT64_NO_WORLD_LERP=1 uses the current world transforms only.
++                    static const bool noWorldLerp = (getenv("SP_RT64_NO_WORLD_LERP") != nullptr);
++                    if (transformMap.mapped && !noWorldLerp) {
+                         const hlslpp::float4x4 &prevTransform = prevDrawData.worldTransforms[workloadMap.transforms[t].prevTransformIndex];
+                         const hlslpp::float4x4 &curTransform = drawData.worldTransforms[t];
+                         prevMatrix = transformMap.rigidBody.lerp(p.prevFrameWeight, prevTransform, curTransform, true);
+diff --git a/src/rhi/rt64_render_interface.h b/src/rhi/rt64_render_interface.h
+index a470113..682277a 100644
+--- a/src/rhi/rt64_render_interface.h
++++ b/src/rhi/rt64_render_interface.h
+@@ -4,11 +4,47 @@
+ 
+ #pragma once
+ 
++#include <algorithm>
++#include <cctype>
+ #include <climits>
++#include <cstdlib>
++#include <string>
+ 
+ #include "rt64_render_interface_types.h"
+ 
+ namespace RT64 {
++    // South Park port: the graphics card the user asked for, from the RT64_PREFERRED_GPU environment
++    // variable (set by the game from its "gpu" setting). Empty or "auto": no preference.
++    // Matches "nvidia", "amd" and "intel" by PCI vendor id, anything else as part of the card name,
++    // without regard to case. Used by the D3D12 and Vulkan device picks.
++    inline bool RenderDeviceMatchesPreference(const std::string &deviceName, uint32_t vendorId) {
++        const char *env = std::getenv("RT64_PREFERRED_GPU");
++        if ((env == nullptr) || (env[0] == '\0')) {
++            return false;
++        }
++
++        auto lowered = [](std::string text) {
++            std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
++            return text;
++        };
++
++        const std::string wanted = lowered(env);
++        if (wanted == "auto") {
++            return false;
++        }
++        else if (wanted == "nvidia") {
++            return vendorId == 0x10DE;
++        }
++        else if (wanted == "amd") {
++            return vendorId == 0x1002;
++        }
++        else if (wanted == "intel") {
++            return vendorId == 0x8086;
++        }
++
++        return lowered(deviceName).find(wanted) != std::string::npos;
++    }
++
+     // Interfaces.
+ 
+     struct RenderBufferFormattedView {
+diff --git a/src/vulkan/rt64_vulkan.cpp b/src/vulkan/rt64_vulkan.cpp
+index c814269..beb7aba 100644
+--- a/src/vulkan/rt64_vulkan.cpp
++++ b/src/vulkan/rt64_vulkan.cpp
+@@ -3460,6 +3460,14 @@ namespace RT64 {
+             }
+ 
+             uint32_t deviceTypeScore = deviceTypeScoreTable[deviceTypeIndex];
++
++            // South Park port: a device matching the user's "gpu" setting wins over one that does not;
++            // among matching devices the device type decides (discrete over integrated).
++            const bool preferUserChoice = RenderDeviceMatchesPreference(std::string(deviceProperties.deviceName), deviceProperties.vendorID);
++            if (preferUserChoice) {
++                deviceTypeScore += 100;
++            }
++
+             bool preferDeviceTypeScore = (deviceTypeScore > currentDeviceTypeScore);
+             bool preferOption = preferDeviceTypeScore;
+             if (preferOption) {
+@@ -3471,6 +3479,10 @@ namespace RT64 {
+             }
+         }
+ 
++        if (physicalDevice != VK_NULL_HANDLE) {
++            fprintf(stderr, "RT64: Vulkan device: %s%s\n", description.name.c_str(), (currentDeviceTypeScore >= 100) ? " (gpu setting)" : "");
++        }
++
+         if (physicalDevice == VK_NULL_HANDLE) {
+             fprintf(stderr, "Unable to find a device with the required features.\n");
+             return;
