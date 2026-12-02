@@ -230,6 +230,25 @@ Iguana / Acclaim, Turok 2 engine.
     (PresentEarly) is never called by the runtime.
   - The intro (4:3, letterboxed) shows no popping at 30 fps. Workaround for players: Frame rate =
     Original.
+  - Correction: PrintWindow grabs (`tools/burst.ps1`) mislead in Match display (they showed the jumps
+    even with camera blending off). Use a desktop recording: `smear_rec.sh` (ffmpeg gdigrab, scratch)
+    and count holes (sky-coloured pixels for one picture between two non-sky ones). On screen, camera
+    blending off (`SP_RT64_NO_CAMERA_LERP=1`) removes it: the camera blend is the cause.
+  - Cause found: RT64 `matrixDecomposeViewProj` took P[2][2] from the X axis alone (vp[0][2] /
+    -vp[0][3]). In 216 of 1500 camera matrices vp[0][3] is exactly 0 (camera along an axis, 16.16), the
+    split was NaN and fell back to an unsplit matrix for that frame, and interpolation blended a split
+    camera with an unsplit one. Near 0 the quotient is noisy: each frame rebuilds exactly (P[3][2]
+    absorbs it) but consecutive frames disagree. Fix (RT64 patch): fit P[2][2] over all three axes;
+    use it when it rebuilds vp within 1e-4 relative, else the old quotient, else the unsplit fallback,
+    now flagged (`viewProjUnsplit`) so the projection processor never blends across it. After: 0 NaN
+    splits in 7889; hole pixels on 10 s desktop recordings of the turn 71k to 230k (6 runs), before
+    241k and 399k; 30 fps noise floor ~30k. Not all gone: frame 389 of `fw3` still shows a sky hole.
+    Runs differ by scene (load timing) and by hits (flash, shake), so the counts are rough.
+    Frame rate unchanged (58 pictures per second). Codex reviews: 3 rounds; left as found (upstream):
+    a perspective camera with vp[3][3] == 0 is stored as a plain projection; an unsplit entry is not
+    refreshed after a later projection MUL or ViewProj INSERT.
+  - Present diagnostics (shown buffer vs batch target, slot writer stamps) were used and removed:
+    batches and slots matched (3 stale slots in 600, 1 replay in 300).
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
