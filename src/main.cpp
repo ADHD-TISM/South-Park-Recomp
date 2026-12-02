@@ -335,6 +335,15 @@ namespace {
                 cutscene = std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + 0x000B0D34)).load(std::memory_order_relaxed);
             }
             bool wide = sp::settings().aspect == "expand" && mode != 14 && mode != 15 && cutscene == 0;
+            // Test aid: SP_ASPECT_FLIP=ms flips the shape every ms milliseconds (stress for the
+            // RT64 framebuffer reset under frame interpolation). Read once, not per frame.
+            static const uint32_t flip_ms = [] {
+                const char *v = std::getenv("SP_ASPECT_FLIP");
+                return v != nullptr ? static_cast<uint32_t>(std::strtoul(v, nullptr, 10)) : 0u;
+            }();
+            if (flip_ms > 0) {
+                wide = (SDL_GetTicks() / flip_ms) % 2 == 0;
+            }
             if (wide != wide_now.load(std::memory_order_relaxed)) {
                 wide_now.store(wide, std::memory_order_relaxed);
                 ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));

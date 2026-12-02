@@ -174,6 +174,26 @@ Iguana / Acclaim, Turok 2 engine.
   no stall seen). Checked: save, over, delete on a fresh pak; damaged pak twice (two backups);
   audio capture 144.6 s in a 146 s run, no clicks in play; 34-stage widescreen chain, 0 problem
   lines; widescreen star sky full width; window close with the menu open saves.
+- Player report on v0.1.1 (2026-12-01): "some visual glitches with widescreen and match display
+  frame rate". Found:
+  - Hang. With `aspect = expand` and `framerate = display`, 1 start in about 14 froze for good
+    (the game thread waits; trace ends at "dl begin" with no "dl end"). Cause in RT64
+    (`WorkloadQueue::threadConfigurationUpdate`): a config change that resets framebuffers (each
+    automatic 4:3 / wide switch) waited for the last interpolated batch to be presented. When no
+    present was ever queued for that batch, the present thread sat in `waitForWorkloadId` for the
+    stuck workload itself: a cycle. Fix (RT64 patch, design from Codex review): the present
+    thread counts finished presents (`completedPresentId`); before a framebuffer reset the workload
+    waits, with the config lock released, until every present queued before it has finished, then
+    reads the settings, clears both interpolated counter sets and destroys the targets. No timeout.
+    `setUserConfig` keeps a pending reset (`fbConfigChanged ||= discardFBs`). Shutdown ends the wait.
+    Test aid `SP_ASPECT_FLIP=ms` flips the shape every ms. Stress (250 ms flips, 50 s runs): before
+    7 hangs in 12 runs; after 0 in 26; window close during 100 ms flips: 9 of 9 clean exits; 4-level
+    widescreen Match display chain: 4 level ends, 0 problem lines. Three Codex review rounds.
+    Left as found (upstream RT64): teardown destroys the workload queue before stopping the present
+    queue; the reset waits through swap chain pacing, not only the last target read.
+  - Smear on near trees while turning: also at the original 30 fps (`shots/md/sheet_orig.png`).
+    It is the game's low-resolution tree texture seen close, not frame interpolation. Turning
+    tile interpolation off changed nothing (`sheet_base.png`, `sheet_notile.png`).
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.

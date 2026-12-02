@@ -12,6 +12,94 @@ index 7006549..f9900f0 100644
      const GBIInstance   F3DEX2_NON_FIFO_2_06      = { "F3DEX2.NoN.fifo 2.06",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
      const GBIInstance   F3DEX2_NON_FIFO_2_07      = { "F3DEX2.NoN.fifo 2.07",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
      const GBIInstance   F3DEX2_NON_FIFO_2_08      = { "F3DEX2.NoN.fifo 2.08",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } };
+diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
+index 8579695..c802648 100644
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -26,6 +26,11 @@ namespace RT64 {
+         }
+ 
+         presentIdCondition.notify_all();
++        {
++            std::scoped_lock<std::mutex> completedLock(completedPresentIdMutex);
++        }
++
++        completedPresentIdCondition.notify_all();
+     }
+ 
+     void PresentQueue::reset() {
+@@ -33,6 +38,7 @@ namespace RT64 {
+         writeCursor = 0;
+         barrierCursor = 0;
+         presentId = 0;
++        completedPresentId = 0;
+     }
+ 
+     void PresentQueue::advanceToNextPresent() {
+@@ -76,6 +82,31 @@ namespace RT64 {
+         std::unique_lock<std::mutex> threadLock(threadMutex);
+     }
+ 
++    void PresentQueue::notifyCompletedPresentId(uint64_t id) {
++        {
++            std::scoped_lock<std::mutex> completedLock(completedPresentIdMutex);
++            completedPresentId = std::max(completedPresentId, id);
++        }
++
++        completedPresentIdCondition.notify_all();
++    }
++
++    bool PresentQueue::waitForCompletedPresentId(uint64_t waitId, const std::atomic<bool> &keepWaiting) {
++        std::unique_lock<std::mutex> completedLock(completedPresentIdMutex);
++        while (true) {
++            // Shutdown wins over completion: nothing is reset or rendered once it has begun.
++            if (!presentThreadRunning || !keepWaiting) {
++                return false;
++            }
++
++            if (waitId <= completedPresentId) {
++                return true;
++            }
++
++            completedPresentIdCondition.wait_for(completedLock, std::chrono::milliseconds(20));
++        }
++    }
++
+     void PresentQueue::waitForPresentId(uint64_t waitId) {
+         std::unique_lock<std::mutex> presentLock(presentIdMutex);
+         presentIdCondition.wait(presentLock, [&]() {
+@@ -527,6 +558,8 @@ namespace RT64 {
+                     threadPresent(present, swapChainValid);
+                 }
+ 
++                notifyCompletedPresentId(present.presentId);
++
+                 if (!present.paused) {
+                     if (!present.fbOperations.empty()) {
+                         const std::scoped_lock lock(screenFbChangePoolMutex);
+diff --git a/src/hle/rt64_present_queue.h b/src/hle/rt64_present_queue.h
+index 7bec992..f71484f 100644
+--- a/src/hle/rt64_present_queue.h
++++ b/src/hle/rt64_present_queue.h
+@@ -65,6 +65,18 @@ namespace RT64 {
+         void repeatLastPresent();
+         uint32_t previousWriteCursor() const;
+         void waitForIdle();
++
++        // South Park port: id of the last present the present thread has fully finished (all of
++        // its interpolated frames shown, or skipped). A framebuffer reset waits on it.
++        uint64_t completedPresentId = 0;
++        std::mutex completedPresentIdMutex;
++        std::condition_variable completedPresentIdCondition;
++        void notifyCompletedPresentId(uint64_t id);
++
++        // Returns false if either thread stopped (keepWaiting false, or the present thread ended)
++        // before the id was reached. Rechecks keepWaiting every 20 ms.
++        bool waitForCompletedPresentId(uint64_t waitId, const std::atomic<bool> &keepWaiting);
++
+         void waitForPresentId(uint64_t waitId);
+         void setup(const External &ext);
+         void threadPresent(const Present &present, bool &swapChainValid);
 diff --git a/src/hle/rt64_rdp.cpp b/src/hle/rt64_rdp.cpp
 index c852a16..1f896a9 100644
 --- a/src/hle/rt64_rdp.cpp
@@ -40,3 +128,117 @@ index c852a16..1f896a9 100644
          if (flushedState) {
              state->loadDrawState();
          }
+diff --git a/src/hle/rt64_shared_queue_resources.h b/src/hle/rt64_shared_queue_resources.h
+index 8858dac..15adbc0 100644
+--- a/src/hle/rt64_shared_queue_resources.h
++++ b/src/hle/rt64_shared_queue_resources.h
+@@ -76,7 +76,7 @@ namespace RT64 {
+             std::scoped_lock<std::mutex> configurationLock(configurationMutex);
+             userConfig = newUserConfig;
+             userConfigChanged = true;
+-            fbConfigChanged = discardFBs;
++            fbConfigChanged = fbConfigChanged || discardFBs; // South Park port: keep a pending reset.
+             newConfigValidated = false;
+         }
+ 
+diff --git a/src/hle/rt64_workload_queue.cpp b/src/hle/rt64_workload_queue.cpp
+index 5b0b726..8db8430 100644
+--- a/src/hle/rt64_workload_queue.cpp
++++ b/src/hle/rt64_workload_queue.cpp
+@@ -121,8 +121,29 @@ namespace RT64 {
+         framebufferRenderer->updateMultisampling();
+     }
+ 
+-    void WorkloadQueue::threadConfigurationUpdate(WorkloadConfiguration &workloadConfig) {
+-        const std::scoped_lock lock(ext.sharedResources->configurationMutex);
++    bool WorkloadQueue::threadConfigurationUpdate(WorkloadConfiguration &workloadConfig, uint64_t retirePresentId) {
++        std::unique_lock<std::mutex> lock(ext.sharedResources->configurationMutex);
++
++        // South Park port: a framebuffer reset (fbConfigChanged, e.g. an aspect switch, or a swap
++        // chain resize) destroys the interpolated targets. Before it, wait with the configuration
++        // lock released until every present queued before this workload has finished; those are the
++        // only presents that can use the old targets (later ones wait for this workload). The old
++        // wait on the interpolated frame counters could wait forever when no present was ever queued
++        // for the last batch, while the present thread waited for this very workload.
++        // The settings are read only after the wait, so a change made during it is not lost.
++        bool resetWaited = false;
++        while ((ext.sharedResources->fbConfigChanged || ext.sharedResources->swapChainSizeChanged) && !resetWaited) {
++            lock.unlock();
++            const bool completed = ext.presentQueue->waitForCompletedPresentId(retirePresentId, threadsRunning);
++            lock.lock();
++            if (!completed) {
++                // Shutdown: the caller stops before rendering or validating anything.
++                return false;
++            }
++
++            resetWaited = true;
++        }
++
+         const bool sizeChanged = ext.sharedResources->swapChainSizeChanged;
+         ext.sharedResources->swapChainSizeChanged = false;
+ 
+@@ -252,14 +273,20 @@ namespace RT64 {
+         
+         if (ext.sharedResources->fbConfigChanged || sizeChanged) {
+             {
+-                // Wait until the other queue has stopped using the interpolated color targets.
+-                std::unique_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
+-                InterpolatedFrameCounters &curFrameCounters = ext.sharedResources->interpolatedFrames[ext.sharedResources->interpolatedFramesIndex];
+-                ext.sharedResources->interpolatedCondition.wait(interpolatedLock, [&]() {
+-                    return curFrameCounters.presented >= curFrameCounters.available;
+-                });
++                // South Park port: every present that could use the old targets has finished (see the
++                // wait at the top). Clear both sets of interpolated frame counters, so neither queue
++                // waits for frames of a batch whose targets are about to be destroyed.
++                std::scoped_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
++                for (InterpolatedFrameCounters &counters : ext.sharedResources->interpolatedFrames) {
++                    counters.presented = 0;
++                    counters.available = 0;
++                    counters.count = 0;
++                    counters.skipped = true;
++                }
+             }
+ 
++            ext.sharedResources->interpolatedCondition.notify_all();
++
+             std::scoped_lock<std::mutex> managerLock(ext.sharedResources->managerMutex);
+             FramebufferManager &fbManager = ext.sharedResources->framebufferManager;
+             RenderTargetManager &targetManager = ext.sharedResources->renderTargetManager;
+@@ -276,6 +303,8 @@ namespace RT64 {
+             idleMutex.unlock();
+             idleCondition.notify_all();
+         }
++
++        return true;
+     }
+ 
+     void WorkloadQueue::threadConfigurationValidate() {
+@@ -881,9 +910,14 @@ namespace RT64 {
+                     continue;
+                 }
+ 
++                // South Park port: false only on shutdown (see threadConfigurationUpdate), checked
++                // before the profiler starts. Like the threadsRunning check above, it leaves the loop.
++                if (!threadConfigurationUpdate(workloadConfig, workload.presentId)) {
++                    continue;
++                }
++
+                 ElapsedTimer workloadTimer;
+                 workloadProfiler.start();
+-                threadConfigurationUpdate(workloadConfig);
+ 
+                 // FIXME: This is a very hacky way to find out if we need to advance the frame if the workload was paused for the first time.
+                 if (!workload.paused || (!gameFrames[curFrameIndex].workloads.empty() && (gameFrames[curFrameIndex].workloads[0] != (uint32_t)processCursor))) {
+diff --git a/src/hle/rt64_workload_queue.h b/src/hle/rt64_workload_queue.h
+index e9d7a02..205f4fa 100644
+--- a/src/hle/rt64_workload_queue.h
++++ b/src/hle/rt64_workload_queue.h
+@@ -108,7 +108,7 @@ namespace RT64 {
+         void waitForWorkloadId(uint64_t waitId);
+         void setup(const External &ext);
+         void updateMultisampling();
+-        void threadConfigurationUpdate(WorkloadConfiguration &workloadConfig);
++        bool threadConfigurationUpdate(WorkloadConfiguration &workloadConfig, uint64_t retirePresentId);
+         void threadConfigurationValidate();
+         void threadRenderFrame(GameFrame &curFrame, const GameFrame &prevFrame, const WorkloadConfiguration &workloadConfig,
+             const DebuggerRenderer &debuggerRenderer, const DebuggerCamera &debuggerCamera, float curFrameWeight, float prevFrameWeight,
