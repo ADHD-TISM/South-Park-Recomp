@@ -267,6 +267,17 @@ Iguana / Acclaim, Turok 2 engine.
     shakes the camera. Match display blends between shake positions, which the A-B-A and hole counters
     score as faults; 30 fps does not. A clean test needs a run without hits (player health address
     to freeze, or a spot without enemies) before judging the experiments.
+  - Hit-free (`SP_CHEATS=1 SP_CHEATS_ON=1`, the `assman` invincibility; health stays 100): 30 fps
+    141k, Match display 1.13M and 1.15M; experiments 0.74M to 1.18M: no clear gain.
+  - The A-B-A and hole counters are biased: at 30 fps each picture repeats, so a pixel cannot change
+    and change back over 3 grabs; with Match display every picture is new and a forest of similar
+    trees sweeping past makes that pattern by itself. Only Match display builds compare fairly with
+    each other. Judge by eye at the problem spots instead.
+  - Route recorder for that (main.cpp): `SP_PAD_RECORD=file` writes controller 1's final state on
+    each change as `#read:BUTTONS@x,y` (counted in controller reads, about 59 per second);
+    `SP_PAD_SCRIPT_FILE=file` replays it (`//` comments allowed; `#n` and `@x,y` also work in
+    SP_PAD_SCRIPT). Checked: a scripted route recorded and replayed reached the same spot and view.
+    Record with invincibility on, from start-up, without opening the settings menu.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.

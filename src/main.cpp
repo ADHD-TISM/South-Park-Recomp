@@ -587,10 +587,16 @@ namespace {
     // A B Z START L R CU CD CL CR DU DD DL DR UP DOWN LEFT RIGHT (the last four move the stick).
     // Example: SP_PAD_SCRIPT="12000:START;12200:-;15000:DOWN;15200:-;16000:A;16200:-"
     // Times count from the first controller read. Pair every press with a release.
+    // A step written "#n:state" counts controller-1 reads instead of milliseconds (replays do not
+    // drift with timing), and "@x,y" in a state sets the stick exactly, e.g. "#812:A+Z@0.42,-1".
+    // SP_PAD_SCRIPT_FILE=path reads the script from a file; SP_PAD_RECORD=path writes the player's
+    // own controller-1 state in that format (one line per change), to replay a route later.
     struct PadStep {
         uint32_t ms;
         uint16_t buttons;
         float x, y;
+        bool by_reads = false;
+        bool exact_stick = false;
     };
 
     std::vector<PadStep> parse_pad_script(const char* text) {
@@ -611,12 +617,28 @@ namespace {
             }
             std::string step = all.substr(pos, end - pos);
             pos = end + 1;
+            size_t first = step.find_first_not_of(" \t\r\n");
+            if (first == std::string::npos) {
+                continue;
+            }
+            step = step.substr(first);
             size_t colon = step.find(':');
             if (colon == std::string::npos) {
                 continue;
             }
-            PadStep out{ (uint32_t)std::strtoul(step.c_str(), nullptr, 10), 0, 0.0f, 0.0f };
+            const bool by_reads = (step[0] == '#');
+            PadStep out{ (uint32_t)std::strtoul(step.c_str() + (by_reads ? 1 : 0), nullptr, 10), 0, 0.0f, 0.0f };
+            out.by_reads = by_reads;
             std::string state = step.substr(colon + 1);
+            size_t at = state.find('@');
+            if (at != std::string::npos) {
+                std::string stick = state.substr(at + 1);
+                state = state.substr(0, at);
+                out.exact_stick = true;
+                out.x = std::strtof(stick.c_str(), nullptr);
+                size_t comma = stick.find(',');
+                out.y = (comma != std::string::npos) ? std::strtof(stick.c_str() + comma + 1, nullptr) : 0.0f;
+            }
             size_t name_pos = 0;
             while (name_pos < state.size()) {
                 size_t plus = state.find('+', name_pos);
@@ -628,8 +650,10 @@ namespace {
                 for (const auto& entry : names) {
                     if (name == entry.name) {
                         out.buttons |= entry.bit;
-                        out.x += entry.x;
-                        out.y += entry.y;
+                        if (!out.exact_stick) {
+                            out.x += entry.x;
+                            out.y += entry.y;
+                        }
                     }
                 }
             }
@@ -638,10 +662,25 @@ namespace {
         return steps;
     }
 
+    // Controller-1 reads since start (the time base of "#n" steps and of SP_PAD_RECORD).
+    uint32_t pad_reads = 0;
+
     void apply_pad_script(uint16_t& buttons, float& x, float& y) {
         static const std::vector<PadStep> steps = [] {
-            const char* env = std::getenv("SP_PAD_SCRIPT");
-            return env ? parse_pad_script(env) : std::vector<PadStep>{};
+            std::string text;
+            if (const char* path = std::getenv("SP_PAD_SCRIPT_FILE")) {
+                std::ifstream in{ path };
+                std::string line;
+                while (std::getline(in, line)) {
+                    size_t hash_comment = line.find("//");
+                    text += line.substr(0, hash_comment) + ";";
+                }
+                fprintf(stderr, "[sp] pad script file %s: %zu bytes\n", path, text.size());
+            }
+            if (const char* env = std::getenv("SP_PAD_SCRIPT")) {
+                text += env;
+            }
+            return text.empty() ? std::vector<PadStep>{} : parse_pad_script(text.c_str());
         }();
         if (steps.empty()) {
             return;
@@ -650,20 +689,69 @@ namespace {
         uint32_t now = SDL_GetTicks() - start;
         const PadStep* current = nullptr;
         for (const auto& step : steps) {
-            if (step.ms <= now) {
+            if (step.by_reads ? (step.ms <= pad_reads) : (step.ms <= now)) {
                 current = &step;
             }
         }
         static const PadStep* logged = nullptr;
+        static int logged_lines = 0;
         if (current != logged) {
             logged = current;
-            fprintf(stderr, "[sp] pad script at %u ms: buttons %04X\n", now, current ? current->buttons : 0);
+            if (logged_lines++ < 400) {
+                fprintf(stderr, "[sp] pad script at %u ms (read %u): buttons %04X\n", now, pad_reads, current ? current->buttons : 0);
+            }
         }
         if (current != nullptr) {
             buttons |= current->buttons;
-            x += current->x;
-            y += current->y;
+            if (current->exact_stick) {
+                x = current->x;
+                y = current->y;
+            }
+            else {
+                x += current->x;
+                y += current->y;
+            }
         }
+    }
+
+    // SP_PAD_RECORD=path: write controller 1's final state on each change, as "#read:state@x,y"
+    // lines (stick to 0.01), for SP_PAD_SCRIPT_FILE. Releases are written as "-@0,0".
+    void record_pad(uint16_t buttons, float x, float y) {
+        static FILE* out = [] {
+            const char* path = std::getenv("SP_PAD_RECORD");
+            FILE* f = path ? std::fopen(path, "w") : nullptr;
+            if (f != nullptr) {
+                fprintf(f, "// South Park: Recompiled pad recording. Replay: SP_PAD_SCRIPT_FILE=<this file>\n");
+            }
+            return f;
+        }();
+        if (out == nullptr) {
+            return;
+        }
+        static const struct { const char* name; uint16_t bit; } names[] = {
+            { "A", BTN_A }, { "B", BTN_B }, { "Z", BTN_Z }, { "START", BTN_START }, { "L", BTN_L }, { "R", BTN_R },
+            { "CU", BTN_CU }, { "CD", BTN_CD }, { "CL", BTN_CL }, { "CR", BTN_CR },
+            { "DU", BTN_DU }, { "DD", BTN_DD }, { "DL", BTN_DL }, { "DR", BTN_DR },
+        };
+        const int qx = (int)std::lround(std::clamp(x, -1.0f, 1.0f) * 100.0f);
+        const int qy = (int)std::lround(std::clamp(y, -1.0f, 1.0f) * 100.0f);
+        static uint16_t last_buttons = 0xFFFF;
+        static int last_x = 1000, last_y = 1000;
+        if (buttons == last_buttons && qx == last_x && qy == last_y) {
+            return;
+        }
+        last_buttons = buttons;
+        last_x = qx;
+        last_y = qy;
+        std::string state;
+        for (const auto& entry : names) {
+            if (buttons & entry.bit) {
+                state += state.empty() ? "" : "+";
+                state += entry.name;
+            }
+        }
+        fprintf(out, "#%u:%s@%.2f,%.2f\n", pad_reads, state.empty() ? "-" : state.c_str(), qx / 100.0f, qy / 100.0f);
+        std::fflush(out);
     }
 
     // Controls from the settings (sp::Settings::bindings), turned into SDL codes once at start.
@@ -972,8 +1060,10 @@ namespace {
         }
 
         if (controller_num == 0) {
+            pad_reads++;
             apply_pad_script(b, fx, fy);
             apply_autoplay(b, fx, fy);
+            record_pad(b, fx, fy);
             // SP_WATCH="addr,addr,...": log each change of these game words (hex addresses, 400
             // lines at most), with the game mode. Test aid for finding state variables.
             static const std::vector<uint32_t> watch = [] {
