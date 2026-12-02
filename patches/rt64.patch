@@ -1,3 +1,32 @@
+diff --git a/src/common/rt64_math.cpp b/src/common/rt64_math.cpp
+index b35f824..ad61171 100644
+--- a/src/common/rt64_math.cpp
++++ b/src/common/rt64_math.cpp
+@@ -5,6 +5,7 @@
+ #include "rt64_math.h"
+ 
+ #include <cassert>
++#include <cstdlib>
+ #include <cmath>
+ #include <memory>
+ 
+@@ -52,7 +53,15 @@ namespace RT64 {
+         v[2][2] = -vp[2][3];
+         v[3][2] = -vp[3][3];
+ 
+-        p[2][2] = vp[0][2] / v[0][2];
++        // South Park port test aid: SP_RT64_DEPTH_FIT=1 fits P[2][2] over all three axes.
++        static const bool depthFit = (getenv("SP_RT64_DEPTH_FIT") != nullptr);
++        const float wDot = sqr(vp[0][3]) + sqr(vp[1][3]) + sqr(vp[2][3]);
++        if (depthFit && (wDot > 1e-12f)) {
++            p[2][2] = -(vp[0][2] * vp[0][3] + vp[1][2] * vp[1][3] + vp[2][2] * vp[2][3]) / wDot;
++        }
++        else {
++            p[2][2] = vp[0][2] / v[0][2];
++        }
+         p[3][2] = vp[3][2] - p[2][2] * v[3][2];
+ 
+         p[0][0] = sqrtf(sqr(vp[0][0]) + sqr(vp[1][0]) + sqr(vp[2][0]));
 diff --git a/src/d3d12/rt64_d3d12.cpp b/src/d3d12/rt64_d3d12.cpp
 index b5f04de..588ae75 100644
 --- a/src/d3d12/rt64_d3d12.cpp
@@ -60,7 +89,7 @@ index 7006549..f9900f0 100644
      const GBIInstance   F3DEX2_NON_FIFO_2_07      = { "F3DEX2.NoN.fifo 2.07",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
      const GBIInstance   F3DEX2_NON_FIFO_2_08      = { "F3DEX2.NoN.fifo 2.08",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } };
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
-index 8579695..c802648 100644
+index 8579695..fef1698 100644
 --- a/src/hle/rt64_present_queue.cpp
 +++ b/src/hle/rt64_present_queue.cpp
 @@ -26,6 +26,11 @@ namespace RT64 {
@@ -115,7 +144,26 @@ index 8579695..c802648 100644
      void PresentQueue::waitForPresentId(uint64_t waitId) {
          std::unique_lock<std::mutex> presentLock(presentIdMutex);
          presentIdCondition.wait(presentLock, [&]() {
-@@ -527,6 +558,8 @@ namespace RT64 {
+@@ -184,6 +215,18 @@ namespace RT64 {
+                     }
+                 }
+ 
++                // South Park port test aid: SP_RT64_LOG_PRESENT=1 logs the shown framebuffer and the
++                // batch's target (first 400 presents with interpolation enabled).
++                static const bool logPresent = (getenv("SP_RT64_LOG_PRESENT") != nullptr);
++                static int loggedPresents = 0;
++                if (logPresent && presentFb->interpolationEnabled && (loggedPresents++ < 400)) {
++                    std::unique_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
++                    fprintf(stderr, "RT64 present %llu: vi %08X shown %08X batch %08X count %u available %u rates %u/%u%s\n",
++                        (unsigned long long)present.presentId, present.screenVI.fbAddress(), presentFb->addressStart,
++                        frameCounters.targetAddress, frameCounters.count, frameCounters.available, viOriginalRate, targetRate,
++                        (frameCounters.targetAddress != presentFb->addressStart) ? " MISMATCH" : "");
++                }
++
+                 if (presentFb->interpolationEnabled) {
+                     framesToPresent = frameCounters.count;
+                 }
+@@ -527,6 +570,8 @@ namespace RT64 {
                      threadPresent(present, swapChainValid);
                  }
  
@@ -176,10 +224,20 @@ index c852a16..1f896a9 100644
              state->loadDrawState();
          }
 diff --git a/src/hle/rt64_shared_queue_resources.h b/src/hle/rt64_shared_queue_resources.h
-index 8858dac..15adbc0 100644
+index 8858dac..6d8fd6a 100644
 --- a/src/hle/rt64_shared_queue_resources.h
 +++ b/src/hle/rt64_shared_queue_resources.h
-@@ -76,7 +76,7 @@ namespace RT64 {
+@@ -23,6 +23,9 @@ namespace RT64 {
+         uint32_t available = 0;
+         uint32_t count = 0;
+         bool skipped = false;
++        // South Park port: colour image address the batch's interpolated frames were rendered for
++        // (0 = no interpolated frames). The present thread checks it against the framebuffer it shows.
++        uint32_t targetAddress = 0;
+     };
+ 
+     struct SharedQueueResources {
+@@ -76,7 +79,7 @@ namespace RT64 {
              std::scoped_lock<std::mutex> configurationLock(configurationMutex);
              userConfig = newUserConfig;
              userConfigChanged = true;
@@ -189,7 +247,7 @@ index 8858dac..15adbc0 100644
          }
  
 diff --git a/src/hle/rt64_workload_queue.cpp b/src/hle/rt64_workload_queue.cpp
-index 5b0b726..8db8430 100644
+index 5b0b726..b0cea6a 100644
 --- a/src/hle/rt64_workload_queue.cpp
 +++ b/src/hle/rt64_workload_queue.cpp
 @@ -121,8 +121,29 @@ namespace RT64 {
@@ -276,6 +334,14 @@ index 5b0b726..8db8430 100644
  
                  // FIXME: This is a very hacky way to find out if we need to advance the frame if the workload was paused for the first time.
                  if (!workload.paused || (!gameFrames[curFrameIndex].workloads.empty() && (gameFrames[curFrameIndex].workloads[0] != (uint32_t)processCursor))) {
+@@ -1011,6 +1045,7 @@ namespace RT64 {
+                 curFrameCounters.presented = 0;
+                 curFrameCounters.available = 0;
+                 curFrameCounters.count = displayFrames;
++                curFrameCounters.targetAddress = generateInterpolatedFrames ? interpolationTargetKey.address : 0;
+ 
+                 // Create as many render targets as required to store the interpolated targets.
+                 auto &interpolatedTargets = ext.sharedResources->interpolatedColorTargets;
 diff --git a/src/hle/rt64_workload_queue.h b/src/hle/rt64_workload_queue.h
 index e9d7a02..205f4fa 100644
 --- a/src/hle/rt64_workload_queue.h
@@ -289,6 +355,21 @@ index e9d7a02..205f4fa 100644
          void threadConfigurationValidate();
          void threadRenderFrame(GameFrame &curFrame, const GameFrame &prevFrame, const WorkloadConfiguration &workloadConfig,
              const DebuggerRenderer &debuggerRenderer, const DebuggerCamera &debuggerCamera, float curFrameWeight, float prevFrameWeight,
+diff --git a/src/render/rt64_projection_processor.cpp b/src/render/rt64_projection_processor.cpp
+index 10a01cd..d1ba9e9 100644
+--- a/src/render/rt64_projection_processor.cpp
++++ b/src/render/rt64_projection_processor.cpp
+@@ -98,7 +98,9 @@ namespace RT64 {
+             const interop::float4x4 *prevViewMatrix = nullptr;
+             const RigidBody *rigidBody = nullptr;
+             const GameFrameMap::WorkloadMap &workloadMap = p.curFrame->frameMap.workloads[sceneProj.workloadIndex];
+-            if ((p.prevFrame != nullptr) && workloadMap.mapped && !workload.debuggerCamera.enabled) {
++            // South Park port test aid: SP_RT64_NO_CAMERA_LERP=1 skips the previous camera.
++            static const bool noCameraLerp = (getenv("SP_RT64_NO_CAMERA_LERP") != nullptr);
++            if ((p.prevFrame != nullptr) && workloadMap.mapped && !workload.debuggerCamera.enabled && !noCameraLerp) {
+                 const GameFrameMap::ViewProjectionMap &viewProjMap = workloadMap.viewProjections[proj.transformsIndex];
+                 if (viewProjMap.mapped) {
+                     const Workload &prevWorkload = p.workloadQueue->workloads[workloadMap.prevWorkloadIndex];
 diff --git a/src/rhi/rt64_render_interface.h b/src/rhi/rt64_render_interface.h
 index a470113..682277a 100644
 --- a/src/rhi/rt64_render_interface.h

@@ -457,7 +457,12 @@ extern "C" void sp_widen_cull(recomp_context* ctx) {
     if (!(half > 0.01f && half < 1.5f) || !(to_radians > 0.0f)) {
         return;
     }
-    float wide = std::atan(std::tan(half) * widen) * 1.04f;
+    // Test aid: SP_CULL_EXTRA_DEG=n adds n degrees to the half angle (read once).
+    static const float extra = [] {
+        const char* v = std::getenv("SP_CULL_EXTRA_DEG");
+        return v != nullptr ? static_cast<float>(std::atof(v)) * 3.14159265f / 180.0f : 0.0f;
+    }();
+    float wide = std::atan(std::tan(half) * widen) * 1.04f + extra;
     wide = std::min(wide, 1.48f); // under 85 degrees: the frustum corners use 1 / cos
     ctx->f21.fl = wide / to_radians;
 }

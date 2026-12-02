@@ -263,6 +263,13 @@ sp::renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Wi
     app->enhancementConfig.f3dex.forceBranch = true;
     // Scale LODs based on the output resolution.
     app->enhancementConfig.textureLOD.scale = true;
+    // Test aid: SP_PRESENT_MODE=console|skip|early (RT64 default: skip, SkipBuffering).
+    if (const char* mode = std::getenv("SP_PRESENT_MODE")) {
+        using Mode = RT64::EnhancementConfiguration::Presentation::Mode;
+        app->enhancementConfig.presentation.mode = std::strcmp(mode, "console") == 0 ? Mode::Console
+            : std::strcmp(mode, "early") == 0 ? Mode::PresentEarly : Mode::SkipBuffering;
+        fprintf(stderr, "[sp] present mode %s\n", mode);
+    }
     // Pick an API if the user has set an override.
     switch (cur_config.api_option) {
         case ultramodern::renderer::GraphicsApi::D3D12:

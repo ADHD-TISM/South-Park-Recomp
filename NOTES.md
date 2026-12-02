@@ -211,6 +211,25 @@ Iguana / Acclaim, Turok 2 engine.
   line across the ground. Not reproduced: scripted autoplay stalls in town defence before 1-4.
   Waiting for the user's 60 fps recordings (fog level, ground, ladders) and whether Frame rate =
   Original removes it.
+- Player report 2026-12-02: "geometry popping in and out ... mountains in the intro song, and all
+  geometry at the periphery as I turn". Findings (level 1 camera turn, `shots/md`, `shots/rec`):
+  - Only with `framerate = display`, in 4:3 and widescreen. At 30 fps: 0 A-B-A pixels.
+  - On screen (ffmpeg gdigrab recording of the desktop), not a capture fault: some presented pictures
+    show another camera position and a cliff segment missing (sky colour), every 2nd to 4th picture.
+  - Not the game's culling: `SP_CULL_EXTRA_DEG=30` (test aid in `sp_widen_cull`) changes nothing.
+  - Not RT64's camera blend or matrix split: `SP_RT64_NO_CAMERA_LERP=1` and `SP_RT64_DEPTH_FIT=1`
+    (test aids in the RT64 patch) do not remove it. All model matrices come from one address
+    (0x801C7088); the camera is baked into the projection (RT64 splits it).
+  - The game triple buffers (0x80600000, 0x80654600, 0x806A8C00), one graphics task per frame, and
+    drops to 20 fps in the forest. `SP_RT64_LOG_PRESENT=1` logs each present: the shown buffer and the
+    batch target agree; RT64's rate estimate flips between 30 and 20 (`rates 30/60`, `20/60`, target
+    60 on this window), batches of 2 and 3 pictures. Suspect: RT64's Display-mode pacing with this
+    uneven, triple-buffered frame timing (skipped extra frames leave stale slots?). Not proven.
+  - `SP_PRESENT_MODE=console|skip|early` (test aid): console removes it but also all extra frames
+    (30.3 pictures per second); RT64's default is skip (57.8 per second). `enable_instant_present`
+    (PresentEarly) is never called by the runtime.
+  - The intro (4:3, letterboxed) shows no popping at 30 fps. Workaround for players: Frame rate =
+    Original.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
