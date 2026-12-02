@@ -1433,6 +1433,14 @@ int main(int argc, char** argv) {
         if (!fullscreen_given && mode != nullptr && std::strcmp(mode, "bigpicture") == 0) {
             sp::settings().fullscreen = true;
         }
+        // GPU choice: passed to RT64's device pick (D3D12 and Vulkan, runtime patch) through the
+        // process environment, read once when the device is created. "auto" leaves RT64's own pick.
+        // An empty value removes a preference inherited from the parent process.
+        const std::string gpu_choice = sp::settings().gpu == "auto" ? std::string() : sp::settings().gpu;
+        if (_putenv_s("RT64_PREFERRED_GPU", gpu_choice.c_str()) != 0) {
+            fprintf(stderr, "[sp] could not pass the gpu setting to the renderer\n");
+        }
+        fprintf(stderr, "[sp] gpu setting: %s\n", sp::settings().gpu.c_str());
         main_volume = sp::settings().volume / 100.0f;
         sticks_n64.store(sp::settings().sticks == "n64");
         build_bindings();

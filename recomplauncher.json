@@ -86,6 +86,17 @@
       "defaults": { "api": "auto" }
     },
     {
+      "id": "gpu", "label": "Graphics card", "group": "Picture", "advanced": true,
+      "help": "For PCs with more than one graphics card. Automatic lets the graphics API choose a card.",
+      "choices": [
+        { "label": "Automatic", "set": { "gpu": "auto" } },
+        { "label": "NVIDIA", "set": { "gpu": "nvidia" } },
+        { "label": "AMD", "set": { "gpu": "amd" } },
+        { "label": "Intel", "set": { "gpu": "intel" } }
+      ],
+      "defaults": { "gpu": "auto" }
+    },
+    {
       "id": "volume", "label": "Volume", "group": "Sound",
       "help": "The game's sound in percent.",
       "slider": { "key": "volume", "min": 0, "max": 100, "step": 5, "format": "%.0f" },

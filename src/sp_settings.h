@@ -21,6 +21,7 @@ namespace sp {
         std::string sticks = "twin";       // twin (left = move, right = aim), n64 (left = analog)
         bool invert_look = false;          // false: push up to look down (original). true: push up to look up
         std::string api = "auto";          // auto, d3d12, vulkan
+        std::string gpu = "auto";          // auto, nvidia, amd, intel, or part of the card's name
         // Controls: one entry per name in binding_defaults(). Values are key or gamepad
         // control names, lower case, separated by commas. main.cpp turns them into codes.
         std::map<std::string, std::string> bindings;

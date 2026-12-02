@@ -194,6 +194,23 @@ Iguana / Acclaim, Turok 2 engine.
   - Smear on near trees while turning: also at the original 30 fps (`shots/md/sheet_orig.png`).
     It is the game's low-resolution tree texture seen close, not frame interpolation. Turning
     tile interpolation off changed nothing (`sheet_base.png`, `sheet_notile.png`).
+- GPU choice (2026-12-02). Both v0.1.1 picture reports came from NVIDIA users; all testing had
+  been on the RX 7900 XTX. A GTX 1080 is now in the PC (plus AMD integrated graphics). Setting
+  `gpu` = auto, nvidia, amd, intel, or part of the card's name (`--set gpu=...`, settings.cfg,
+  RecompLauncher "Graphics card"). main.cpp passes it to RT64 as `RT64_PREFERRED_GPU` (cleared for
+  auto, so an inherited value is ignored). RT64 patch: `RenderDeviceMatchesPreference` (rhi
+  header); D3D12 and Vulkan rank a matching card first, then by their usual rule (video memory,
+  device type). Log line: `RT64: D3D12 device: <name> (gpu setting)`. Checked: auto, nvidia,
+  "gtx 1080", amd, an unknown name, on D3D12 and Vulkan: all picks right.
+  On the GTX 1080: 3-level widescreen Match display survey, no visible faults, flicker scores like
+  AMD; hang stress (250 ms aspect flips) 0 in 12 runs over D3D12, Vulkan, MSAA off.
+  Codex review left as found: RT64's D3D12 shader-model check can continue with released pointers
+  (upstream); Vulkan checks extensions only after picking, so a chosen card that lacks them stops
+  start-up (set gpu = auto). The GTX 1080 is Pascal; players likely have RTX cards.
+- Player video 2026-12-02 (stage 1-4, dark): flicker on the hand, a tall spike and a dashed seam
+  line across the ground. Not reproduced: scripted autoplay stalls in town defence before 1-4.
+  Waiting for the user's 60 fps recordings (fog level, ground, ladders) and whether Frame rate =
+  Original removes it.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.

@@ -51,7 +51,8 @@ Settings
 --------
 settings.cfg in the data folder, made on the first start, one commented line per option:
 volume, fullscreen, msaa, resolution, aspect (original or expand = widescreen),
-framerate, sticks, invert_look, api.
+framerate, sticks, invert_look, api, gpu (auto, nvidia, amd, intel, or part of the card's
+name, for PCs with more than one graphics card).
 Any option also works on the command line:  --set aspect=expand
 
 Controls can be changed there too: key_a, key_b, key_z, key_start, key_l, key_r, key_c_up,

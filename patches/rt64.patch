@@ -1,3 +1,50 @@
+diff --git a/src/d3d12/rt64_d3d12.cpp b/src/d3d12/rt64_d3d12.cpp
+index b5f04de..588ae75 100644
+--- a/src/d3d12/rt64_d3d12.cpp
++++ b/src/d3d12/rt64_d3d12.cpp
+@@ -3162,6 +3162,7 @@ namespace RT64 {
+         HRESULT res;
+         UINT adapterIndex = 0;
+         IDXGIAdapter1 *adapterOption = nullptr;
++        bool currentUserChoice = false;
+         while (renderInterface->dxgiFactory->EnumAdapters1(adapterIndex++, &adapterOption) != DXGI_ERROR_NOT_FOUND) {
+             DXGI_ADAPTER_DESC1 adapterDesc;
+             adapterOption->GetDesc1(&adapterDesc);
+@@ -3221,8 +3222,12 @@ namespace RT64 {
+             // Pick this adapter and device if it has better feature support than the current one.
+             bool preferOverNothing = (adapter == nullptr) || (d3d == nullptr);
+             bool preferVideoMemory = adapterDesc.DedicatedVideoMemory > description.dedicatedVideoMemory;
+-            bool preferUserChoice = false;//wcsstr(adapterDesc.Description, L"AMD") != nullptr;
+-            bool preferOption = preferOverNothing || preferVideoMemory || preferUserChoice;
++            // South Park port: a card matching the user's "gpu" setting wins over one that does not;
++            // among matching cards (e.g. "amd" with integrated graphics too) video memory decides.
++            const bool userChoice = RenderDeviceMatchesPreference(win32::Utf16ToUtf8(adapterDesc.Description), adapterDesc.VendorId);
++            bool preferUserChoice = userChoice && !currentUserChoice;
++            bool sameChoiceTier = (userChoice == currentUserChoice);
++            bool preferOption = preferOverNothing || preferUserChoice || (sameChoiceTier && preferVideoMemory);
+             if (preferOption) {
+                 if (d3d != nullptr) {
+                     d3d->Release();
+@@ -3248,9 +3253,7 @@ namespace RT64 {
+                     description.driverVersion = adapterVersion.QuadPart;
+                 }
+ 
+-                if (preferUserChoice) {
+-                    break;
+-                }
++                currentUserChoice = userChoice;
+             }
+             else {
+                 deviceOption->Release();
+@@ -3263,6 +3266,8 @@ namespace RT64 {
+             return;
+         }
+ 
++        fprintf(stderr, "RT64: D3D12 device: %s%s\n", description.name.c_str(), currentUserChoice ? " (gpu setting)" : "");
++
+         D3D12MA::ALLOCATOR_DESC allocatorDesc = {};
+         allocatorDesc.pDevice = d3d;
+         allocatorDesc.pAdapter = adapter;
 diff --git a/src/gbi/rt64_gbi.cpp b/src/gbi/rt64_gbi.cpp
 index 7006549..f9900f0 100644
 --- a/src/gbi/rt64_gbi.cpp
@@ -242,3 +289,85 @@ index e9d7a02..205f4fa 100644
          void threadConfigurationValidate();
          void threadRenderFrame(GameFrame &curFrame, const GameFrame &prevFrame, const WorkloadConfiguration &workloadConfig,
              const DebuggerRenderer &debuggerRenderer, const DebuggerCamera &debuggerCamera, float curFrameWeight, float prevFrameWeight,
+diff --git a/src/rhi/rt64_render_interface.h b/src/rhi/rt64_render_interface.h
+index a470113..682277a 100644
+--- a/src/rhi/rt64_render_interface.h
++++ b/src/rhi/rt64_render_interface.h
+@@ -4,11 +4,47 @@
+ 
+ #pragma once
+ 
++#include <algorithm>
++#include <cctype>
+ #include <climits>
++#include <cstdlib>
++#include <string>
+ 
+ #include "rt64_render_interface_types.h"
+ 
+ namespace RT64 {
++    // South Park port: the graphics card the user asked for, from the RT64_PREFERRED_GPU environment
++    // variable (set by the game from its "gpu" setting). Empty or "auto": no preference.
++    // Matches "nvidia", "amd" and "intel" by PCI vendor id, anything else as part of the card name,
++    // without regard to case. Used by the D3D12 and Vulkan device picks.
++    inline bool RenderDeviceMatchesPreference(const std::string &deviceName, uint32_t vendorId) {
++        const char *env = std::getenv("RT64_PREFERRED_GPU");
++        if ((env == nullptr) || (env[0] == '\0')) {
++            return false;
++        }
++
++        auto lowered = [](std::string text) {
++            std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
++            return text;
++        };
++
++        const std::string wanted = lowered(env);
++        if (wanted == "auto") {
++            return false;
++        }
++        else if (wanted == "nvidia") {
++            return vendorId == 0x10DE;
++        }
++        else if (wanted == "amd") {
++            return vendorId == 0x1002;
++        }
++        else if (wanted == "intel") {
++            return vendorId == 0x8086;
++        }
++
++        return lowered(deviceName).find(wanted) != std::string::npos;
++    }
++
+     // Interfaces.
+ 
+     struct RenderBufferFormattedView {
+diff --git a/src/vulkan/rt64_vulkan.cpp b/src/vulkan/rt64_vulkan.cpp
+index c814269..beb7aba 100644
+--- a/src/vulkan/rt64_vulkan.cpp
++++ b/src/vulkan/rt64_vulkan.cpp
+@@ -3460,6 +3460,14 @@ namespace RT64 {
+             }
+ 
+             uint32_t deviceTypeScore = deviceTypeScoreTable[deviceTypeIndex];
++
++            // South Park port: a device matching the user's "gpu" setting wins over one that does not;
++            // among matching devices the device type decides (discrete over integrated).
++            const bool preferUserChoice = RenderDeviceMatchesPreference(std::string(deviceProperties.deviceName), deviceProperties.vendorID);
++            if (preferUserChoice) {
++                deviceTypeScore += 100;
++            }
++
+             bool preferDeviceTypeScore = (deviceTypeScore > currentDeviceTypeScore);
+             bool preferOption = preferDeviceTypeScore;
+             if (preferOption) {
+@@ -3471,6 +3479,10 @@ namespace RT64 {
+             }
+         }
+ 
++        if (physicalDevice != VK_NULL_HANDLE) {
++            fprintf(stderr, "RT64: Vulkan device: %s%s\n", description.name.c_str(), (currentDeviceTypeScore >= 100) ? " (gpu setting)" : "");
++        }
++
+         if (physicalDevice == VK_NULL_HANDLE) {
+             fprintf(stderr, "Unable to find a device with the required features.\n");
+             return;

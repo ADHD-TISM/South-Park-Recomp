@@ -71,7 +71,11 @@ namespace {
         "invert_look = no\n"
         "\n"
         "# Graphics API: auto, d3d12 or vulkan.\n"
-        "api = auto\n";
+        "api = auto\n"
+        "\n"
+        "# Graphics card: auto (the graphics API chooses), nvidia, amd, intel, or part of\n"
+        "# the card's name (for example: gtx 1080). The log names the card in use.\n"
+        "gpu = auto\n";
 }
 
 sp::Settings& sp::settings() {
@@ -161,6 +165,15 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         }
         current.api = value;
     }
+    else if (key == "gpu") {
+        // auto, a vendor name, or part of the card's name (matched without regard to case).
+        // No '#' (the file's comment mark) and no control characters: the value is saved and logged.
+        if (value.empty() || value.size() > 64 ||
+            std::any_of(value.begin(), value.end(), [](unsigned char c) { return c == '#' || c < 0x20 || c == 0x7F; })) {
+            return bad_value();
+        }
+        current.gpu = value;
+    }
     else if (current.bindings.count(key) != 0) {
         current.bindings[key] = value; // names are checked by main.cpp, which knows SDL
     }
@@ -218,6 +231,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         if (key == "sticks") return current.sticks;
         if (key == "invert_look") return current.invert_look ? "yes" : "no";
         if (key == "api") return current.api;
+        if (key == "gpu") return current.gpu;
         if (auto it = current.bindings.find(key); it != current.bindings.end()) return it->second;
         return {};
     };
