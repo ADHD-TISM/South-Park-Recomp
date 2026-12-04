@@ -165,6 +165,15 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         }
         current.api = value;
     }
+    else if (key == "start") {
+        // off, or episode-stage (1-1 .. 5-4): go to that level through the level select cheat.
+        const bool ok = (value == "off") || (value.size() == 3 && value[1] == '-' &&
+            value[0] >= '1' && value[0] <= '5' && value[2] >= '1' && value[2] <= '4');
+        if (!ok) {
+            return bad_value();
+        }
+        current.start = value;
+    }
     else if (key == "gpu") {
         // auto, a vendor name, or part of the card's name (matched without regard to case).
         // No '#' (the file's comment mark) and no control characters: the value is saved and logged.
@@ -232,6 +241,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         if (key == "invert_look") return current.invert_look ? "yes" : "no";
         if (key == "api") return current.api;
         if (key == "gpu") return current.gpu;
+        if (key == "start") return current.start;
         if (auto it = current.bindings.find(key); it != current.bindings.end()) return it->second;
         return {};
     };

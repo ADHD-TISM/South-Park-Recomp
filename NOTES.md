@@ -289,6 +289,17 @@ Iguana / Acclaim, Turok 2 engine.
     routes short and start them from a level start (level select cheat).
   - Video `LEVEL 3.mp4` at 122.6 s (score 24940, the cave): the green slope and purple sky on the right
     vanish for one frame while the camera barely moves. A popping candidate to check in a replay.
+  - Videos `LEVEL 1/2/3.mp4` (2026-12-03): most jumps are game effects (throw flash with a blue ring,
+    hit flashes, dust, turkeys at the camera). Real: `LEVEL 2.mp4` 487.9 s (score 22020, end of 1-2,
+    snowy canyon): a flat grey, untextured ground polygon for 1 to 2 frames (fog colour: likely the
+    "fog flicker"). Stage 1-3 start, 12 s of turning in Match display: no fault in 120 sampled frames.
+  - Test aid `--set start=E-S` (main.cpp `apply_start`, setting `start`): switches the level select
+    cheat on and, once Story Mode gameplay runs (mode 13, no menu, no cutscene, 3 s), opens the pause
+    menu, LEVEL SELECT, presses NEXT LEVEL until 0x800C4200/0x800C4204 show the target (they follow
+    the cursor at once), then GO BACK. The level card is left to the player. Level select order:
+    1-1, 1-2, 1-3, 1-4, town defence, 2-1, town defence, 2-2, 2-3, town defence, 3-1, town defence,
+    3-2 (measured with `tools/tour.sh 1 12`). Checked: start=1-4 and start=1-2 from a new game.
+    Do not press buttons while it drives the menu (a stray A hit PREVIOUS LEVEL in a test).
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.

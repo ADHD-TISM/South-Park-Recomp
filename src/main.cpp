@@ -721,6 +721,97 @@ namespace {
         }
     }
 
+    // Test aid, setting start=E-S (e.g. --set start=1-4): once Story Mode gameplay runs, go to that
+    // level through the level select cheat (bit 80, switched on below in get_input). It opens the
+    // pause menu, enters LEVEL SELECT, presses NEXT LEVEL until the episode and stage words
+    // (0x800C4200, 0x800C4204; they follow the cursor at once) show the target, then GO BACK, which
+    // loads it. The level card that follows is left to the player (START). Order of the list:
+    // 1-1, 1-2, 1-3, 1-4, town defence, 2-1, town defence, 2-2, 2-3, town defence, 3-1, ...
+    void apply_start(uint16_t& buttons, float& y) {
+        static const std::pair<uint32_t, uint32_t> target = [] {
+            const std::string& s = sp::settings().start;
+            if (s.size() != 3) return std::pair<uint32_t, uint32_t>{ 0, 0 };
+            return std::pair<uint32_t, uint32_t>{ (uint32_t)(s[0] - '0'), (uint32_t)(s[2] - '0') };
+        }();
+        if (target.first == 0 || sp::rdram_base == nullptr) {
+            return;
+        }
+        enum class Step { WaitPlay, Pause, Down, Open, Next, Check, Back1, Back2, Load, Done };
+        static Step step = Step::WaitPlay;
+        static uint32_t since = 0, play_since = 0;
+        static int nexts = 0;
+        if (step == Step::Done) {
+            return;
+        }
+        const uint32_t now = SDL_GetTicks();
+        uint32_t mode, menu_open, episode, stage, cutscene;
+        std::memcpy(&mode, sp::rdram_base + 0x000CD344, 4);
+        std::memcpy(&menu_open, sp::rdram_base + 0x000CC4C0, 4);
+        std::memcpy(&cutscene, sp::rdram_base + 0x000B0D34, 4);
+        std::memcpy(&episode, sp::rdram_base + 0x000C4200, 4);
+        std::memcpy(&stage, sp::rdram_base + 0x000C4204, 4);
+        auto go = [&](Step next) { step = next; since = now; };
+        auto hold = [&](uint16_t bit, uint32_t ms) { if (now - since < ms) buttons |= bit; };
+        auto stick_down = [&](uint32_t ms) { if (now - since < ms) y = -1.0f; };
+        switch (step) {
+            case Step::WaitPlay:
+                // Gameplay (mode 13, no menu, no cutscene) for 3 s in a row.
+                if (mode != 13 || menu_open != 0 || cutscene != 0) {
+                    play_since = 0;
+                    break;
+                }
+                if (play_since == 0) play_since = now;
+                if (now - play_since < 3000) break;
+                if (episode == target.first && stage == target.second) {
+                    fprintf(stderr, "[sp] start: already in %u-%u\n", episode, stage);
+                    go(Step::Done);
+                    break;
+                }
+                fprintf(stderr, "[sp] start: going from %u-%u to %u-%u by level select\n", episode, stage, target.first, target.second);
+                go(Step::Pause);
+                break;
+            case Step::Pause:
+                hold(BTN_START, 300);
+                if (now - since >= 2000) {
+                    // The pause menu must be open now; if not, wait for gameplay and try again.
+                    static int tries = 0;
+                    if (menu_open != 0) {
+                        go(Step::Down);
+                    }
+                    else if (++tries < 3) {
+                        play_since = 0;
+                        go(Step::WaitPlay);
+                    }
+                    else {
+                        fprintf(stderr, "[sp] start: the pause menu did not open, giving up\n");
+                        go(Step::Done);
+                    }
+                }
+                break;
+            case Step::Down: stick_down(100); if (now - since >= 2000) go(Step::Open); break;
+            case Step::Open: hold(BTN_A, 100); if (now - since >= 2000) go(Step::Next); break;
+            case Step::Next: hold(BTN_A, 100); if (now - since >= 900) go(Step::Check); break;
+            case Step::Check:
+                nexts++;
+                if (episode == target.first && stage == target.second) {
+                    fprintf(stderr, "[sp] start: %u-%u after %d NEXT LEVEL presses\n", episode, stage, nexts);
+                    go(Step::Back1);
+                }
+                else if (nexts >= 40) {
+                    fprintf(stderr, "[sp] start: %u-%u not found in 40 presses, giving up\n", target.first, target.second);
+                    go(Step::Done);
+                }
+                else {
+                    go(Step::Next);
+                }
+                break;
+            case Step::Back1: stick_down(100); if (now - since >= 1500) go(Step::Back2); break;
+            case Step::Back2: stick_down(100); if (now - since >= 1500) go(Step::Load); break;
+            case Step::Load: hold(BTN_A, 100); if (now - since >= 300) go(Step::Done); break;
+            case Step::Done: break;
+        }
+    }
+
     // SP_PAD_RECORD=path: write controller 1's final state on each change, as "!frame:state@x,y"
     // lines (stick to 0.01), for SP_PAD_SCRIPT_FILE. Releases are written as "-@0,0".
     void record_pad(uint16_t buttons, float x, float y) {
@@ -1070,6 +1161,7 @@ namespace {
             pad_reads++;
             apply_pad_script(b, fx, fy);
             apply_autoplay(b, fx, fy);
+            apply_start(b, fy);
             record_pad(b, fx, fy);
             // SP_WATCH="addr,addr,...": log each change of these game words (hex addresses, 400
             // lines at most), with the game mode. Test aid for finding state variables.
@@ -1168,9 +1260,11 @@ namespace {
 
         // SP_CHEATS=hex (test aid): unlock cheats without the Enter Cheat dial. The game keeps
         // the unlocked cheat bits in the word at 0x800CD224 (table at 0x800BD958; 1FF = master).
+        // The start=E-S test aid needs the level select cheat (bit 80) unlocked and switched on.
+        static const uint32_t start_bits = sp::settings().start != "off" ? 0x80u : 0u;
         static const uint32_t cheat_bits = [] {
             const char* env = std::getenv("SP_CHEATS");
-            return env != nullptr ? (uint32_t)std::strtoul(env, nullptr, 16) : 0u;
+            return (env != nullptr ? (uint32_t)std::strtoul(env, nullptr, 16) : 0u) | start_bits;
         }();
         if (cheat_bits != 0 && sp::rdram_base != nullptr) {
             uint32_t unlocked;
@@ -1182,7 +1276,7 @@ namespace {
         // select in the pause menu, 1 = invincibility). Do not set 100: it rolls the credits.
         static const uint32_t cheat_on_bits = [] {
             const char* env = std::getenv("SP_CHEATS_ON");
-            return env != nullptr ? (uint32_t)std::strtoul(env, nullptr, 16) : 0u;
+            return (env != nullptr ? (uint32_t)std::strtoul(env, nullptr, 16) : 0u) | start_bits;
         }();
         if (cheat_on_bits != 0 && sp::rdram_base != nullptr) {
             uint32_t active;
