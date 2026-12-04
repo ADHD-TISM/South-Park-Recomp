@@ -278,6 +278,17 @@ Iguana / Acclaim, Turok 2 engine.
     `SP_PAD_SCRIPT_FILE=file` replays it (`//` comments allowed; `#n` and `@x,y` also work in
     SP_PAD_SCRIPT). Checked: a scripted route recorded and replayed reached the same spot and view.
     Record with invincibility on, from start-up, without opening the settings menu.
+  - User route 1 (2026-12-03, 21.5 min, read-based, with video `LEVEL 3.mp4` of stage 1-3): replays
+    diverged (Kyle picked once, Cartman once; then into the Options screen). The game reads the pad at
+    the VI rate (about 59 reads per second against 20 to 30 game frames), so read counts drift. Also,
+    the user's session saved to the pak: replays need the pak from before (copy of
+    `controllerpak.user.mpk`; the user's newest pak is `controllerpak.user3.mpk`, put back after).
+  - Recorder now writes `!frame:` steps: game frames = graphics tasks the game submitted
+    (`sp::gfx_tasks`, counted in osSpTaskStartGo_sp). A walking route replayed twice ends near, not on,
+    the original spot (the game likely scales movement by frame time), so long routes drift; keep
+    routes short and start them from a level start (level select cheat).
+  - Video `LEVEL 3.mp4` at 122.6 s (score 24940, the cave): the green slope and purple sky on the right
+    vanish for one frame while the camera barely moves. A popping candidate to check in a replay.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.

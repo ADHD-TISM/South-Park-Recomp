@@ -587,15 +587,18 @@ namespace {
     // A B Z START L R CU CD CL CR DU DD DL DR UP DOWN LEFT RIGHT (the last four move the stick).
     // Example: SP_PAD_SCRIPT="12000:START;12200:-;15000:DOWN;15200:-;16000:A;16200:-"
     // Times count from the first controller read. Pair every press with a release.
-    // A step written "#n:state" counts controller-1 reads instead of milliseconds (replays do not
-    // drift with timing), and "@x,y" in a state sets the stick exactly, e.g. "#812:A+Z@0.42,-1".
-    // SP_PAD_SCRIPT_FILE=path reads the script from a file; SP_PAD_RECORD=path writes the player's
-    // own controller-1 state in that format (one line per change), to replay a route later.
+    // A step written "!n:state" counts game frames (graphics tasks the game submitted, sp::gfx_tasks),
+    // so replays follow the game's own pace; "#n:state" counts controller-1 reads (these drift: the
+    // game reads the pad at the VI rate, not once per frame). "@x,y" in a state sets the stick
+    // exactly, e.g. "!812:A+Z@0.42,-1". SP_PAD_SCRIPT_FILE=path reads the script from a file;
+    // SP_PAD_RECORD=path writes the player's own controller-1 state as "!" steps (one line per
+    // change), to replay a route later.
     struct PadStep {
         uint32_t ms;
         uint16_t buttons;
         float x, y;
         bool by_reads = false;
+        bool by_frames = false;
         bool exact_stick = false;
     };
 
@@ -627,8 +630,10 @@ namespace {
                 continue;
             }
             const bool by_reads = (step[0] == '#');
-            PadStep out{ (uint32_t)std::strtoul(step.c_str() + (by_reads ? 1 : 0), nullptr, 10), 0, 0.0f, 0.0f };
+            const bool by_frames = (step[0] == '!');
+            PadStep out{ (uint32_t)std::strtoul(step.c_str() + ((by_reads || by_frames) ? 1 : 0), nullptr, 10), 0, 0.0f, 0.0f };
             out.by_reads = by_reads;
+            out.by_frames = by_frames;
             std::string state = step.substr(colon + 1);
             size_t at = state.find('@');
             if (at != std::string::npos) {
@@ -687,9 +692,11 @@ namespace {
         }
         static const uint32_t start = SDL_GetTicks();
         uint32_t now = SDL_GetTicks() - start;
+        const uint32_t frames = sp::gfx_tasks.load(std::memory_order_relaxed);
         const PadStep* current = nullptr;
         for (const auto& step : steps) {
-            if (step.by_reads ? (step.ms <= pad_reads) : (step.ms <= now)) {
+            const uint32_t clock = step.by_frames ? frames : step.by_reads ? pad_reads : now;
+            if (step.ms <= clock) {
                 current = &step;
             }
         }
@@ -698,7 +705,7 @@ namespace {
         if (current != logged) {
             logged = current;
             if (logged_lines++ < 400) {
-                fprintf(stderr, "[sp] pad script at %u ms (read %u): buttons %04X\n", now, pad_reads, current ? current->buttons : 0);
+                fprintf(stderr, "[sp] pad script at %u ms (read %u, frame %u): buttons %04X\n", now, pad_reads, frames, current ? current->buttons : 0);
             }
         }
         if (current != nullptr) {
@@ -714,7 +721,7 @@ namespace {
         }
     }
 
-    // SP_PAD_RECORD=path: write controller 1's final state on each change, as "#read:state@x,y"
+    // SP_PAD_RECORD=path: write controller 1's final state on each change, as "!frame:state@x,y"
     // lines (stick to 0.01), for SP_PAD_SCRIPT_FILE. Releases are written as "-@0,0".
     void record_pad(uint16_t buttons, float x, float y) {
         static FILE* out = [] {
@@ -750,7 +757,7 @@ namespace {
                 state += entry.name;
             }
         }
-        fprintf(out, "#%u:%s@%.2f,%.2f\n", pad_reads, state.empty() ? "-" : state.c_str(), qx / 100.0f, qy / 100.0f);
+        fprintf(out, "!%u:%s@%.2f,%.2f\n", sp::gfx_tasks.load(std::memory_order_relaxed), state.empty() ? "-" : state.c_str(), qx / 100.0f, qy / 100.0f);
         std::fflush(out);
     }
 

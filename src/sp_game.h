@@ -40,6 +40,10 @@ namespace sp {
     // starts counting again (sp_os.cpp).
     extern std::atomic_bool stall_reset;
 
+    // Graphics tasks the game has submitted: one per game frame (sp_os.cpp). Time base of the
+    // "!n" steps of SP_PAD_SCRIPT and of SP_PAD_RECORD (main.cpp).
+    extern std::atomic<uint32_t> gfx_tasks;
+
     // Put a thread context in FR=1 FPU mode (sp_os.cpp).
     void enable_fr_mode(uint8_t* rdram, recomp_context* ctx);
 }

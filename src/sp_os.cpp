@@ -403,9 +403,14 @@ void sp::enable_fr_mode(uint8_t*, recomp_context* ctx) {
 // ---------------------------------------------------------------------------
 // SP task start, with a debug event. Same as librecomp's osSpTaskStartGo.
 // ---------------------------------------------------------------------------
+std::atomic<uint32_t> sp::gfx_tasks{ 0 };
+
 extern "C" void osSpTaskStartGo_sp(uint8_t* rdram, recomp_context* ctx) {
     OSTask* task = TO_PTR(OSTask, ctx->r4);
     sp_debug3("task start type/flags/dl", task->t.type, task->t.flags, (uint32_t)task->t.data_ptr);
+    if (task->t.type == 1) { // M_GFXTASK: one per game frame
+        sp::gfx_tasks.fetch_add(1, std::memory_order_relaxed);
+    }
     ultramodern::submit_rsp_task(rdram, ctx->r4);
 
     // Test aid. SP_LEVEL_END=ms ends the current level once, that many ms after the first
