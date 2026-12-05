@@ -134,29 +134,39 @@ namespace {
     };
 
     // Gamepad picture items. source: the SDL control name, "@left" / "@right" for the sticks,
-    // "" for a fixed control that is shown but cannot be changed. (ax, ay): the leader line's end
-    // on the picture, in layout units (480 x 360).
-    struct PadItem { const char* source; const char* name; bool right; float ax, ay; };
+    // "" for a fixed control that is shown but cannot be changed. (sx, sy): the control's centre
+    // on the picture and sr: the radius of its highlight ring, in art/controller.svg units
+    // (src/sp_controller_art.inc is that picture, cropped; see art_layout below).
+    struct PadItem { const char* source; const char* name; bool right; float sx, sy, sr; };
     const PadItem pad_items[] = {
-        { "lefttrigger", "LT", false, 201, 103 },
-        { "leftshoulder", "LB", false, 200, 113 },
-        { "", "Back", false, 230, 136 },
-        { "@left", "Left stick", false, 204, 140 },
-        { "leftstick", "L3 (press)", false, 204, 149 },
-        { "dpup", "D-pad up", false, 222, 158 },
-        { "dpleft", "D-pad left", false, 215, 165 },
-        { "dpright", "D-pad right", false, 229, 165 },
-        { "dpdown", "D-pad down", false, 222, 172 },
-        { "righttrigger", "RT", true, 279, 103 },
-        { "rightshoulder", "RB", true, 280, 113 },
-        { "start", "Start", true, 250, 136 },
-        { "y", "Y", true, 278, 129 },
-        { "x", "X", true, 267, 140 },
-        { "b", "B", true, 289, 140 },
-        { "a", "A", true, 278, 151 },
-        { "@right", "Right stick", true, 258, 165 },
-        { "rightstick", "R3 (press)", true, 258, 174 },
+        { "lefttrigger", "LT", false, 675, 170, 42 },
+        { "leftshoulder", "LB", false, 690, 258, 48 },
+        { "", "Back", false, 875, 477, 38 },
+        { "@left", "Left stick", false, 650, 515, 85 },
+        { "leftstick", "L3 (press)", false, 650, 525, 70 },
+        { "dpup", "D-pad up", false, 825, 600, 32 },
+        { "dpleft", "D-pad left", false, 770, 650, 32 },
+        { "dpright", "D-pad right", false, 880, 650, 32 },
+        { "dpdown", "D-pad down", false, 825, 702, 32 },
+        { "righttrigger", "RT", true, 1325, 170, 42 },
+        { "rightshoulder", "RB", true, 1310, 258, 48 },
+        { "y", "Y", true, 1359, 394, 48 },
+        { "b", "B", true, 1448, 462, 48 },
+        { "x", "X", true, 1258, 472, 48 },
+        { "start", "Start", true, 1131, 477, 38 },
+        { "a", "A", true, 1353, 542, 48 },
+        { "@right", "Right stick", true, 1163, 675, 85 },
+        { "rightstick", "R3 (press)", true, 1163, 685, 70 },
     };
+    // Where the picture goes on the page: the crop of controller.svg in the .inc (x 425..1575,
+    // y 108..815) drawn 196 layout units wide with its left edge at x 142, centred on y 158.
+    namespace art_layout {
+        constexpr float crop_x = 425.0f, crop_y = 108.0f, crop_w = 1150.0f, crop_h = 707.0f;
+        constexpr float x0 = 142.0f, width = 196.0f, k = width / crop_w;
+        constexpr float y0 = 158.0f - crop_h * k / 2.0f;
+        constexpr float x(float sx) { return x0 + (sx - crop_x) * k; }
+        constexpr float y(float sy) { return y0 + (sy - crop_y) * k; }
+    }
     constexpr int pad_item_count = (int)(sizeof(pad_items) / sizeof(pad_items[0]));
     // Selectable gamepad items (the fixed Back is skipped), in cursor order.
     std::vector<int> pad_selectable() {
@@ -650,8 +660,6 @@ namespace {
         float scale; // frame buffer pixels per layout unit (layout is 480 x 360)
         // The list area ends at the text strips; 4 commands stay free for the list's end.
         uint32_t* limit = at + (strips_phys - list_phys) / 4 - 8;
-        // Placement for rect, disc and line: layout x' = ox + x * k, y' = oy + y * k.
-        float ox = 0.0f, oy = 0.0f, k = 1.0f;
 
         void cmd(uint32_t w0, uint32_t w1) {
             if (at >= limit) {
@@ -680,8 +688,6 @@ namespace {
             cmd(w0, w1);
         }
         void rect(float x0, float y0, float x1, float y1) {
-            x0 = ox + x0 * k; x1 = ox + x1 * k;
-            y0 = oy + y0 * k; y1 = oy + y1 * k;
             cmd(0xF6000000 | (fx(x1) << 12) | fx(y1), (fx(x0) << 12) | fx(y0));
         }
         // A filled disc of horizontal slabs, about one layout unit tall each.
@@ -694,20 +700,23 @@ namespace {
                 rect(cx - half, cy - r + h * i, cx + half, cy - r + h * (i + 1) + 0.05f);
             }
         }
-        // A line `t` units thick, as rects stepped along its longer axis.
+        // A line `t` units thick, as rects stepped along its longer axis. Each step moves half
+        // the thickness across and overlaps its neighbours, so a slanted line has no gaps.
         void line(float x0, float y0, float x1, float y1, float t) {
+            t = std::max(t, 1.1f / scale);   // at least one frame buffer pixel, or slabs round away
             float dx = x1 - x0, dy = y1 - y0;
             bool flat = std::fabs(dx) >= std::fabs(dy);
             float minor = flat ? std::fabs(dy) : std::fabs(dx);
-            int n = std::max(1, (int)std::ceil(minor / 0.8f));
+            int n = std::max(1, (int)std::ceil(minor / (t * 0.5f)));
+            const float pad = t * 0.5f;
             for (int i = 0; i < n; i++) {
                 float a = (float)i / n, b = (float)(i + 1) / n;
                 float xa = x0 + dx * a, ya = y0 + dy * a, xb = x0 + dx * b, yb = y0 + dy * b;
                 if (flat) {
-                    rect(std::min(xa, xb), (ya + yb) / 2 - t / 2, std::max(xa, xb) + 0.05f, (ya + yb) / 2 + t / 2);
+                    rect(std::min(xa, xb) - pad, (ya + yb) / 2 - t / 2, std::max(xa, xb) + pad, (ya + yb) / 2 + t / 2);
                 }
                 else {
-                    rect((xa + xb) / 2 - t / 2, std::min(ya, yb), (xa + xb) / 2 + t / 2, std::max(ya, yb) + 0.05f);
+                    rect((xa + xb) / 2 - t / 2, std::min(ya, yb) - pad, (xa + xb) / 2 + t / 2, std::max(ya, yb) + pad);
                 }
             }
         }
@@ -975,87 +984,113 @@ namespace {
 }
 
 namespace {
-    // The gamepad picture (Xbox-style layout), from filled rects and discs. `selected` is the
-    // pad_items index under the cursor, or -1. Called with `lock` held.
-    void draw_gamepad(Writer& w, int selected) {
-        auto body = [&](float g) {
-            w.disc(198, 128, 12 + g);
-            w.disc(282, 128, 12 + g);
-            w.rect(198 - g, 116 - g, 282 + g, 150);
-            w.rect(180 - g, 126, 300 + g, 172);
-            w.disc(198, 176, 20 + g);
-            w.disc(282, 176, 20 + g);
-            w.rect(200, 150, 280, 184 + g);
-        };
-        auto is = [&](const char* source) {
-            return selected >= 0 && std::strcmp(pad_items[selected].source, source) == 0;
-        };
-        auto pick = [&](const char* source, uint8_t r, uint8_t g, uint8_t b) {
-            if (is(source)) w.color(255, 215, 40, 255);
-            else w.color(r, g, b, 255);
-        };
-        w.fill_mode();
-        // Triggers and bumpers sit behind the body's top edge.
-        pick("lefttrigger", 120, 120, 132);
-        w.rect(192, 97, 210, 112);
-        pick("righttrigger", 120, 120, 132);
-        w.rect(270, 97, 288, 112);
-        pick("leftshoulder", 150, 150, 162);
-        w.rect(186, 109, 216, 118);
-        pick("rightshoulder", 150, 150, 162);
-        w.rect(264, 109, 294, 118);
-        w.color(190, 190, 205, 255);
-        body(1.3f);
-        w.color(58, 58, 70, 255);
-        body(0.0f);
+    // The controller picture: src/sp_controller_art.inc (CC BY-SA, see art/README.md), unpacked
+    // once into RDRAM above the text strips as RGBA 5551, art_w x art_h texels.
+    namespace art {
+#include "sp_controller_art.inc"
+    }
+    constexpr uint32_t art_phys = strips_phys + max_strips * strip_bytes;   // 0xC50000
+    static_assert(art_phys + art::art_w * art::art_h * 2 <= 0x01000000, "picture must stay in the renderer's 16 MB");
+    bool art_unpacked = false;
 
-        // Sticks: a ring, highlighted when the stick or its press is selected.
-        auto stick = [&](float x, float y, const char* role, const char* press) {
-            if (is(role) || is(press)) w.color(255, 215, 40, 255);
-            else w.color(25, 25, 30, 255);
-            w.disc(x, y, 10);
-            w.color(is(press) ? 255 : 95, is(press) ? 215 : 95, is(press) ? 40 : 108, 255);
-            w.disc(x, y, 6.5f);
-        };
-        stick(204, 140, "@left", "leftstick");
-        stick(258, 165, "@right", "rightstick");
-
-        // D-pad: one arm per direction.
-        w.color(25, 25, 30, 255);
-        w.rect(217, 154, 227, 176);
-        w.rect(211, 160, 233, 170);
-        auto arm = [&](const char* source, float x0, float y0, float x1, float y1) {
-            if (is(source)) {
-                w.color(255, 215, 40, 255);
-                w.rect(x0, y0, x1, y1);
+    void unpack_art(uint8_t* rdram) {
+        if (art_unpacked) {
+            return;
+        }
+        uint32_t at = art_phys;
+        const uint32_t end = art_phys + art::art_w * art::art_h * 2;
+        for (size_t i = 0; i + 1 < sizeof(art::art_runs) / sizeof(art::art_runs[0]); i += 2) {
+            for (uint32_t n = 0; n < art::art_runs[i] && at < end; n++, at += 2) {
+                // RDRAM words are host-endian: the N64 halfword at a lives at a ^ 2.
+                std::memcpy(rdram + (at ^ 2), &art::art_runs[i + 1], 2);
             }
-        };
-        arm("dpup", 218.5f, 155.5f, 225.5f, 161.5f);
-        arm("dpdown", 218.5f, 168.5f, 225.5f, 174.5f);
-        arm("dpleft", 212.5f, 161.5f, 218.5f, 168.5f);
-        arm("dpright", 225.5f, 161.5f, 231.5f, 168.5f);
+        }
+        art_unpacked = true;
+    }
 
-        // Face buttons in their usual colours.
-        auto face = [&](const char* source, float x, float y, uint8_t r, uint8_t g, uint8_t b) {
-            if (is(source)) {
-                w.color(255, 215, 40, 255);
-                w.disc(x, y, 7.0f);
+    // Draw the picture as texture rectangles of 64 x 32 texels (4 KB of TMEM each). Tiles
+    // overlap by one texel, so bilinear filtering has its neighbour at every seam.
+    void draw_art(Writer& w) {
+        using namespace art_layout;
+        const float texels_per_unit = art::art_w / width;
+        const uint32_t address = 0x80000000u | art_phys;
+        // Colour and alpha = texel 0: the outside has alpha 0, so the panel shows through.
+        w.cmd(0xFCFFFFFF, 0xFFFCF279);
+        for (int ty = 0; ty < art::art_h - 1; ty += 31) {
+            for (int tx = 0; tx < art::art_w - 1; tx += 63) {
+                const int lw = std::min(64, art::art_w - tx), lh = std::min(32, art::art_h - ty);
+                const int dw = std::min(63, lw - 1), dh = std::min(31, lh - 1);   // drawn part
+                w.cmd(0xFD100000 | (uint32_t)(art::art_w - 1), address);          // RGBA 16-bit image
+                w.cmd(0xF5100000 | (16u << 9), 0x07000000);                        // load tile, 16 words a line
+                w.cmd(0xE6000000, 0);
+                w.cmd(0xF4000000 | ((uint32_t)(tx << 2) << 12) | (uint32_t)(ty << 2),
+                      0x07000000 | ((uint32_t)((tx + lw - 1) << 2) << 12) | (uint32_t)((ty + lh - 1) << 2));
+                w.cmd(0xE7000000, 0);
+                w.cmd(0xF5100000 | (16u << 9), (2u << 18) | (2u << 8));            // tile 0: clamp
+                w.cmd(0xF2000000 | ((uint32_t)(tx << 2) << 12) | (uint32_t)(ty << 2),
+                      ((uint32_t)((tx + lw - 1) << 2) << 12) | (uint32_t)((ty + lh - 1) << 2));
+                // Whole frame buffer pixels, and a step per tile that spans exactly the drawn
+                // texels over them: the renderer rounds the rectangle to pixels, so one shared
+                // step would make some tiles sample past their end and jump at the next seam.
+                const int px0 = (int)std::lround((x0 + tx / texels_per_unit) * w.scale);
+                const int py0 = (int)std::lround((y0 + ty / texels_per_unit) * w.scale);
+                const int px1 = (int)std::lround((x0 + (tx + dw) / texels_per_unit) * w.scale);
+                const int py1 = (int)std::lround((y0 + (ty + dh) / texels_per_unit) * w.scale);
+                if (px1 <= px0 || py1 <= py0) {
+                    continue;
+                }
+                const uint32_t dsdx = (uint32_t)std::clamp((int)std::lround(dw * 1024.0 / (px1 - px0)), 1, 0x7FFF);
+                const uint32_t dtdy = (uint32_t)std::clamp((int)std::lround(dh * 1024.0 / (py1 - py0)), 1, 0x7FFF);
+                auto q = [](int p) { return (uint32_t)std::clamp(p * 4, 0, 4095); };
+                w.cmd(0xE4000000 | (q(px1) << 12) | q(py1), (q(px0) << 12) | q(py0));
+                w.cmd(0xE1000000, ((uint32_t)(tx << 5) << 16) | (uint32_t)(ty << 5));
+                w.cmd(0xF1000000, (dsdx << 16) | dtdy);
             }
-            w.color(r, g, b, 255);
-            w.disc(x, y, 5.2f);
-        };
-        face("y", 278, 129, 225, 190, 40);
-        face("x", 267, 140, 50, 110, 220);
-        face("b", 289, 140, 210, 55, 55);
-        face("a", 278, 151, 70, 180, 70);
+        }
+    }
 
-        // Back, Guide, Start.
-        w.color(30, 30, 36, 255);
-        w.rect(227, 134, 234, 138.5f);
-        pick("start", 30, 30, 36);
-        w.rect(246, 134, 253, 138.5f);
-        w.color(150, 150, 165, 255);
-        w.disc(240, 124, 4.5f);
+    // Buttons a leader line passes behind (svg units: centre, radius): the face buttons, Back,
+    // Guide, Start and the sticks. A line to one of them is not hidden by that one.
+    struct Disc { float sx, sy, sr; };
+    constexpr Disc occluders[] = {
+        { 1359, 394, 48 }, { 1258, 472, 48 }, { 1448, 462, 48 }, { 1353, 542, 48 },
+        { 875, 477, 38 }, { 1002, 475, 60 }, { 1131, 477, 38 }, { 650, 515, 85 }, { 1163, 675, 85 },
+    };
+
+    // A leader line from (x0, y0) to (x1, y1), left out where it crosses a button other than the
+    // one at (own_x, own_y), so it reads as passing behind it.
+    void leader(Writer& w, float x0, float y0, float x1, float y1, float t, float own_x, float own_y) {
+        const float len = std::sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+        const int pieces = std::max(1, (int)std::ceil(len / 1.0f));
+        auto hidden = [&](float x, float y) {
+            for (const Disc& d : occluders) {
+                const float cx = art_layout::x(d.sx), cy = art_layout::y(d.sy), r = d.sr * art_layout::k + 1.0f;
+                if (std::fabs(cx - own_x) < 0.5f && std::fabs(cy - own_y) < 3.0f) continue;
+                if ((x - cx) * (x - cx) + (y - cy) * (y - cy) < r * r) return true;
+            }
+            return false;
+        };
+        int run_start = -1;
+        for (int i = 0; i <= pieces; i++) {
+            const bool visible = i < pieces && !hidden(x0 + (x1 - x0) * (i + 0.5f) / pieces, y0 + (y1 - y0) * (i + 0.5f) / pieces);
+            if (visible && run_start < 0) {
+                run_start = i;
+            }
+            else if (!visible && run_start >= 0) {
+                const float a = (float)run_start / pieces, b = (float)i / pieces;
+                w.line(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, x0 + (x1 - x0) * b, y0 + (y1 - y0) * b, t);
+                run_start = -1;
+            }
+        }
+    }
+
+    // A ring `t` units thick of 32 straight pieces.
+    void ring(Writer& w, float cx, float cy, float r, float t) {
+        constexpr int pieces = 32;
+        for (int i = 0; i < pieces; i++) {
+            const float a = 6.2831853f * i / pieces, b = 6.2831853f * (i + 1) / pieces;
+            w.line(cx + r * std::cos(a), cy + r * std::sin(a), cx + r * std::cos(b), cy + r * std::sin(b), t);
+        }
     }
 
     // The CONTROLS page. Called with `lock` held; `slot` is the next free text strip.
@@ -1094,14 +1129,11 @@ namespace {
 
         std::string help;
         if (view == 0) {
-            // The picture, drawn 1.45 times its design size around (240, 150); then the
-            // leader lines from the labels to the controls; then the labels. Left column:
-            // action at the frame edge, control name next to the picture; right column the
-            // other way round.
-            const float k = 1.45f, ox = 240.0f - 240.0f * k, oy = 150.0f - 140.0f * k;
-            w.ox = ox; w.oy = oy; w.k = k;
-            draw_gamepad(w, item >= 0 && item < pad_item_count ? item : -1);
-            w.ox = 0.0f; w.oy = 0.0f; w.k = 1.0f;
+            // The picture; then the leader lines from the labels to the controls and a ring
+            // round the selected one; then the labels. Left column: action at the frame edge,
+            // control name next to the picture; right column the other way round.
+            unpack_art(rdram);
+            draw_art(w);
             const float label_top = 80.0f, pitch = 18.0f;
             int left_n = 0, right_n = 0;
             float label_y[pad_item_count];
@@ -1109,36 +1141,47 @@ namespace {
                 label_y[i] = label_top + (pad_items[i].right ? right_n++ : left_n++) * pitch;
             }
             w.fill_mode();
-            for (int i = 0; i < pad_item_count; i++) {
-                const PadItem& p = pad_items[i];
-                if (i == item) w.color(255, 215, 40, 255);
-                else w.color(130, 130, 160, 255);
-                const float x0 = p.right ? 334.0f : 146.0f, y0 = label_y[i] + 6.0f;
-                const float ax = ox + p.ax * k, ay = oy + p.ay * k;
-                const float knee = p.right ? 326.0f : 154.0f;
-                w.line(x0, y0, knee, y0, 0.8f);
-                w.line(knee, y0, ax, ay, 0.8f);
-                w.disc(ax, ay, 1.4f);
+            // Unselected lines first, so the selected one lies on top.
+            for (int pass = 0; pass < 2; pass++) {
+                for (int i = 0; i < pad_item_count; i++) {
+                    const bool sel = i == item;
+                    if (sel != (pass == 1)) continue;
+                    const PadItem& p = pad_items[i];
+                    if (sel) w.color(235, 45, 35, 255);
+                    else w.color(120, 120, 150, 255);
+                    const float lx = p.right ? 342.0f : 138.0f, ly = label_y[i] + 6.0f;
+                    const float cx = art_layout::x(p.sx), cy = art_layout::y(p.sy);
+                    const float knee = p.right ? 334.0f : 146.0f;
+                    // The line stops at the control's edge, so letters and caps stay visible.
+                    const float r = p.sr * art_layout::k;
+                    const float ddx = knee - cx, ddy = ly - cy, len = std::sqrt(ddx * ddx + ddy * ddy);
+                    const float ex = len > r ? cx + ddx * r / len : cx, ey = len > r ? cy + ddy * r / len : cy;
+                    w.line(lx, ly, knee, ly, sel ? 1.2f : 0.8f);
+                    leader(w, knee, ly, ex, ey, sel ? 1.2f : 0.8f, cx, cy);
+                    if (sel) {
+                        ring(w, cx, cy, r, 1.4f);
+                    }
+                }
             }
             for (int i = 0; i < pad_item_count; i++) {
                 const PadItem& p = pad_items[i];
                 const bool sel = i == item;
                 const float y = label_y[i];
                 if (sel) {
-                    bar(p.right ? 332.0f : 24.0f, y - 1.0f, p.right ? 456.0f : 148.0f, y + 13.0f);
+                    bar(p.right ? 340.0f : 24.0f, y - 1.0f, p.right ? 456.0f : 140.0f, y + 13.0f);
                 }
                 w.text_mode();
                 w.color(sel ? 255 : 165, sel ? 240 : 165, sel ? 90 : 185, 255);
-                if (p.right) text(p.name, -1, 1, 338, y);
-                else text(p.name, 1, 1, 142 - half, y);
+                if (p.right) text(p.name, -1, 1, 344, y);
+                else text(p.name, 1, 1, 136 - half, y);
                 const bool fixed = p.source[0] == 0;
                 if (sel) w.color(255, 240, 90, 255);
                 else if (fixed) w.color(150, 150, 160, 255);
                 else w.color(90, 230, 240, 255);
                 // The space between the frame and the control's name, in texels (2 per unit).
                 const float name_units = text_width(p.name, 1) / 2.0f;
-                const float room = p.right ? (452.0f - (338.0f + name_units + 6.0f)) * 2.0f
-                                           : ((142.0f - name_units - 6.0f) - 28.0f) * 2.0f;
+                const float room = p.right ? (452.0f - (344.0f + name_units + 6.0f)) * 2.0f
+                                           : ((136.0f - name_units - 6.0f) - 28.0f) * 2.0f;
                 const std::string value = fit_text(pad_value_text(p), " + ", room);
                 if (p.right) text(value, 1, 1, 452 - half, y);
                 else text(value, -1, 1, 28, y);

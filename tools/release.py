@@ -64,6 +64,10 @@ def main():
         ('lib/rt64/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3/COPYING.txt', 'licenses/SDL2-zlib.txt'),
         ('lib/N64ModernRuntime/thirdparty/miniz/LICENSE', 'licenses/miniz-MIT.txt'),
         ('lib/N64ModernRuntime/thirdparty/o1heap/LICENSE', 'licenses/o1heap-MIT.txt'),
+        # The controller picture of the CONTROLS page (art/README.md): CC BY-SA.
+        ('art/README.md', 'licenses/controller-picture.txt'),
+        ('licenses/CC-BY-SA-4.0.txt', 'licenses/CC-BY-SA-4.0.txt'),
+        ('licenses/CC-BY-SA-3.0.txt', 'licenses/CC-BY-SA-3.0.txt'),
     ]
     os.makedirs('dist', exist_ok=True)
     out = 'dist/%s-%s-Windows-x64.zip' % (NAME, version)
@@ -75,7 +79,7 @@ def main():
     source_files = ['CMakeLists.txt', 'build.bat', 'regen.sh', 'run.sh', 'NOTES.md', 'README.md', '.gitignore',
                     'names.txt', 'southpark.us.toml.in', 'aspMain.us.toml', 'recomplauncher.json',
                     'release/README.txt']
-    for folder in ('src', 'tools', 'patches'):
+    for folder in ('src', 'tools', 'patches', 'art', 'licenses'):
         for base, dirs, names in os.walk(folder):
             dirs[:] = sorted(d for d in dirs if d not in ('bin', '__pycache__'))
             for n in sorted(names):

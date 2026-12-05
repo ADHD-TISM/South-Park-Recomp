@@ -318,16 +318,29 @@ Iguana / Acclaim, Turok 2 engine.
     dead zone, averaged with the previous read, added after invert_look (mouse up looks up). Escape,
     focus loss, the settings menu opening and mouse = off release it.
   - CONTROLS page (`sp_menu.cpp`, `page == 1`): view switch row, then items, then Reset and Back.
-    Gamepad view: picture from fillrects and discs (`Writer::disc`, `Writer::line`, scaled 1.45 by
-    the Writer's ox/oy/k placement), 18 labels on leader lines (Back is shown, fixed). Left / Right
+    Gamepad view: a controller picture (below; first version was fillrects and discs),
+    18 labels on leader lines (Back is shown, fixed). Left / Right
     cycles a control's action (Nothing, A .. D-pad right); OK then another button swaps the two
     (`capture_pad`); sticks cycle aim / move / nothing and the other stick takes the old role.
     Keyboard view: 18 key rows (OK then a key: that key alone, removed from other actions;
     `capture_key`) and 6 mouse rows. While it waits, main.cpp passes the next key / pad button /
-    trigger to the menu; Escape, Back or Guide cancels. Strips: 64 now (0xC10000..0xC50000); the
+    trigger to the menu; Escape, Back or Guide cancels. Strips: 64 now (0xC10000..0xC50000; the picture follows them); the
     Writer stops before the strips (list area 0xC00000..0xC10000); long lines are split into
     strips side by side (`text_width`, GDI).
   - `SP_MENU_SCRIPT` takes `pad=NAME` and `key=NAME` (SDL names) for the capture steps.
+  - Picture (user request, same day): the drawn gamepad was replaced by a stock controller picture,
+    "360 controller.svg" by Alphathon (Wikimedia Commons, CC BY-SA 3.0; labels and Guide logo
+    removed; the adaptation is CC BY-SA 4.0). Source in `art/` (svg + 2000x925 png render), credit in
+    `art/README.md`, `README.md`, `release/README.txt`; licence texts in `licenses/` (packed by
+    `tools/release.py`, with `art/README.md` as `licenses/controller-picture.txt`). Do not name the
+    maker in program text. `tools/mkcontrollerart.py` (Pillow) makes `src/sp_controller_art.inc`:
+    flood fill of the outside from the border (a barrier over the D-pad ring, whose white band joins
+    inside and outside), crop x 425..1575, y 108..815, 540x332 texels, RGBA 5551 run-length coded,
+    outside alpha 0 (16-bit colour cannot match the panel colour). Unpacked once to physical
+    0xC50000..0xCA78A0. `draw_art` loads 64x32 tiles (4 KB TMEM) and draws 63x31 of each, so bilinear
+    filtering has its neighbour at every seam; 196 layout units wide at x 142, centred on y 158.
+    `pad_items` hold centres and ring radii in svg units (`art_layout`). Leader lines stop at the
+    control's edge; the selected control gets a red ring.
   - Checked by script (1600x900 window, `shots/d43_*.png` 4:3 at the logos, `shots/w_*.png`
     widescreen main menu): page fits the 4:3 centre in both; swap LB/RB, a stick role change and
     key_a = p were written to settings.cfg. NOT checked: a real gamepad, a real mouse, capture

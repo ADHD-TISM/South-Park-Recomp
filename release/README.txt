@@ -98,5 +98,10 @@ folder. The program as a whole is under the GNU General Public License version 3
 archive SouthParkRecompiled-<version>-source.zip published with it, and at
 https://github.com/ADHD-TISM/South-Park-Recomp
 
+Controller picture adapted from "360 controller.svg" by Alphathon (Wikimedia Commons,
+https://commons.wikimedia.org/wiki/File:360_controller.svg), CC BY-SA 3.0; labels and logo
+removed. The adapted picture is under CC BY-SA 4.0. Licence texts: licenses/CC-BY-SA-4.0.txt
+and licenses/CC-BY-SA-3.0.txt; details in licenses/controller-picture.txt.
+
 South Park is a trademark of Comedy Central. This project is not affiliated with or
 endorsed by Comedy Central, Acclaim, Iguana Entertainment or Nintendo.
