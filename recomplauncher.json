@@ -131,7 +131,7 @@
     },
     {
       "id": "pad_stick", "label": "N64 stick (aim) on", "group": "Controls", "advanced": true,
-      "help": "Which gamepad stick is the N64 stick. Automatic follows Gamepad sticks. The in-game menu (Escape, Controls...) shows and changes every gamepad button.",
+      "help": "Which gamepad stick is the N64 stick. Automatic follows Gamepad sticks. The in-game menu (Escape, Controls) shows and changes every gamepad button.",
       "choices": [
         { "label": "Automatic", "set": { "pad_stick": "auto" } },
         { "label": "Left stick", "set": { "pad_stick": "left" } },

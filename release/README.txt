@@ -25,7 +25,7 @@ Gamepad (up to 4, ports 1 to 4 in connection order):
   A            A                             X            B
   Triggers     Z
   Set "sticks = n64" for left stick = N64 stick, right stick = C buttons.
-  Every gamepad button can be changed: settings menu > Controls... (below).
+  Every gamepad button can be changed: settings menu > Controls (below).
 Keyboard (player 1 only):
   Arrows or WASD  N64 stick      IJKL   C buttons      TFGH  D-pad
   X = A    C = B    Z or Space = Z    Enter = Start    Q / E = L / R
@@ -46,7 +46,7 @@ settings.cfg when it closes. "Quit game" ends the game.
 The game stands still while the menu is open.
 "Test rumble" shakes every connected gamepad for half a second.
 
-"Controls..." opens the CONTROLS page. The top row switches between two views:
+"Controls" opens the Controls page. The switch at its top shows one of two views:
 - Gamepad: a picture of a gamepad with each button's N64 button beside it. Choose a
   button; left / right change what it does; A, then another gamepad button, swaps the two.
   The sticks choose between aim (the N64 stick), move (the C buttons) or nothing.

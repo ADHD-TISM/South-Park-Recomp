@@ -340,7 +340,16 @@ Iguana / Acclaim, Turok 2 engine.
     0xC50000..0xCA78A0. `draw_art` loads 64x32 tiles (4 KB TMEM) and draws 63x31 of each, so bilinear
     filtering has its neighbour at every seam; 196 layout units wide at x 142, centred on y 158.
     `pad_items` hold centres and ring radii in svg units (`art_layout`). Leader lines stop at the
-    control's edge; the selected control gets a red ring.
+    control's edge; the selected control gets a ring in the accent colour.
+  - Modern look (user request "make it more modern", same day; both menu pages): `look::` colours
+    in `sp_menu.cpp` (opaque dark panel 24,26,36; one accent 64,150,255; muted and faint greys).
+    `round_rect` builds rounded rectangles from whole-pixel rows (no overlapping pieces, so see-through
+    colours stay even); `draw_panel` (shadow, panel, title top left, divider), `draw_focus` (soft
+    accent pill and a solid marker). CONTROLS page: the view switch is a two-segment control at the
+    top right; Reset and Back are buttons; footer divider and note. Main page row "Controls..." is now
+    "Controls" with a ">" value; Quit game in soft red. The panel was 246 alpha at first: the game's
+    menu sign showed through in widescreen, so it is opaque. Checked: `shots/m_*.png` (4:3),
+    `shots/mx_*.png` (widescreen), `shots/ms_12.png` (640x480).
   - Checked by script (1600x900 window, `shots/d43_*.png` 4:3 at the logos, `shots/w_*.png`
     widescreen main menu): page fits the 4:3 centre in both; swap LB/RB, a stick role change and
     key_a = p were written to settings.cfg. NOT checked: a real gamepad, a real mouse, capture

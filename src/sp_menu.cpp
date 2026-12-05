@@ -25,7 +25,7 @@ namespace {
 
     enum Row { RowResume, RowControls, RowVolume, RowWindow, RowAspect, RowResolution, RowMsaa, RowFramerate, RowSticks, RowLook, RowFps, RowRumbleTest, RowQuit, RowCount };
     const char* const labels[RowCount] = {
-        "Resume", "Controls...", "Volume", "Window mode", "Picture shape", "Render resolution", "Anti-aliasing",
+        "Resume", "Controls", "Volume", "Window mode", "Picture shape", "Render resolution", "Anti-aliasing",
         "Frame rate", "Gamepad sticks", "Look up and down", "FPS counter", "Test rumble", "Quit game",
     };
     int page = 0;   // 0 the settings rows, 1 the CONTROLS page
@@ -437,7 +437,9 @@ namespace {
             break;
         }
         if (item == -1) {
-            view = 1 - view;
+            // The switch's two segments: Left picks Gamepad, Right picks Keyboard and mouse,
+            // OK swaps them.
+            view = key == Key::Left ? 0 : key == Key::Right ? 1 : 1 - view;
             notice.clear();
             return Result::None;
         }
@@ -1084,6 +1086,76 @@ namespace {
         }
     }
 
+    // ------------------------------------------------------------------ look
+    // Flat dark panels with rounded corners, one blue accent, pill highlights.
+    namespace look {
+        struct Rgba { uint8_t r, g, b, a; };
+        constexpr Rgba shadow{ 0, 0, 0, 120 };
+        constexpr Rgba panel{ 24, 26, 36, 255 };   // opaque: the game's menus behind would show through
+        constexpr Rgba divider{ 255, 255, 255, 22 };
+        constexpr Rgba accent{ 64, 150, 255, 255 };
+        constexpr Rgba accent_soft{ 64, 150, 255, 60 };
+        constexpr Rgba chip{ 255, 255, 255, 20 };
+        constexpr Rgba title{ 255, 255, 255, 255 };
+        constexpr Rgba text{ 232, 235, 242, 255 };
+        constexpr Rgba muted{ 150, 158, 176, 255 };
+        constexpr Rgba faint{ 115, 122, 140, 255 };
+        constexpr Rgba value{ 140, 192, 255, 255 };
+        constexpr Rgba line{ 118, 126, 148, 255 };
+    }
+    void paint(Writer& w, look::Rgba c) {
+        w.color(c.r, c.g, c.b, c.a);
+    }
+
+    // A filled rectangle with rounded corners of radius `r`, built from whole-pixel rows so
+    // no two pieces overlap (overlaps would show through a see-through colour).
+    void round_rect(Writer& w, float x0, float y0, float x1, float y1, float r) {
+        const int px0 = (int)std::lround(x0 * w.scale), py0 = (int)std::lround(y0 * w.scale);
+        const int px1 = (int)std::lround(x1 * w.scale), py1 = (int)std::lround(y1 * w.scale);
+        const float rp = std::min({ r * w.scale, (px1 - px0) / 2.0f, (py1 - py0) / 2.0f });
+        auto inset_at = [&](int row) {
+            float dy = 0.0f;
+            if (row + 0.5f < py0 + rp) dy = (py0 + rp) - (row + 0.5f);
+            else if (row + 0.5f > py1 - rp) dy = (row + 0.5f) - (py1 - rp);
+            if (dy <= 0.0f) return 0;
+            return (int)std::lround(rp - std::sqrt(std::max(0.0f, rp * rp - dy * dy)));
+        };
+        auto px_rect = [&](int a, int b, int c, int d) {
+            // Clip to the 10.2 coordinate range first, so a piece clipped away costs nothing.
+            a = std::clamp(a, 0, 1023); c = std::clamp(c, 0, 1023);
+            b = std::clamp(b, 0, 1023); d = std::clamp(d, 0, 1023);
+            if (c > a && d > b) w.cmd(0xF6000000 | ((uint32_t)(c * 4) << 12) | (uint32_t)(d * 4), ((uint32_t)(a * 4) << 12) | (uint32_t)(b * 4));
+        };
+        int row = py0;
+        while (row < py1) {
+            const int inset = inset_at(row);
+            int end = row + 1;
+            while (end < py1 && inset_at(end) == inset) end++;
+            px_rect(px0 + inset, row, px1 - inset, end);
+            row = end;
+        }
+    }
+
+    // The page's panel: a soft shadow, the panel, the title at the top left and a divider.
+    void draw_panel(Writer& w, float x0, float y0, float x1, float y1) {
+        w.fill_mode();
+        paint(w, look::shadow);
+        round_rect(w, x0 - 1, y0 + 2, x1 + 1, y1 + 4, 12);
+        paint(w, look::panel);
+        round_rect(w, x0, y0, x1, y1, 10);
+        paint(w, look::divider);
+        w.rect(x0 + 12, y0 + 28, x1 - 12, y0 + 28.8f);
+    }
+
+    // The highlight of the row under the cursor: a soft accent pill and a solid marker.
+    void draw_focus(Writer& w, float x0, float y0, float x1, float y1) {
+        w.fill_mode();
+        paint(w, look::accent_soft);
+        round_rect(w, x0, y0, x1, y1, 4);
+        paint(w, look::accent);
+        round_rect(w, x0 + 1.5f, y0 + 3, x0 + 4, y1 - 3, 1.2f);
+    }
+
     // A ring `t` units thick of 32 straight pieces.
     void ring(Writer& w, float cx, float cy, float r, float t) {
         constexpr int pieces = 32;
@@ -1095,13 +1167,9 @@ namespace {
 
     // The CONTROLS page. Called with `lock` held; `slot` is the next free text strip.
     void draw_controls(uint8_t* rdram, Writer& w, int& slot) {
-        const float left = 20.0f, right = 460.0f, top = 26.0f, bottom = 334.0f;
+        const float left = 20.0f, right = 460.0f, top = 22.0f, bottom = 338.0f;
         const int item = controls_item();
-        w.fill_mode();
-        w.color(200, 170, 60, 255);
-        w.rect(left - 2, top - 2, right + 2, bottom + 2);
-        w.color(22, 22, 48, 255);
-        w.rect(left, top, right, bottom);
+        draw_panel(w, left, top, right, bottom);
 
         auto text = [&](const std::string& s, int align, int font, float x, float y) {
             if (slot >= max_strips) return;
@@ -1110,24 +1178,41 @@ namespace {
         };
         const float half = strip_w / 2.0f;   // a strip's width in layout units
         auto bar = [&](float x0, float y0, float x1, float y1) {
-            w.fill_mode();
-            w.color(200, 40, 40, 255);
-            w.rect(x0, y0, x1, y1);
+            draw_focus(w, x0, y0, x1, y1);
             w.text_mode();
         };
+        // Text centred on x (one strip).
+        auto centre_text = [&](const std::string& s, float x, float y) {
+            text(s, 0, 1, x - half / 2.0f, y);
+        };
 
-        // Title and the view switch.
+        // Title at the top left; the view switch at the top right as two segments.
         w.text_mode();
-        w.color(255, 225, 70, 255);
-        text("CONTROLS", 0, 0, 240.0f - strip_w / 4.0f, 30.0f);
-        if (item == -1) bar(130, 48, 350, 63);
-        w.text_mode();
-        w.color(item == -1 ? 255 : 235, item == -1 ? 240 : 235, item == -1 ? 90 : 235, 255);
-        text("Showing", -1, 1, 140, 50);
-        w.color(item == -1 ? 255 : 90, item == -1 ? 240 : 230, item == -1 ? 90 : 240, 255);
-        text(view == 0 ? "<  Gamepad  >" : "<  Keyboard and mouse  >", 1, 1, 340 - half, 50);
+        paint(w, look::title);
+        text("Controls", -1, 0, left + 14, top + 8);
+        {
+            const float sy0 = top + 6, sy1 = top + 22, sx0 = 262, smid = 322, sx1 = right - 12;
+            w.fill_mode();
+            if (item == -1) {
+                // Focus: an accent outline round the switch.
+                paint(w, look::accent);
+                round_rect(w, sx0 - 1.5f, sy0 - 1.5f, sx1 + 1.5f, sy1 + 1.5f, 7.5f);
+                paint(w, look::panel);
+                round_rect(w, sx0 - 0.5f, sy0 - 0.5f, sx1 + 0.5f, sy1 + 0.5f, 6.5f);
+            }
+            paint(w, look::chip);
+            round_rect(w, sx0, sy0, sx1, sy1, 6);
+            paint(w, look::accent);
+            if (view == 0) round_rect(w, sx0 + 1.5f, sy0 + 1.5f, smid, sy1 - 1.5f, 5);
+            else round_rect(w, smid, sy0 + 1.5f, sx1 - 1.5f, sy1 - 1.5f, 5);
+            w.text_mode();
+            paint(w, view == 0 ? look::title : look::muted);
+            centre_text("Gamepad", (sx0 + smid) / 2.0f, sy0 + 2);
+            paint(w, view == 1 ? look::title : look::muted);
+            centre_text("Keyboard and mouse", (smid + sx1) / 2.0f, sy0 + 2);
+        }
 
-        std::string help;
+        std::string help = item == -1 ? "Left / Right: Gamepad or Keyboard and mouse" : "";
         if (view == 0) {
             // The picture; then the leader lines from the labels to the controls and a ring
             // round the selected one; then the labels. Left column: action at the frame edge,
@@ -1147,9 +1232,8 @@ namespace {
                     const bool sel = i == item;
                     if (sel != (pass == 1)) continue;
                     const PadItem& p = pad_items[i];
-                    if (sel) w.color(235, 45, 35, 255);
-                    else w.color(120, 120, 150, 255);
-                    const float lx = p.right ? 342.0f : 138.0f, ly = label_y[i] + 6.0f;
+                    paint(w, sel ? look::accent : look::line);
+                    const float lx = p.right ? 339.0f : 141.0f, ly = label_y[i] + 6.0f;
                     const float cx = art_layout::x(p.sx), cy = art_layout::y(p.sy);
                     const float knee = p.right ? 334.0f : 146.0f;
                     // The line stops at the control's edge, so letters and caps stay visible.
@@ -1168,23 +1252,21 @@ namespace {
                 const bool sel = i == item;
                 const float y = label_y[i];
                 if (sel) {
-                    bar(p.right ? 340.0f : 24.0f, y - 1.0f, p.right ? 456.0f : 140.0f, y + 13.0f);
+                    bar(p.right ? 340.0f : 24.0f, y - 1.5f, p.right ? 456.0f : 140.0f, y + 13.5f);
                 }
                 w.text_mode();
-                w.color(sel ? 255 : 165, sel ? 240 : 165, sel ? 90 : 185, 255);
-                if (p.right) text(p.name, -1, 1, 344, y);
+                paint(w, sel ? look::title : look::muted);
+                if (p.right) text(p.name, -1, 1, 348, y);
                 else text(p.name, 1, 1, 136 - half, y);
                 const bool fixed = p.source[0] == 0;
-                if (sel) w.color(255, 240, 90, 255);
-                else if (fixed) w.color(150, 150, 160, 255);
-                else w.color(90, 230, 240, 255);
+                paint(w, sel ? look::title : fixed ? look::faint : look::value);
                 // The space between the frame and the control's name, in texels (2 per unit).
                 const float name_units = text_width(p.name, 1) / 2.0f;
-                const float room = p.right ? (452.0f - (344.0f + name_units + 6.0f)) * 2.0f
-                                           : ((136.0f - name_units - 6.0f) - 28.0f) * 2.0f;
+                const float room = p.right ? (450.0f - (348.0f + name_units + 6.0f)) * 2.0f
+                                           : ((136.0f - name_units - 6.0f) - 32.0f) * 2.0f;
                 const std::string value = fit_text(pad_value_text(p), " + ", room);
-                if (p.right) text(value, 1, 1, 452 - half, y);
-                else text(value, -1, 1, 28, y);
+                if (p.right) text(value, 1, 1, 450 - half, y);
+                else text(value, -1, 1, 32, y);
             }
             if (capture == 1 && item >= 0 && item < pad_item_count) {
                 help = std::string("Press a gamepad button to swap with ") + pad_items[item].name + "   (Back: cancel)";
@@ -1197,18 +1279,24 @@ namespace {
             }
         }
         else {
-            const float row_top = 70.0f, pitch = 14.6f;
+            const float row_top = 67.0f, pitch = 14.0f;
+            // Column headings: keys from the top, the mouse rows under their own heading.
+            w.text_mode();
+            paint(w, look::faint);
+            text("Keyboard", -1, 1, 32, 52);
+            text("Mouse", -1, 1, 250, row_top + (18 - kb_rows / 2) * pitch);
             for (int row = 0; row < kb_rows; row++) {
                 const bool sel = row == item;
                 const bool right_col = row >= kb_rows / 2;
                 const float x = right_col ? 244.0f : 26.0f, width = 210.0f;
-                const float y = row_top + (right_col ? row - kb_rows / 2 : row) * pitch;
-                if (sel) bar(x - 2, y - 0.5f, x + width + 2, y + 12.5f);
+                // The mouse rows sit one row lower, under their own heading.
+                const float y = row_top + (right_col ? row - kb_rows / 2 : row) * pitch + (row >= 18 ? pitch : 0.0f);
+                if (sel) bar(x - 2, y - 1.5f, x + width + 2, y + 13.5f);
                 w.text_mode();
-                w.color(sel ? 255 : 235, sel ? 240 : 235, sel ? 90 : 235, 255);
+                paint(w, sel ? look::title : look::text);
                 const char* label = row < 18 ? action_labels[row] : mouse_labels[row - 18];
-                text(label, -1, 1, x + 4, y);
-                if (!sel) w.color(90, 230, 240, 255);
+                text(label, -1, 1, x + 6, y);
+                paint(w, sel ? look::title : look::value);
                 const float room = (width - 8.0f - text_width(label, 1) / 2.0f - 8.0f) * 2.0f;
                 std::string value = (sel && capture == 2) ? "Press a key..." : fit_text(kb_value_text(row), ", ", room);
                 text(value, 1, 1, x + width - 4 - half, y);
@@ -1257,22 +1345,32 @@ namespace {
                 x += widths[i];
             }
         };
+        // Help line: the accent colour while the page waits for a press.
         w.text_mode();
-        w.color(255, 225, 70, 255);
+        paint(w, capture != 0 ? look::value : look::muted);
         if (!help.empty()) {
             centred(help, 254.0f);
         }
-        const float reset_y = 274.0f, back_y = 292.0f;
-        if (item == 1000) bar(150, reset_y - 1, 330, reset_y + 13);
-        if (item == 1001) bar(150, back_y - 1, 330, back_y + 13);
+        // Reset and Back as two buttons; the one under the cursor is filled with the accent.
+        auto button = [&](const char* label, float x0, float x1, bool focused) {
+            const float y0 = 274.0f, y1 = 292.0f;
+            w.fill_mode();
+            paint(w, focused ? look::accent : look::chip);
+            round_rect(w, x0, y0, x1, y1, 6);
+            w.text_mode();
+            paint(w, focused ? look::title : look::text);
+            centre_text(label, (x0 + x1) / 2.0f, y0 + 3);
+        };
+        button(view == 0 ? "Reset gamepad" : "Reset keyboard and mouse", 115, 265, item == 1000);
+        button("Back", 275, 365, item == 1001);
+        // Footer: a divider and the fixed-menu note.
+        w.fill_mode();
+        paint(w, look::divider);
+        w.rect(left + 12, bottom - 30, right - 12, bottom - 29.2f);
         w.text_mode();
-        w.color(item == 1000 ? 255 : 235, item == 1000 ? 240 : 235, item == 1000 ? 90 : 235, 255);
-        text(view == 0 ? "Reset gamepad to defaults" : "Reset keyboard and mouse", 0, 1, 240.0f - half / 2.0f, reset_y);
-        w.color(item == 1001 ? 255 : 235, item == 1001 ? 240 : 235, item == 1001 ? 90 : 235, 255);
-        text("Back", 0, 1, 240.0f - half / 2.0f, back_y);
-        w.color(170, 170, 190, 255);
+        paint(w, look::faint);
         centred(view == 0 ? "The game's own menus always use A, B, Start, the D-pad and the sticks."
-                          : "Click in the window to capture the mouse. Escape lets it go.", 314.0f);
+                          : "Click in the window to capture the mouse. Escape lets it go.", bottom - 23);
     }
 }
 
@@ -1315,46 +1413,44 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
         return;
     }
 
-    const float left = 70.0f, right = 410.0f, top = 28.0f, bottom = 332.0f;
-    const float row_top = 66.0f, row_pitch = 18.0f;
-    w.fill_mode();
-    w.color(200, 170, 60, 255);
-    w.rect(left - 2, top - 2, right + 2, bottom + 2);
-    w.color(22, 22, 48, 255);
-    w.rect(left, top, right, bottom);
-    w.color(200, 40, 40, 255);
-    w.rect(left + 6, row_top + cursor * row_pitch - 3, right - 6, row_top + cursor * row_pitch + 15);
+    const float left = 70.0f, right = 410.0f, top = 22.0f, bottom = 338.0f;
+    const float row_top = 61.0f, row_pitch = 18.0f;
+    draw_panel(w, left, top, right, bottom);
+    draw_focus(w, left + 8, row_top + cursor * row_pitch - 3, right - 8, row_top + cursor * row_pitch + 15);
 
     int slot = 0;
+    auto text = [&](const std::string& s, int align, int font, float x, float y) {
+        render_strip(rdram, slot, s, align, font);
+        w.strip(slot++, x, y);
+    };
     w.text_mode();
-    render_strip(rdram, slot, "SETTINGS", 0, 0);
-    w.color(255, 225, 70, 255);
-    w.strip(slot++, 240.0f - strip_w / 4.0f, 40.0f);
+    paint(w, look::title);
+    text("Settings", -1, 0, left + 14, top + 8);
     for (int row = 0; row < RowCount; row++) {
-        float y = row_top + row * row_pitch;
-        if (row == cursor) {
-            w.color(255, 240, 90, 255);
+        const float y = row_top + row * row_pitch;
+        const bool sel = row == cursor;
+        // Quit in a soft red; the rest in the text colour; the row under the cursor in white.
+        if (sel) paint(w, look::title);
+        else if (row == RowQuit) w.color(255, 120, 120, 255);
+        else paint(w, look::text);
+        text(labels[row], -1, 1, left + 18, y);
+        std::string value = row == RowControls ? std::string(">") : value_text(row);
+        if (!value.empty()) {
+            paint(w, sel ? look::title : row == RowControls ? look::muted : look::value);
+            text(value, 1, 1, right - 18 - strip_w / 2.0f, y);
         }
         else {
-            w.color(235, 235, 235, 255);
+            slot++;
         }
-        render_strip(rdram, slot, labels[row], -1, 0);
-        w.strip(slot++, left + 16, y);
-        std::string value = value_text(row);
-        if (!value.empty()) {
-            if (row != cursor) {
-                w.color(90, 230, 240, 255);
-            }
-            render_strip(rdram, slot, value, 1, 0);
-            w.strip(slot, right - 16 - strip_w / 2.0f, y);
-        }
-        slot++;
     }
-    w.color(170, 170, 190, 255);
-    render_strip(rdram, slot, "Left / Right: change", -1, 1);
-    w.strip(slot++, left + 16, 306.0f);
-    render_strip(rdram, slot, "Esc / Back: close", 1, 1);
-    w.strip(slot++, right - 16 - strip_w / 2.0f, 306.0f);
+    // Footer: a divider and the key hints.
+    w.fill_mode();
+    paint(w, look::divider);
+    w.rect(left + 12, bottom - 30, right - 12, bottom - 29.2f);
+    w.text_mode();
+    paint(w, look::faint);
+    text("Left / Right: change", -1, 1, left + 18, bottom - 23);
+    text("Esc / Back: close", 1, 1, right - 18 - strip_w / 2.0f, bottom - 23);
 
     hook_into_list(w, found, sync_form);
 }
