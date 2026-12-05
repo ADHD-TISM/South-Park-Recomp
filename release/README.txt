@@ -84,6 +84,10 @@ pad_stick (the N64 stick) and pad_c_stick (the C buttons) name a stick: auto (fo
 "sticks"), left, right or none. Mouse: mouse (on or off), mouse_sensitivity (1 to 100),
 mouse_invert_y (yes: mouse up looks down), mouse_left, mouse_middle, mouse_right (one N64
 button each: a, b, z, start, l, r, c_up, ..., d_right, or none).
+turn_sensitivity and look_sensitivity (10 to 200, percent; also "Turn speed" and "Look
+speed" in the in-game menu) scale the gamepad and keyboard stick: below 100 slower, above
+100 a gamepad stick reaches the game's top speed with a smaller push (never faster; keys
+already push fully). Look speed applies to player 1 with the TO-ROCK control type.
 RecompLauncher shows the keyboard keys and the mouse settings on the game's page.
 
 Data folder

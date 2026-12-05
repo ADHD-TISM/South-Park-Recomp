@@ -23,10 +23,10 @@ namespace {
     int cursor = 0;
     std::vector<std::string> changed_keys;
 
-    enum Row { RowResume, RowControls, RowVolume, RowWindow, RowAspect, RowResolution, RowMsaa, RowFramerate, RowSticks, RowLook, RowFps, RowRumbleTest, RowQuit, RowCount };
+    enum Row { RowResume, RowControls, RowVolume, RowWindow, RowAspect, RowResolution, RowMsaa, RowFramerate, RowSticks, RowLook, RowTurnSpeed, RowLookSpeed, RowFps, RowRumbleTest, RowQuit, RowCount };
     const char* const labels[RowCount] = {
         "Resume", "Controls", "Volume", "Window mode", "Picture shape", "Render resolution", "Anti-aliasing",
-        "Frame rate", "Gamepad sticks", "Look up and down", "FPS counter", "Test rumble", "Quit game",
+        "Frame rate", "Gamepad sticks", "Look up and down", "Turn speed", "Look speed", "FPS counter", "Test rumble", "Quit game",
     };
     int page = 0;   // 0 the settings rows, 1 the CONTROLS page
 
@@ -43,6 +43,8 @@ namespace {
             if (set.pad_stick != "auto" || set.pad_c_stick != "auto") return "Custom";
             return set.sticks == "n64" ? "N64 layout" : "Twin stick";
         case RowLook: return set.invert_look ? "Up looks up" : "Original";
+        case RowTurnSpeed: return std::to_string(set.turn_sensitivity) + " %";
+        case RowLookSpeed: return std::to_string(set.look_sensitivity) + " %";
         case RowFps: return set.fps_counter ? "On" : "Off";
         default: return {};
         }
@@ -108,6 +110,18 @@ namespace {
             set.invert_look = !set.invert_look;
             note_change("invert_look");
             return true;
+        case RowTurnSpeed:
+        case RowLookSpeed: {
+            int& value = row == RowTurnSpeed ? set.turn_sensitivity : set.look_sensitivity;
+            // The next multiple of 10 that way (a hand-edited 105 goes to 100 or 110).
+            const int next = std::clamp(dir > 0 ? (value / 10 + 1) * 10 : ((value + 9) / 10 - 1) * 10, 10, 200);
+            if (next == value) {
+                return false;
+            }
+            value = next;
+            note_change(row == RowTurnSpeed ? "turn_sensitivity" : "look_sensitivity");
+            return true;
+        }
         case RowFps:
             set.fps_counter = !set.fps_counter;
             note_change("fps_counter");
@@ -1463,9 +1477,9 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     }
 
     const float left = 70.0f, right = 410.0f, top = 22.0f, bottom = 338.0f;
-    const float row_top = 61.0f, row_pitch = 18.0f;
+    const float row_top = 59.0f, row_pitch = 16.4f;   // 15 rows above the footer at 308
     draw_panel(w, left, top, right, bottom);
-    draw_focus(w, left + 8, row_top + cursor * row_pitch - 3, right - 8, row_top + cursor * row_pitch + 15);
+    draw_focus(w, left + 8, row_top + cursor * row_pitch - 2.2f, right - 8, row_top + cursor * row_pitch + 14.2f);
 
     int slot = 0;
     auto text = [&](const std::string& s, int align, int font, float x, float y) {

@@ -85,6 +85,13 @@ namespace {
         "pad_stick = auto\n"
         "pad_c_stick = auto\n"
         "\n"
+        "# Turn and look speed of the gamepad and keyboard stick, in percent (10 to 200). Below 100\n"
+        "# turns and looks slower; above 100 a gamepad stick reaches the game's top speed with a\n"
+        "# smaller push (never faster). Looking applies to player 1 with the TO-ROCK layout (the\n"
+        "# game's default), where the stick looks.\n"
+        "turn_sensitivity = 100\n"
+        "look_sensitivity = 100\n"
+        "\n"
         "# Mouse: on (a click in the window captures the mouse; it then aims like the N64 stick;\n"
         "# Escape lets it go) or off. Sensitivity 1 to 100. mouse_invert_y = yes: mouse up looks down.\n"
         "mouse = on\n"
@@ -247,6 +254,14 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         }
         current.mouse_sensitivity = (int)number;
     }
+    else if (key == "turn_sensitivity" || key == "look_sensitivity") {
+        char* end = nullptr;
+        long number = std::strtol(value.c_str(), &end, 10);
+        if (end == value.c_str() || *end != 0 || number < 10 || number > 200) {
+            return bad_value();
+        }
+        (key == "turn_sensitivity" ? current.turn_sensitivity : current.look_sensitivity) = (int)number;
+    }
     else if (key == "mouse_invert_y") {
         if (!one_of(value, { "yes", "no", "true", "false", "1", "0" })) {
             return bad_value();
@@ -332,6 +347,8 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         if (key == "mouse") return current.mouse ? "on" : "off";
         if (key == "mouse_sensitivity") return std::to_string(current.mouse_sensitivity);
         if (key == "mouse_invert_y") return current.mouse_invert_y ? "yes" : "no";
+        if (key == "turn_sensitivity") return std::to_string(current.turn_sensitivity);
+        if (key == "look_sensitivity") return std::to_string(current.look_sensitivity);
         if (auto it = current.bindings.find(key); it != current.bindings.end()) return it->second;
         return {};
     };

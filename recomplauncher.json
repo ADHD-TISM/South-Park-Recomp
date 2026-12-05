@@ -130,6 +130,18 @@
       "defaults": { "invert_look": "no" }
     },
     {
+      "id": "turn_sensitivity", "label": "Turn speed", "group": "Controls",
+      "help": "Gamepad stick and keyboard, in percent. Below 100 turns slower. Above 100 a gamepad stick reaches the game's top turning speed with a smaller push; the game never turns faster than that, and keys already push fully. The mouse has its own speed.",
+      "slider": { "key": "turn_sensitivity", "min": 10, "max": 200, "step": 10, "format": "%.0f" },
+      "defaults": { "turn_sensitivity": "100" }
+    },
+    {
+      "id": "look_sensitivity", "label": "Look speed", "group": "Controls",
+      "help": "Looking up and down with the gamepad stick and keyboard, in percent, for player 1 with the game's default TO-ROCK control type (with BROWN-EYE the C buttons look). Above 100 a gamepad stick reaches the top speed with a smaller push.",
+      "slider": { "key": "look_sensitivity", "min": 10, "max": 200, "step": 10, "format": "%.0f" },
+      "defaults": { "look_sensitivity": "100" }
+    },
+    {
       "id": "pad_stick", "label": "N64 stick (aim) on", "group": "Controls", "advanced": true,
       "help": "Which gamepad stick is the N64 stick. Automatic follows Gamepad sticks. The in-game menu (Escape, Controls) shows and changes every gamepad button.",
       "choices": [

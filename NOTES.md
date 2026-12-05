@@ -369,6 +369,15 @@ Iguana / Acclaim, Turok 2 engine.
   - Codex review of the action names: 6 findings, all handled (players 2-4 byte, mouse click swap order,
     slow BROWN-EYE mouse, label widths, kid/gadget and zoom wording; the plain-store byte read is kept).
   - Checked by script: TO-ROCK and BROWN-EYE labels on both views (`shots/act_*.png`, `shots/be_*.png`).
+  - Turn and look speed (user request, same day): `turn_sensitivity`, `look_sensitivity` (10..200 %,
+    100), rows "Turn speed" / "Look speed" on the main settings page (now 15 rows, pitch 16.4),
+    launcher sliders. get_input scales the pad and keyboard stick right after the pad block, gameplay
+    only: x always, y for player 1 in TO-ROCK only. Only the part past the game's dead zone (magnitude
+    5 of 80, funcs_13.c) is scaled, so 10 % still moves; at 100 % nothing is touched. ultramodern
+    `convert_to_n64_range` caps the stick at magnitude 1 (about 82 N64 units) and the game clamps
+    each axis to +-80 (funcs_13.c, per Codex), so a faster top speed is not possible from the port.
+    Codex review: 6 findings handled (dead zone, default untouched, per-axis clamp noted, player 1
+    only for look, menu steps, wording).
   - Checked by script (1600x900 window, `shots/d43_*.png` 4:3 at the logos, `shots/w_*.png`
     widescreen main menu): page fits the 4:3 centre in both; swap LB/RB, a stick role change and
     key_a = p were written to settings.cfg. NOT checked: a real gamepad, a real mouse, capture

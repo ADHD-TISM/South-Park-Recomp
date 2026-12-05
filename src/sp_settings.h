@@ -31,6 +31,11 @@ namespace sp {
         bool mouse = true;                 // mouse aims (N64 stick) once captured by a click in the window
         int mouse_sensitivity = 50;        // 1..100
         bool mouse_invert_y = false;       // false: move the mouse up to look up
+        // Gamepad and keyboard stick, in gameplay: percent applied to turning (left / right) and
+        // looking (up / down; TO-ROCK only, where the stick looks). 10..200. Above 100 the game's
+        // top speed is reached with a smaller push; it cannot go faster than that.
+        int turn_sensitivity = 100;
+        int look_sensitivity = 100;
         // Controls: one entry per name in binding_defaults(). Values are key or gamepad
         // control names, lower case, separated by commas. main.cpp turns them into codes.
         std::map<std::string, std::string> bindings;

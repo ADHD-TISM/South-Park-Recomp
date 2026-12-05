@@ -86,6 +86,7 @@ namespace {
     std::atomic_int mouse_speed{ 50 };
     std::atomic_bool mouse_invert{ false };
     std::atomic_bool invert_look_now{ false };      // sp::settings().invert_look, for the game thread
+    std::atomic_int turn_percent{ 100 }, look_percent{ 100 };   // turn_sensitivity, look_sensitivity
 
     uint64_t pack_motion(int32_t x, int32_t y) {
         return ((uint64_t)(uint32_t)x << 32) | (uint32_t)y;
@@ -1083,6 +1084,8 @@ namespace {
     // window thread).
     void apply_mouse_settings() {
         invert_look_now.store(sp::settings().invert_look, std::memory_order_relaxed);
+        turn_percent.store(sp::settings().turn_sensitivity, std::memory_order_relaxed);
+        look_percent.store(sp::settings().look_sensitivity, std::memory_order_relaxed);
         mouse_on.store(sp::settings().mouse, std::memory_order_relaxed);
         mouse_speed.store(sp::settings().mouse_sensitivity, std::memory_order_relaxed);
         mouse_invert.store(sp::settings().mouse_invert_y, std::memory_order_relaxed);
@@ -1381,6 +1384,32 @@ namespace {
             if (ax * ax + ay * ay > 0.15f * 0.15f) {
                 fx += ax;
                 fy -= ay;
+            }
+        }
+
+        // turn_sensitivity / look_sensitivity: scale the gamepad and keyboard stick in gameplay
+        // (game menus keep it as it is: it moves their cursors). Turning is the stick's left and
+        // right in both layouts; looking is its up and down in TO-ROCK only (BROWN-EYE walks
+        // with it), and for player 1 only, the one player whose layout is known. The runtime caps
+        // the stick at full deflection and the game clamps each axis to +-80 (funcs_13.c), so above
+        // 100 % the top speed comes with a smaller push and no faster; keys always push fully.
+        // Only the part past the game's own dead zone (magnitude 5 of 80) is scaled, so a low
+        // setting still moves. At 100 % nothing changes. Per-axis clamp: on a diagonal the
+        // runtime's magnitude cap still trims the other axis a little when one is raised.
+        // Before the test aids and the mouse, which has its own speed.
+        auto scale_axis = [](float v, int percent) {
+            if (percent == 100 || v == 0.0f) {
+                return v;
+            }
+            constexpr float dead = 5.0f / 80.0f;
+            const float magnitude = std::fabs(v);
+            const float scaled = magnitude <= dead ? magnitude : dead + (magnitude - dead) * percent / 100.0f;
+            return std::copysign(std::min(scaled, 1.0f), v);
+        };
+        if (in_menu == 0) {
+            fx = scale_axis(fx, turn_percent.load(std::memory_order_relaxed));
+            if (controller_num == 0 && sp::control_type(0) == 0) {
+                fy = scale_axis(fy, look_percent.load(std::memory_order_relaxed));
             }
         }
 
