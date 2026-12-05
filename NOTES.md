@@ -300,6 +300,38 @@ Iguana / Acclaim, Turok 2 engine.
     1-1, 1-2, 1-3, 1-4, town defence, 2-1, town defence, 2-2, 2-3, town defence, 3-1, town defence,
     3-2 (measured with `tools/tour.sh 1 12`). Checked: start=1-4 and start=1-2 from a new game.
     Do not press buttons while it drives the menu (a stray A hit PREVIOUS LEVEL in a test).
+- Controls (2026-12-05, user request: full pad mapping, keyboard and mouse, a controls page with
+  a gamepad picture). Branch `controls-mapping`, built in its own worktree.
+  - Settings: all 14 N64 buttons bindable on the pad (`pad_c_*`, `pad_d_*` added; defaults keep the
+    old layout: C from a stick, D from the D-pad). `pad_stick` / `pad_c_stick` = auto | left | right
+    | none; auto follows `sticks` (`sp::resolved_pad_stick`). The main page's "Gamepad sticks" row sets
+    both back to auto and shows "Custom" when they are not. Mouse: `mouse` (on), `mouse_sensitivity`
+    (1..100, 50), `mouse_invert_y`, `mouse_left/_middle/_right` = one N64 action (z, a, r) or none.
+  - `build_bindings` runs again on every change from the menu, under `pads_mutex` (get_input reads
+    the tables on the game thread under the same lock). Mouse values reach the game thread as atomics.
+  - Game menus (word 0x800CC4C0 != 0): pad A, B, Start, D-pad and either stick are fixed; bindings
+    whose source is one of those buttons are skipped there; other bindings still apply. Mouse motion
+    and buttons are ignored in game menus.
+  - Mouse: a click in the focused window (settings menu closed, mouse on) turns on SDL relative mode;
+    that click does not reach the game. Motion accumulates in `mouse_dx/dy` (window thread) and
+    get_input (port 1) turns it into stick deflection: d * sensitivity * 0.0015 plus 0.08 past the
+    dead zone, averaged with the previous read, added after invert_look (mouse up looks up). Escape,
+    focus loss, the settings menu opening and mouse = off release it.
+  - CONTROLS page (`sp_menu.cpp`, `page == 1`): view switch row, then items, then Reset and Back.
+    Gamepad view: picture from fillrects and discs (`Writer::disc`, `Writer::line`, scaled 1.45 by
+    the Writer's ox/oy/k placement), 18 labels on leader lines (Back is shown, fixed). Left / Right
+    cycles a control's action (Nothing, A .. D-pad right); OK then another button swaps the two
+    (`capture_pad`); sticks cycle aim / move / nothing and the other stick takes the old role.
+    Keyboard view: 18 key rows (OK then a key: that key alone, removed from other actions;
+    `capture_key`) and 6 mouse rows. While it waits, main.cpp passes the next key / pad button /
+    trigger to the menu; Escape, Back or Guide cancels. Strips: 64 now (0xC10000..0xC50000); the
+    Writer stops before the strips (list area 0xC00000..0xC10000); long lines are split into
+    strips side by side (`text_width`, GDI).
+  - `SP_MENU_SCRIPT` takes `pad=NAME` and `key=NAME` (SDL names) for the capture steps.
+  - Checked by script (1600x900 window, `shots/d43_*.png` 4:3 at the logos, `shots/w_*.png`
+    widescreen main menu): page fits the 4:3 centre in both; swap LB/RB, a stick role change and
+    key_a = p were written to settings.cfg. NOT checked: a real gamepad, a real mouse, capture
+    and release, game-menu fixed buttons with a remapped pad.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.

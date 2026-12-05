@@ -24,6 +24,13 @@ namespace sp {
         std::string gpu = "auto";          // auto, nvidia, amd, intel, or part of the card's name
         std::string start = "off";         // off, or episode-stage (1-1 .. 5-4): test aid, goes there by level select
         bool fps_counter = false;          // FPS counter in the top-left corner
+        // Gamepad stick roles: which pad stick is the N64 stick (pad_stick) and which one
+        // presses the C buttons (pad_c_stick): auto (follow `sticks`), left, right or none.
+        std::string pad_stick = "auto";
+        std::string pad_c_stick = "auto";
+        bool mouse = true;                 // mouse aims (N64 stick) once captured by a click in the window
+        int mouse_sensitivity = 50;        // 1..100
+        bool mouse_invert_y = false;       // false: move the mouse up to look up
         // Controls: one entry per name in binding_defaults(). Values are key or gamepad
         // control names, lower case, separated by commas. main.cpp turns them into codes.
         std::map<std::string, std::string> bindings;
@@ -32,8 +39,17 @@ namespace sp {
     Settings& settings();
 
     // Every control that can be rebound, with its default: key_* for the keyboard (SDL key
-    // names), pad_* for gamepad buttons and triggers (SDL gamepad names).
+    // names), pad_* for gamepad buttons and triggers (SDL gamepad names), mouse_* for mouse
+    // buttons (the value is one N64 action: a, b, z, start, l, r, c_up, ..., d_right, or none).
     const std::vector<std::pair<std::string, std::string>>& binding_defaults();
+
+    // The 14 N64 buttons in binding order (a, b, z, start, l, r, c_up, c_down, c_left, c_right,
+    // d_up, d_down, d_left, d_right); key_* adds stick_up/down/left/right after them.
+    extern const char* const action_names[18];
+    // The stick roles in force: "left", "right" or "none", with "auto" resolved through `sticks`.
+    // A stick named for both roles is the N64 stick only (the C role is then "none").
+    std::string resolved_pad_stick(const Settings& s);
+    std::string resolved_pad_c_stick(const Settings& s);
 
     // Load the file (creating it if missing). Returns false if a key or value was not understood;
     // `error` then names it. Unknown keys do not stop the load.

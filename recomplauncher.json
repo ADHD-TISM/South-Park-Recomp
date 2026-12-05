@@ -130,6 +130,95 @@
       "defaults": { "invert_look": "no" }
     },
     {
+      "id": "pad_stick", "label": "N64 stick (aim) on", "group": "Controls", "advanced": true,
+      "help": "Which gamepad stick is the N64 stick. Automatic follows Gamepad sticks. The in-game menu (Escape, Controls...) shows and changes every gamepad button.",
+      "choices": [
+        { "label": "Automatic", "set": { "pad_stick": "auto" } },
+        { "label": "Left stick", "set": { "pad_stick": "left" } },
+        { "label": "Right stick", "set": { "pad_stick": "right" } },
+        { "label": "Neither", "set": { "pad_stick": "none" } }
+      ],
+      "defaults": { "pad_stick": "auto" }
+    },
+    {
+      "id": "pad_c_stick", "label": "C buttons (move) on", "group": "Controls", "advanced": true,
+      "help": "Which gamepad stick presses the N64 C buttons. Automatic follows Gamepad sticks.",
+      "choices": [
+        { "label": "Automatic", "set": { "pad_c_stick": "auto" } },
+        { "label": "Left stick", "set": { "pad_c_stick": "left" } },
+        { "label": "Right stick", "set": { "pad_c_stick": "right" } },
+        { "label": "Neither", "set": { "pad_c_stick": "none" } }
+      ],
+      "defaults": { "pad_c_stick": "auto" }
+    },
+    {
+      "id": "mouse", "label": "Mouse aim", "group": "Controls",
+      "help": "On: a click in the game window captures the mouse, which then aims like the N64 stick. Escape lets it go and opens the settings menu.",
+      "choices": [
+        { "label": "On", "set": { "mouse": "on" } },
+        { "label": "Off", "set": { "mouse": "off" } }
+      ],
+      "defaults": { "mouse": "on" }
+    },
+    {
+      "id": "mouse_sensitivity", "label": "Mouse speed", "group": "Controls",
+      "help": "How far the aim turns for a mouse move.",
+      "slider": { "key": "mouse_sensitivity", "min": 1, "max": 100, "step": 1, "format": "%.0f" },
+      "defaults": { "mouse_sensitivity": "50" },
+      "when": { "mouse": "on" }
+    },
+    {
+      "id": "mouse_invert_y", "label": "Mouse up and down", "group": "Controls",
+      "choices": [
+        { "label": "Mouse up looks up", "set": { "mouse_invert_y": "no" } },
+        { "label": "Mouse up looks down", "set": { "mouse_invert_y": "yes" } }
+      ],
+      "defaults": { "mouse_invert_y": "no" },
+      "when": { "mouse": "on" }
+    },
+    {
+      "id": "mouse_left", "label": "Left mouse button", "group": "Controls", "advanced": true,
+      "help": "The N64 button it presses while the mouse is captured. The in-game menu offers every N64 button.",
+      "choices": [
+        { "label": "Z", "set": { "mouse_left": "z" } },
+        { "label": "A", "set": { "mouse_left": "a" } },
+        { "label": "B", "set": { "mouse_left": "b" } },
+        { "label": "R", "set": { "mouse_left": "r" } },
+        { "label": "L", "set": { "mouse_left": "l" } },
+        { "label": "Nothing", "set": { "mouse_left": "none" } }
+      ],
+      "defaults": { "mouse_left": "z" },
+      "when": { "mouse": "on" }
+    },
+    {
+      "id": "mouse_right", "label": "Right mouse button", "group": "Controls", "advanced": true,
+      "help": "The N64 button it presses while the mouse is captured.",
+      "choices": [
+        { "label": "R", "set": { "mouse_right": "r" } },
+        { "label": "A", "set": { "mouse_right": "a" } },
+        { "label": "B", "set": { "mouse_right": "b" } },
+        { "label": "Z", "set": { "mouse_right": "z" } },
+        { "label": "L", "set": { "mouse_right": "l" } },
+        { "label": "Nothing", "set": { "mouse_right": "none" } }
+      ],
+      "defaults": { "mouse_right": "r" },
+      "when": { "mouse": "on" }
+    },
+    {
+      "id": "mouse_middle", "label": "Middle mouse button", "group": "Controls", "advanced": true,
+      "help": "The N64 button it presses while the mouse is captured.",
+      "choices": [
+        { "label": "A", "set": { "mouse_middle": "a" } },
+        { "label": "B", "set": { "mouse_middle": "b" } },
+        { "label": "Z", "set": { "mouse_middle": "z" } },
+        { "label": "R", "set": { "mouse_middle": "r" } },
+        { "label": "L", "set": { "mouse_middle": "l" } },
+        { "label": "Nothing", "set": { "mouse_middle": "none" } }
+      ],
+      "defaults": { "mouse_middle": "a" },
+      "when": { "mouse": "on" }
+    },
+    {
       "id": "keys", "label": "Keyboard", "group": "Controls",
       "help": "Up to 2 keys per N64 button, for player 1. The game moves with the C buttons and aims with the stick. Escape opens the settings menu; F11 switches fullscreen.",
       "bindings": {

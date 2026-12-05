@@ -25,11 +25,16 @@ Gamepad (up to 4, ports 1 to 4 in connection order):
   A            A                             X            B
   Triggers     Z
   Set "sticks = n64" for left stick = N64 stick, right stick = C buttons.
+  Every gamepad button can be changed: settings menu > Controls... (below).
 Keyboard (player 1 only):
   Arrows or WASD  N64 stick      IJKL   C buttons      TFGH  D-pad
   X = A    C = B    Z or Space = Z    Enter = Start    Q / E = L / R
+Mouse (player 1): click in the game window to capture the mouse. It then aims like the
+  N64 stick. Left button = Z, right button = R, middle button = A.
+  Escape lets the mouse go (and opens the settings menu); click again to capture it.
 F11 or Alt+Enter switches fullscreen.
-In the game's own menus either stick and the D-pad move the cursor; pad B is N64 B.
+In the game's own menus the gamepad always uses A, B, Start, the D-pad and either stick,
+whatever the mapping.
 
 Settings menu
 -------------
@@ -40,6 +45,14 @@ anti-aliasing, frame rate, gamepad sticks and look direction at once, and saves 
 settings.cfg when it closes. "Quit game" ends the game.
 The game stands still while the menu is open.
 "Test rumble" shakes every connected gamepad for half a second.
+
+"Controls..." opens the CONTROLS page. The top row switches between two views:
+- Gamepad: a picture of a gamepad with each button's N64 button beside it. Choose a
+  button; left / right change what it does; A, then another gamepad button, swaps the two.
+  The sticks choose between aim (the N64 stick), move (the C buttons) or nothing.
+- Keyboard and mouse: each N64 button with its keys. Choose one, press Enter, then the new
+  key. Below them: mouse aim on or off, mouse speed, mouse up and down, mouse buttons.
+"Reset" puts the shown view back to the defaults. B or Backspace goes back a page.
 
 Saving
 ------
@@ -59,9 +72,15 @@ Any option also works on the command line:  --set aspect=expand
 Controls can be changed there too: key_a, key_b, key_z, key_start, key_l, key_r, key_c_up,
 key_c_down, key_c_left, key_c_right, key_d_up, key_d_down, key_d_left, key_d_right,
 key_stick_up, key_stick_down, key_stick_left, key_stick_right take up to 4 key names each
-(for example: key_a = x, left shift). pad_a, pad_b, pad_z, pad_start, pad_l and pad_r take
-gamepad control names (a, b, x, y, start, leftshoulder, rightshoulder, leftstick,
-rightstick, lefttrigger, righttrigger). RecompLauncher shows the keyboard keys on the game's page.
+(for example: key_a = x, left shift). pad_a, pad_b, pad_z, pad_start, pad_l, pad_r,
+pad_c_up, pad_c_down, pad_c_left, pad_c_right, pad_d_up, pad_d_down, pad_d_left and
+pad_d_right take gamepad control names (a, b, x, y, start, leftshoulder, rightshoulder,
+leftstick, rightstick, lefttrigger, righttrigger, dpup, dpdown, dpleft, dpright).
+pad_stick (the N64 stick) and pad_c_stick (the C buttons) name a stick: auto (follow
+"sticks"), left, right or none. Mouse: mouse (on or off), mouse_sensitivity (1 to 100),
+mouse_invert_y (yes: mouse up looks down), mouse_left, mouse_middle, mouse_right (one N64
+button each: a, b, z, start, l, r, c_up, ..., d_right, or none).
+RecompLauncher shows the keyboard keys and the mouse settings on the game's page.
 
 Data folder
 -----------

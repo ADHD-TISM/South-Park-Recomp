@@ -71,7 +71,42 @@ namespace {
     std::mutex pads_mutex;
     // Settings-menu stick latches, one per gamepad (SDL instance id) and axis. Window thread.
     std::map<SDL_JoystickID, std::array<int, 4>> menu_latches;
-    std::atomic_bool sticks_n64{ false }; // sp::settings().sticks == "n64", for the input thread
+    // Trigger state per gamepad (left, right) for the CONTROLS page's wait. Window thread.
+    std::map<SDL_JoystickID, std::array<bool, 2>> trigger_held;
+
+    // Mouse play (window thread writes, game thread reads): captured = SDL relative mode is on.
+    std::atomic_bool mouse_captured{ false };
+    // Motion since the last read of port 1, x in the high and y in the low 32 bits, so one
+    // event's x and y always reach the same read.
+    std::atomic<uint64_t> mouse_motion{ 0 };
+    std::atomic<uint32_t> mouse_epoch{ 0 };         // counts captures and releases
+    std::atomic_uint mouse_buttons{ 0 };            // bit 0 left, 1 middle, 2 right
+    std::atomic_bool mouse_on{ true };
+    std::atomic_int mouse_speed{ 50 };
+    std::atomic_bool mouse_invert{ false };
+    std::atomic_bool invert_look_now{ false };      // sp::settings().invert_look, for the game thread
+
+    uint64_t pack_motion(int32_t x, int32_t y) {
+        return ((uint64_t)(uint32_t)x << 32) | (uint32_t)y;
+    }
+
+    void add_mouse_motion(int x, int y) {
+        uint64_t old = mouse_motion.load(std::memory_order_relaxed);
+        uint64_t next;
+        do {
+            next = pack_motion((int32_t)(old >> 32) + x, (int32_t)(uint32_t)old + y);
+        } while (!mouse_motion.compare_exchange_weak(old, next, std::memory_order_relaxed));
+    }
+
+    // Window thread: end the mouse capture (SDL relative mode) and drop held buttons.
+    void release_mouse() {
+        if (mouse_captured.exchange(false)) {
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+            mouse_epoch.fetch_add(1);
+        }
+        mouse_buttons.store(0);
+        mouse_motion.store(0);
+    }
     // Widescreen applies now: the setting is "expand" and the game is not on a 4:3 screen (below).
     std::atomic_bool wide_now{ false };
     std::atomic_int rumble_calls{ 0 }, rumble_on_calls{ 0 }; // the game's motor requests so far
@@ -194,10 +229,19 @@ namespace {
     ultramodern::renderer::GraphicsConfig make_graphics_config(bool fullscreen);
     bool fullscreen_now = false;
 
+    void build_bindings();
+    void apply_mouse_settings();
+    int resolve_key_name(const char* text);
+
     // Apply sp::settings() to the running game. Window thread.
     void apply_live_settings() {
         main_volume = sp::settings().volume / 100.0f;
-        sticks_n64.store(sp::settings().sticks == "n64", std::memory_order_relaxed);
+        {
+            // The game thread reads the bindings in get_input, under the same lock.
+            std::lock_guard pad_lock{ pads_mutex };
+            build_bindings();
+        }
+        apply_mouse_settings();
         fullscreen_now = sp::settings().fullscreen;
         ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
     }
@@ -247,9 +291,10 @@ namespace {
     }
 
     // SP_MENU_SCRIPT="ms:key;ms:key;..." (test aid): menu keys at times from the first call.
-    // Keys: toggle, up, down, left, right, ok, back.
+    // Keys: toggle, up, down, left, right, ok, back; also pad=NAME and key=NAME, a gamepad
+    // button or keyboard key (SDL names) for the CONTROLS page while it waits for one.
     void run_menu_script() {
-        struct Step { uint32_t ms; sp::menu::Key key; };
+        struct Step { uint32_t ms; sp::menu::Key key; std::string capture; };
         static const std::vector<Step> steps = [] {
             std::vector<Step> out;
             const char* env = std::getenv("SP_MENU_SCRIPT");
@@ -268,8 +313,11 @@ namespace {
                     };
                     for (const auto& entry : names) {
                         if (name == entry.first) {
-                            out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), entry.second });
+                            out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), entry.second, {} });
                         }
+                    }
+                    if (name.rfind("pad=", 0) == 0 || name.rfind("key=", 0) == 0) {
+                        out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), sp::menu::Key::Ok, name });
                     }
                 }
                 if (end == std::string::npos) {
@@ -282,8 +330,19 @@ namespace {
         static size_t next = 0;
         static const uint32_t start = SDL_GetTicks();
         while (next < steps.size() && SDL_GetTicks() - start >= steps[next].ms) {
-            fprintf(stderr, "[sp] menu script at %u ms: key %d\n", steps[next].ms, (int)steps[next].key);
-            menu_key(steps[next].key);
+            const Step& step = steps[next];
+            if (!step.capture.empty()) {
+                const std::string name = step.capture.substr(4);
+                sp::menu::Result result = step.capture[0] == 'p' ? sp::menu::capture_pad(name.c_str()) : sp::menu::capture_key(name.c_str());
+                fprintf(stderr, "[sp] menu script at %u ms: %s -> %d\n", step.ms, step.capture.c_str(), (int)result);
+                if (result == sp::menu::Result::Changed) {
+                    apply_live_settings();
+                }
+            }
+            else {
+                fprintf(stderr, "[sp] menu script at %u ms: key %d\n", step.ms, (int)step.key);
+                menu_key(step.key);
+            }
             next++;
         }
     }
@@ -369,6 +428,28 @@ namespace {
                 ultramodern::quit();
                 break;
             case SDL_KEYDOWN:
+                // The CONTROLS page waits for a control: the key goes there (Escape cancels).
+                if (int waiting = sp::menu::capturing(); waiting != 0) {
+                    if (event.key.repeat != 0) {
+                        break;
+                    }
+                    if (event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+                        sp::menu::capture_cancel();
+                    }
+                    else if (waiting == 2) {
+                        // Only a name that reads back as this same key can be saved (SDL names
+                        // RETURN2 "Return", which reads back as the main Return key).
+                        const SDL_Scancode pressed = event.key.keysym.scancode;
+                        const char* name = SDL_GetScancodeName(pressed);
+                        if (resolve_key_name(name) != (int)pressed) {
+                            name = "";
+                        }
+                        if (sp::menu::capture_key(name) == sp::menu::Result::Changed) {
+                            apply_live_settings();
+                        }
+                    }
+                    break;
+                }
                 // F11 or Alt+Enter: toggle fullscreen.
                 if (event.key.repeat == 0 && (event.key.keysym.scancode == SDL_SCANCODE_F11 ||
                         (event.key.keysym.scancode == SDL_SCANCODE_RETURN && (event.key.keysym.mod & KMOD_ALT)))) {
@@ -377,6 +458,8 @@ namespace {
                     ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
                 }
                 else if (event.key.repeat == 0 && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
+                    // Escape lets the mouse go and opens (or closes) the settings menu.
+                    release_mouse();
                     menu_key(sp::menu::Key::Toggle);
                 }
                 else if (sp::menu::is_open()) {
@@ -400,6 +483,19 @@ namespace {
                 }
                 break;
             case SDL_CONTROLLERBUTTONDOWN:
+                // The CONTROLS page waits for a gamepad button (Back or Guide cancels).
+                if (int waiting = sp::menu::capturing(); waiting != 0) {
+                    if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK || event.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
+                        sp::menu::capture_cancel();
+                    }
+                    else if (waiting == 1) {
+                        const char* name = SDL_GameControllerGetStringForButton((SDL_GameControllerButton)event.cbutton.button);
+                        if (name != nullptr && sp::menu::capture_pad(name) == sp::menu::Result::Changed) {
+                            apply_live_settings();
+                        }
+                    }
+                    break;
+                }
                 // Back (Select) or Guide opens and closes the settings menu.
                 if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK || event.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
                     menu_key(sp::menu::Key::Toggle);
@@ -417,6 +513,22 @@ namespace {
                 }
                 break;
             case SDL_CONTROLLERAXISMOTION:
+                // A trigger pulled while the CONTROLS page waits for a gamepad button. Only a
+                // fresh pull counts (pressed past 20000 from below 8000), so a trigger already
+                // held when the wait began does not answer it.
+                if (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+                    bool& held = trigger_held[event.caxis.which][event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT];
+                    const bool was_held = held;
+                    if (event.caxis.value > 20000) held = true;
+                    else if (event.caxis.value < 8000) held = false;
+                    if (sp::menu::capturing() == 1 && held && !was_held) {
+                        const char* name = event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? "lefttrigger" : "righttrigger";
+                        if (sp::menu::capture_pad(name) == sp::menu::Result::Changed) {
+                            apply_live_settings();
+                        }
+                    }
+                    break;
+                }
                 // Either stick moves the settings menu: one step per push.
                 if (event.caxis.axis <= SDL_CONTROLLER_AXIS_RIGHTY) {
                     // One latch per gamepad and axis, so a second pad's push is not hidden by the first.
@@ -432,6 +544,43 @@ namespace {
                     }
                 }
                 break;
+            case SDL_MOUSEBUTTONDOWN:
+                if (event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT) {
+                    const unsigned bit = 1u << (event.button.button - SDL_BUTTON_LEFT);
+                    if (mouse_captured.load()) {
+                        mouse_buttons.fetch_or(bit);
+                    }
+                    else if (mouse_on.load() && !sp::menu::is_open() && window != nullptr &&
+                             (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {
+                        // This click captures the mouse; it does not reach the game.
+                        if (SDL_SetRelativeMouseMode(SDL_TRUE) == 0) {
+                            mouse_motion.store(0);
+                            mouse_buttons.store(0);
+                            mouse_epoch.fetch_add(1);
+                            mouse_captured.store(true);
+                        }
+                        else {
+                            fprintf(stderr, "[sp] mouse capture failed: %s\n", SDL_GetError());
+                        }
+                    }
+                }
+                break;
+            case SDL_MOUSEBUTTONUP:
+                if (event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT) {
+                    mouse_buttons.fetch_and(~(1u << (event.button.button - SDL_BUTTON_LEFT)));
+                }
+                break;
+            case SDL_MOUSEMOTION:
+                if (mouse_captured.load(std::memory_order_relaxed)) {
+                    add_mouse_motion(event.motion.xrel, event.motion.yrel);
+                }
+                break;
+            case SDL_WINDOWEVENT:
+                if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                    // Alt+Tab and the like: let the mouse go; a click captures it again.
+                    release_mouse();
+                }
+                break;
             case SDL_CONTROLLERDEVICEADDED: {
                 std::lock_guard pad_lock{ pads_mutex };
                 for (auto& pad : pads) {
@@ -445,6 +594,7 @@ namespace {
             }
             case SDL_CONTROLLERDEVICEREMOVED: {
                 menu_latches.erase(event.cdevice.which);
+                trigger_held.erase(event.cdevice.which);
                 std::lock_guard pad_lock{ pads_mutex };
                 for (auto& pad : pads) {
                     if (pad != nullptr &&
@@ -458,6 +608,10 @@ namespace {
             default:
                 break;
             }
+        }
+        // The settings menu (opened by a gamepad too) and mouse = off let the mouse go.
+        if (mouse_captured.load(std::memory_order_relaxed) && (sp::menu::is_open() || !mouse_on.load(std::memory_order_relaxed))) {
+            release_mouse();
         }
     }
 
@@ -853,21 +1007,23 @@ namespace {
         std::fflush(out);
     }
 
-    // Controls from the settings (sp::Settings::bindings), turned into SDL codes once at start.
-    // Order: the 14 buttons, then the 4 stick directions. The first 6 buttons (A, B, Z, Start,
-    // L, R) can also be bound on the gamepad.
+    // Controls from the settings (sp::Settings::bindings), turned into SDL codes at start and
+    // again when the settings menu changes them (build_bindings, under pads_mutex: the game
+    // thread reads them in get_input). Order: the 14 buttons, then the 4 stick directions
+    // (keyboard only). All 14 buttons can be bound on the gamepad and to mouse buttons.
     enum { BindStickUp = 14, BindStickDown, BindStickLeft, BindStickRight, BindCount };
     constexpr int bind_button_count = 14;
     const uint16_t bind_buttons[bind_button_count] = {
         BTN_A, BTN_B, BTN_Z, BTN_START, BTN_L, BTN_R, BTN_CU, BTN_CD, BTN_CL, BTN_CR, BTN_DU, BTN_DD, BTN_DL, BTN_DR,
     };
-    const char* const bind_names[BindCount] = {
-        "a", "b", "z", "start", "l", "r", "c_up", "c_down", "c_left", "c_right",
-        "d_up", "d_down", "d_left", "d_right", "stick_up", "stick_down", "stick_left", "stick_right",
-    };
+    const char* const* const bind_names = sp::action_names;
     struct PadBind { bool is_axis; int code; };
     std::vector<SDL_Scancode> key_binds[BindCount];
-    std::vector<PadBind> pad_binds[6];
+    std::vector<PadBind> pad_binds[bind_button_count];
+    // Stick roles (sp::resolved_pad_stick / _c_stick): 0 none, 1 left, 2 right.
+    int pad_aim_stick = 2, pad_c_stick = 1;
+    // Mouse buttons (left, middle, right): index into bind_buttons, or -1.
+    int mouse_actions[3] = { 2, 0, 5 };
 
     std::vector<std::string> split_names(const std::string& text) {
         std::vector<std::string> out;
@@ -888,19 +1044,36 @@ namespace {
         return out;
     }
 
-    // Build key_binds and pad_binds. A name SDL does not know is reported and left out.
+    // A key name from settings.cfg to its scancode (0 = unknown), with the names RecompLauncher
+    // writes that SDL calls something else.
+    int resolve_key_name(const char* text) {
+        std::string name = text != nullptr ? text : "";
+        std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        if (name == "shift") name = "left shift";
+        else if (name == "ctrl") name = "left ctrl";
+        else if (name == "alt") name = "left alt";
+        else if (name == "enter") name = "return";
+        return name.empty() ? 0 : (int)SDL_GetScancodeFromName(name.c_str());
+    }
+
+    // Mouse settings and invert_look for the game thread (atomics: the menu changes them on the
+    // window thread).
+    void apply_mouse_settings() {
+        invert_look_now.store(sp::settings().invert_look, std::memory_order_relaxed);
+        mouse_on.store(sp::settings().mouse, std::memory_order_relaxed);
+        mouse_speed.store(sp::settings().mouse_sensitivity, std::memory_order_relaxed);
+        mouse_invert.store(sp::settings().mouse_invert_y, std::memory_order_relaxed);
+    }
+
+    // Build key_binds, pad_binds, the stick roles and the mouse buttons. A name SDL does not
+    // know is reported and left out. Call with pads_mutex held once the game runs.
     void build_bindings() {
         const auto& table = sp::settings().bindings;
         for (int i = 0; i < BindCount; i++) {
             key_binds[i].clear();
             auto it = table.find(std::string("key_") + bind_names[i]);
-            for (std::string name : split_names(it != table.end() ? it->second : std::string())) {
-                // Names RecompLauncher writes that SDL calls something else.
-                if (name == "shift") name = "left shift";
-                else if (name == "ctrl") name = "left ctrl";
-                else if (name == "alt") name = "left alt";
-                else if (name == "enter") name = "return";
-                SDL_Scancode code = SDL_GetScancodeFromName(name.c_str());
+            for (const std::string& name : split_names(it != table.end() ? it->second : std::string())) {
+                SDL_Scancode code = (SDL_Scancode)resolve_key_name(name.c_str());
                 if (code == SDL_SCANCODE_ESCAPE || code == SDL_SCANCODE_F11) {
                     fprintf(stderr, "[sp] key_%s: \"%s\" is used by the port (settings menu, fullscreen) and cannot be bound\n", bind_names[i], name.c_str());
                 }
@@ -915,7 +1088,7 @@ namespace {
                 fprintf(stderr, "[sp] key_%s has no usable key, so it does nothing on the keyboard (',' and '#' cannot be bound)\n", bind_names[i]);
             }
         }
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < bind_button_count; i++) {
             pad_binds[i].clear();
             auto it = table.find(std::string("pad_") + bind_names[i]);
             for (const std::string& name : split_names(it != table.end() ? it->second : std::string())) {
@@ -932,6 +1105,19 @@ namespace {
                 }
                 else {
                     fprintf(stderr, "[sp] pad_%s: unknown gamepad control \"%s\"\n", bind_names[i], name.c_str());
+                }
+            }
+        }
+        auto stick_code = [](const std::string& role) { return role == "left" ? 1 : role == "right" ? 2 : 0; };
+        pad_aim_stick = stick_code(sp::resolved_pad_stick(sp::settings()));
+        pad_c_stick = stick_code(sp::resolved_pad_c_stick(sp::settings()));
+        const char* const mouse_keys[3] = { "mouse_left", "mouse_middle", "mouse_right" };
+        for (int m = 0; m < 3; m++) {
+            mouse_actions[m] = -1;
+            auto it = table.find(mouse_keys[m]);
+            for (int i = 0; it != table.end() && i < bind_button_count; i++) {
+                if (it->second == bind_names[i]) {
+                    mouse_actions[m] = i;
                 }
             }
         }
@@ -1104,47 +1290,64 @@ namespace {
             if (key_down(BindStickDown)) fy -= 1.0f;
         }
 
+        // The game's menus (word 0x800CC4C0 is not 0, see invert_look below) keep fixed
+        // gamepad buttons whatever the mapping: A, B, Start, the D-pad and either stick.
+        uint32_t in_menu = 0;
+        if (sp::rdram_base != nullptr) {
+            in_menu = std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + 0x000CC4C0)).load(std::memory_order_relaxed);
+        }
+
         if (controller != nullptr) {
             auto btn = [controller](SDL_GameControllerButton which) { return SDL_GameControllerGetButton(controller, which) != 0; };
             auto axis = [controller](SDL_GameControllerAxis which) { return SDL_GameControllerGetAxis(controller, which) / 32767.0f; };
-            // A, B, Z, Start, L and R follow the pad_* settings.
-            for (int i = 0; i < 6; i++) {
+            // In a menu the fixed buttons below take A, B, Start and the D-pad; the mapping
+            // still applies to the other controls.
+            auto fixed_in_menu = [](const PadBind& bind) {
+                if (bind.is_axis) return false;
+                switch (bind.code) {
+                case SDL_CONTROLLER_BUTTON_A: case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_START:
+                case SDL_CONTROLLER_BUTTON_DPAD_UP: case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+                case SDL_CONTROLLER_BUTTON_DPAD_LEFT: case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+                    return true;
+                default:
+                    return false;
+                }
+            };
+            // All 14 N64 buttons follow the pad_* settings.
+            for (int i = 0; i < bind_button_count; i++) {
                 for (const PadBind& bind : pad_binds[i]) {
+                    if (in_menu != 0 && fixed_in_menu(bind)) {
+                        continue;
+                    }
                     if (bind.is_axis ? axis((SDL_GameControllerAxis)bind.code) > 0.3f : btn((SDL_GameControllerButton)bind.code)) {
                         b |= bind_buttons[i];
                     }
                 }
             }
-            if (btn(SDL_CONTROLLER_BUTTON_DPAD_UP)) b |= BTN_DU;
-            if (btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) b |= BTN_DD;
-            if (btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) b |= BTN_DL;
-            if (btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) b |= BTN_DR;
             // The game moves with the C buttons and aims with the analog stick (Turok style).
-            // On a twin-stick pad that means: left stick = C buttons, right stick = analog.
-            // SP_STICKS=n64 gives the plain layout (left stick = analog, right stick = C).
-            const bool plain_layout = sticks_n64.load(std::memory_order_relaxed);
+            // Which pad stick does which: pad_stick and pad_c_stick (auto follows `sticks`:
+            // twin = left stick C buttons, right stick analog; n64 = the other way round).
             float lx = axis(SDL_CONTROLLER_AXIS_LEFTX), ly = axis(SDL_CONTROLLER_AXIS_LEFTY);
             float rx = axis(SDL_CONTROLLER_AXIS_RIGHTX), ry = axis(SDL_CONTROLLER_AXIS_RIGHTY);
-            float cx = plain_layout ? rx : lx, cy = plain_layout ? ry : ly;
-            float ax = plain_layout ? lx : rx, ay = plain_layout ? ly : ry;
-            // Menus read the analog stick only. In a menu (word 0x800CC4C0 is not 0, see
-            // invert_look below) either stick and the D-pad move the cursor, so the twin
-            // layout's left stick works there too. Gameplay keeps the layout above.
-            uint32_t in_menu = 0;
-            if (sp::rdram_base != nullptr) {
-                std::memcpy(&in_menu, sp::rdram_base + 0x000CC4C0, sizeof(in_menu));
-            }
+            float cx = pad_c_stick == 1 ? lx : pad_c_stick == 2 ? rx : 0.0f;
+            float cy = pad_c_stick == 1 ? ly : pad_c_stick == 2 ? ry : 0.0f;
+            float ax = pad_aim_stick == 1 ? lx : pad_aim_stick == 2 ? rx : 0.0f;
+            float ay = pad_aim_stick == 1 ? ly : pad_aim_stick == 2 ? ry : 0.0f;
             if (in_menu != 0) {
-                if (cx * cx + cy * cy > ax * ax + ay * ay) {
-                    ax = cx;
-                    ay = cy;
+                // Menus read the analog stick only: either stick and the D-pad move the cursor.
+                ax = lx;
+                ay = ly;
+                if (rx * rx + ry * ry > ax * ax + ay * ay) {
+                    ax = rx;
+                    ay = ry;
                 }
-                if (btn(SDL_CONTROLLER_BUTTON_DPAD_UP)) ay = -1.0f;
-                if (btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) ay = 1.0f;
-                if (btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) ax = -1.0f;
-                if (btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) ax = 1.0f;
-                // B on the pad also backs out of a menu.
+                if (btn(SDL_CONTROLLER_BUTTON_DPAD_UP)) { ay = -1.0f; b |= BTN_DU; }
+                if (btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) { ay = 1.0f; b |= BTN_DD; }
+                if (btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) { ax = -1.0f; b |= BTN_DL; }
+                if (btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) { ax = 1.0f; b |= BTN_DR; }
+                if (btn(SDL_CONTROLLER_BUTTON_A)) b |= BTN_A;
                 if (btn(SDL_CONTROLLER_BUTTON_B)) b |= BTN_B;
+                if (btn(SDL_CONTROLLER_BUTTON_START)) b |= BTN_START;
             }
             else {
                 if (cy < -0.5f) b |= BTN_CU;
@@ -1251,11 +1454,51 @@ namespace {
         // invert_look: flip the aim stick's up and down, in gameplay only. The stick also
         // moves menu cursors, so menus must stay as they are. The game keeps a "menu is
         // open" word at 0x800CC4C0: 0 in gameplay, 1 in every menu and on the pause screen.
-        if (sp::settings().invert_look && sp::rdram_base != nullptr) {
-            uint32_t menu_open;
-            std::memcpy(&menu_open, sp::rdram_base + 0x000CC4C0, sizeof(menu_open));
-            if (menu_open == 0) {
-                fy = -fy;
+        // (invert_look_now: the setting, published by the window thread.)
+        if (invert_look_now.load(std::memory_order_relaxed) && sp::rdram_base != nullptr && in_menu == 0) {
+            fy = -fy;
+        }
+
+        // Mouse (port 1, while captured): motion is the N64 stick, buttons are N64 buttons
+        // (mouse_left / _middle / _right). Gameplay only: in the game's menus the stick moves
+        // the cursor, which a mouse would throw around. Added after invert_look, which has its
+        // own mouse switch (mouse_invert_y; default: mouse up looks up).
+        if (controller_num == 0) {
+            const uint64_t motion = mouse_motion.exchange(0, std::memory_order_relaxed);
+            const int dx = (int32_t)(motion >> 32), dy = (int32_t)(uint32_t)motion;
+            static float last_mx = 0.0f, last_my = 0.0f;
+            static uint32_t last_epoch = 0;
+            if (const uint32_t epoch = mouse_epoch.load(std::memory_order_relaxed); epoch != last_epoch) {
+                last_epoch = epoch;    // a new capture starts without the old filter value
+                last_mx = last_my = 0.0f;
+            }
+            if (mouse_captured.load(std::memory_order_relaxed) && in_menu == 0) {
+                // Stick deflection per read (about 59 reads per second): sensitivity 50 turns
+                // 8 pixels per read (a brisk move) into 0.6. Averaged with the previous read, as
+                // reads and window events are not in step; a small push gets past the game's
+                // dead zone.
+                const float k = mouse_speed.load(std::memory_order_relaxed) * 0.0015f;
+                auto deflect = [k](int d) {
+                    if (d == 0) return 0.0f;
+                    float v = d * k;
+                    return v > 0 ? std::min(1.0f, v + 0.08f) : std::max(-1.0f, v - 0.08f);
+                };
+                const float mx = deflect(dx);
+                // Original stick: up looks down. Mouse up (dy < 0) looks up by default.
+                const float my = deflect(dy) * (mouse_invert.load(std::memory_order_relaxed) ? -1.0f : 1.0f);
+                fx = std::clamp(fx + (mx + last_mx) * 0.5f, -1.0f, 1.0f);
+                fy = std::clamp(fy + (my + last_my) * 0.5f, -1.0f, 1.0f);
+                last_mx = mx;
+                last_my = my;
+                const unsigned held = mouse_buttons.load(std::memory_order_relaxed);
+                for (int m = 0; m < 3; m++) {
+                    if ((held & (1u << m)) && mouse_actions[m] >= 0) {
+                        b |= bind_buttons[mouse_actions[m]];
+                    }
+                }
+            }
+            else {
+                last_mx = last_my = 0.0f;
             }
         }
 
@@ -1634,8 +1877,9 @@ int main(int argc, char** argv) {
         }
         fprintf(stderr, "[sp] gpu setting: %s\n", sp::settings().gpu.c_str());
         main_volume = sp::settings().volume / 100.0f;
-        sticks_n64.store(sp::settings().sticks == "n64");
         build_bindings();
+        apply_mouse_settings();
+        sp::menu::set_key_resolver(resolve_key_name);
     }
 
     recomp::GameEntry game{};

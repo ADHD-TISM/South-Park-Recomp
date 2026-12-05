@@ -78,7 +78,18 @@ namespace {
         "\n"
         "# Graphics card: auto (the graphics API chooses), nvidia, amd, intel, or part of\n"
         "# the card's name (for example: gtx 1080). The log names the card in use.\n"
-        "gpu = auto\n";
+        "gpu = auto\n"
+        "\n"
+        "# Gamepad stick roles: which stick is the N64 stick (aim) and which presses the C buttons\n"
+        "# (move): auto (follow \"sticks\"), left, right or none.\n"
+        "pad_stick = auto\n"
+        "pad_c_stick = auto\n"
+        "\n"
+        "# Mouse: on (a click in the window captures the mouse; it then aims like the N64 stick;\n"
+        "# Escape lets it go) or off. Sensitivity 1 to 100. mouse_invert_y = yes: mouse up looks down.\n"
+        "mouse = on\n"
+        "mouse_sensitivity = 50\n"
+        "mouse_invert_y = no\n";
 }
 
 sp::Settings& sp::settings() {
@@ -95,8 +106,32 @@ const std::vector<std::pair<std::string, std::string>>& sp::binding_defaults() {
         { "key_stick_left", "left, a" }, { "key_stick_right", "right, d" },
         { "pad_a", "a" }, { "pad_b", "x" }, { "pad_z", "lefttrigger, righttrigger" },
         { "pad_start", "start" }, { "pad_l", "leftshoulder" }, { "pad_r", "rightshoulder" },
+        { "pad_c_up", "" }, { "pad_c_down", "" }, { "pad_c_left", "" }, { "pad_c_right", "" },
+        { "pad_d_up", "dpup" }, { "pad_d_down", "dpdown" }, { "pad_d_left", "dpleft" }, { "pad_d_right", "dpright" },
+        { "mouse_left", "z" }, { "mouse_right", "r" }, { "mouse_middle", "a" },
     };
     return table;
+}
+
+const char* const sp::action_names[18] = {
+    "a", "b", "z", "start", "l", "r", "c_up", "c_down", "c_left", "c_right",
+    "d_up", "d_down", "d_left", "d_right", "stick_up", "stick_down", "stick_left", "stick_right",
+};
+
+std::string sp::resolved_pad_stick(const Settings& s) {
+    if (s.pad_stick != "auto") {
+        return s.pad_stick;
+    }
+    return s.sticks == "n64" ? "left" : "right";
+}
+
+std::string sp::resolved_pad_c_stick(const Settings& s) {
+    std::string c = s.pad_c_stick;
+    if (c == "auto") {
+        c = s.sticks == "n64" ? "right" : "left";
+    }
+    // One stick does one thing: a stick named for both is the N64 stick only.
+    return c != "none" && c == resolved_pad_stick(s) ? std::string("none") : c;
 }
 
 bool sp::apply_setting(const std::string& assignment, std::string& error) {
@@ -192,6 +227,43 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         }
         current.gpu = value;
     }
+    else if (key == "pad_stick" || key == "pad_c_stick") {
+        if (!one_of(value, { "auto", "left", "right", "none" })) {
+            return bad_value();
+        }
+        (key == "pad_stick" ? current.pad_stick : current.pad_c_stick) = value;
+    }
+    else if (key == "mouse") {
+        if (!one_of(value, { "off", "on", "no", "yes", "0", "1" })) {
+            return bad_value();
+        }
+        current.mouse = one_of(value, { "on", "yes", "1" });
+    }
+    else if (key == "mouse_sensitivity") {
+        char* end = nullptr;
+        long number = std::strtol(value.c_str(), &end, 10);
+        if (end == value.c_str() || *end != 0 || number < 1 || number > 100) {
+            return bad_value();
+        }
+        current.mouse_sensitivity = (int)number;
+    }
+    else if (key == "mouse_invert_y") {
+        if (!one_of(value, { "yes", "no", "true", "false", "1", "0" })) {
+            return bad_value();
+        }
+        current.mouse_invert_y = one_of(value, { "yes", "true", "1" });
+    }
+    else if (key.rfind("mouse_", 0) == 0 && current.bindings.count(key) != 0) {
+        // One N64 action per mouse button.
+        bool known = value == "none";
+        for (int i = 0; i < 14 && !known; i++) {
+            known = value == action_names[i];
+        }
+        if (!known) {
+            return bad_value();
+        }
+        current.bindings[key] = value;
+    }
     else if (current.bindings.count(key) != 0) {
         current.bindings[key] = value; // names are checked by main.cpp, which knows SDL
     }
@@ -212,8 +284,11 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
         out << "\n# Controls. Up to 4 names per line, separated by commas.\n"
                "# key_*: keyboard keys by name (a, 1, space, return, up, left shift, f5, ...).\n"
                "# pad_*: gamepad controls (a, b, x, y, start, leftshoulder, rightshoulder,\n"
-               "#        leftstick, rightstick, lefttrigger, righttrigger).\n"
-               "# The gamepad sticks follow \"sticks\"; its D-pad is the N64 D-pad.\n";
+               "#        leftstick, rightstick, lefttrigger, righttrigger, dpup, dpdown, dpleft, dpright).\n"
+               "#        Back and Guide open the settings menu. The game's own menus always use\n"
+               "#        A, B, Start, the D-pad and the sticks, whatever is set here.\n"
+               "# mouse_*: one N64 button per mouse button (a, b, z, start, l, r, c_up, c_down,\n"
+               "#        c_left, c_right, d_up, d_down, d_left, d_right, or none).\n";
         for (const auto& entry : binding_defaults()) {
             out << entry.first << " = " << entry.second << "\n";
         }
@@ -252,6 +327,11 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         if (key == "gpu") return current.gpu;
         if (key == "start") return current.start;
         if (key == "fps_counter") return current.fps_counter ? "on" : "off";
+        if (key == "pad_stick") return current.pad_stick;
+        if (key == "pad_c_stick") return current.pad_c_stick;
+        if (key == "mouse") return current.mouse ? "on" : "off";
+        if (key == "mouse_sensitivity") return std::to_string(current.mouse_sensitivity);
+        if (key == "mouse_invert_y") return current.mouse_invert_y ? "yes" : "no";
         if (auto it = current.bindings.find(key); it != current.bindings.end()) return it->second;
         return {};
     };

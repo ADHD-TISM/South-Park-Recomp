@@ -16,6 +16,17 @@ namespace sp {
         // Window thread. Changed: a setting in sp::settings() changed and must be applied.
         Result press(Key key);
         bool is_open();
+
+        // The CONTROLS page waits for a control to assign: 0 no, 1 a gamepad button,
+        // 2 a keyboard key. While it waits, main.cpp passes the next press here (names as
+        // SDL gives them) instead of moving the menu. Escape, Back or Guide cancels.
+        int capturing();
+        Result capture_pad(const char* sdl_name);
+        Result capture_key(const char* sdl_name);
+        void capture_cancel();
+        // Turns a key name as settings.cfg holds it into a key code (0 = unknown), with the
+        // aliases the game accepts, so the page compares keys, not spellings. Set by main.cpp.
+        void set_key_resolver(int (*resolve)(const char* name));
         // F11 and Alt+Enter: change the fullscreen setting under the menu's lock.
         void set_fullscreen(bool fullscreen);
         // GetTickCount() time of the last frame the menu was put into a display list; 0 = never.
