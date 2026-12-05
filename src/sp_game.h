@@ -50,6 +50,20 @@ namespace sp {
 
     // Put a thread context in FR=1 FPU mode (sp_os.cpp).
     void enable_fr_mode(uint8_t* rdram, recomp_context* ctx);
+
+    // The game's CONTROL TYPE (Options): 0 TO-ROCK (stick looks and turns, C buttons move and
+    // sidestep; the default), 1 BROWN-EYE (stick moves and turns, C up / C down look down / up).
+    // Byte 0x800CD240 for player 1, found by RAM dumps while toggling it. Where players 2 to 4
+    // keep theirs is not known (0x800CD241 is the index of the controller that pressed A or
+    // Start, not a layout), so they count as TO-ROCK. The game thread writes the byte with a
+    // plain store; a one-byte read cannot tear, so it is read relaxed without a lock.
+    inline int control_type(int port) {
+        if (rdram_base == nullptr || port != 0) {
+            return 0;
+        }
+        const uint8_t value = std::atomic_ref<uint8_t>(rdram_base[0x000CD240u ^ 3]).load(std::memory_order_relaxed);
+        return value == 1 ? 1 : 0;
+    }
 }
 
 #endif

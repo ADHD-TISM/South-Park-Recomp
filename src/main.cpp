@@ -1477,10 +1477,16 @@ namespace {
         // invert_look: flip the aim stick's up and down, in gameplay only. The stick also
         // moves menu cursors, so menus must stay as they are. The game keeps a "menu is
         // open" word at 0x800CC4C0: 0 in gameplay, 1 in every menu and on the pause screen.
-        // (invert_look_now: the setting, published by the window thread.)
-        if (invert_look_now.load(std::memory_order_relaxed) && sp::rdram_base != nullptr && in_menu == 0) {
+        // (invert_look_now: the setting, published by the window thread.) The game's CONTROL
+        // TYPE decides what looks: TO-ROCK looks with the stick, so its up and down flip;
+        // BROWN-EYE moves with the stick and looks with C up (down) and C down (up), so those
+        // two swap instead (below the mouse, so mouse buttons bound to them swap as well).
+        const int layout = sp::control_type(controller_num);
+        const bool invert_now = invert_look_now.load(std::memory_order_relaxed) && sp::rdram_base != nullptr && in_menu == 0;
+        if (invert_now && layout == 0) {
             fy = -fy;
         }
+        uint16_t mouse_look_bits = 0;   // BROWN-EYE mouse look presses: they have their own invert switch
 
         // Mouse (port 1, while captured): motion is the N64 stick, buttons are N64 buttons
         // (mouse_left / _middle / _right). Gameplay only: in the game's menus the stick moves
@@ -1490,6 +1496,7 @@ namespace {
             // The epoch read before and after: a release or capture in between makes this read
             // straddle two sessions, so its motion is dropped and the filter starts again.
             static float last_mx = 0.0f, last_my = 0.0f;
+            static float look_backlog = 0.0f;   // BROWN-EYE mouse look not yet pressed
             static uint32_t last_epoch = 0;
             const uint32_t epoch_before = mouse_epoch.load(std::memory_order_acquire);
             const bool captured = mouse_captured.load(std::memory_order_acquire);
@@ -1498,6 +1505,7 @@ namespace {
             if (epoch_before != last_epoch || epoch_after != epoch_before) {
                 last_epoch = epoch_after;
                 last_mx = last_my = 0.0f;
+                look_backlog = 0.0f;
                 if (epoch_after != epoch_before) {
                     motion = 0;
                 }
@@ -1518,7 +1526,26 @@ namespace {
                 // Original stick: up looks down. Mouse up (dy < 0) looks up by default.
                 const float my = deflect(dy) * (mouse_invert.load(std::memory_order_relaxed) ? -1.0f : 1.0f);
                 fx = std::clamp(fx + (mx + last_mx) * 0.5f, -1.0f, 1.0f);
-                fy = std::clamp(fy + (my + last_my) * 0.5f, -1.0f, 1.0f);
+                const float look = (my + last_my) * 0.5f;   // > 0: look down
+                if (layout == 0) {
+                    fy = std::clamp(fy + look, -1.0f, 1.0f);
+                    look_backlog = 0.0f;
+                }
+                else {
+                    // BROWN-EYE: the stick walks, so mouse up and down press the look buttons
+                    // (C up looks down, C down looks up). Motion adds up across reads, so a slow
+                    // move still looks; each press uses up one step of it.
+                    constexpr float step = 0.25f;
+                    look_backlog = std::clamp(look_backlog + my, -4.0f * step, 4.0f * step);
+                    if (look_backlog >= step) {
+                        mouse_look_bits = BTN_CU;
+                        look_backlog -= step;
+                    }
+                    else if (look_backlog <= -step) {
+                        mouse_look_bits = BTN_CD;
+                        look_backlog += step;
+                    }
+                }
                 last_mx = mx;
                 last_my = my;
                 const unsigned held = mouse_buttons.load(std::memory_order_relaxed);
@@ -1530,8 +1557,14 @@ namespace {
             }
             else {
                 last_mx = last_my = 0.0f;
+                look_backlog = 0.0f;
             }
         }
+        if (invert_now && layout == 1) {
+            const uint16_t up = b & BTN_CU, down = b & BTN_CD;
+            b = (uint16_t)((b & ~(BTN_CU | BTN_CD)) | (up ? BTN_CD : 0) | (down ? BTN_CU : 0));
+        }
+        b |= mouse_look_bits;
 
         // SP_CHEATS=hex (test aid): unlock cheats without the Enter Cheat dial. The game keeps
         // the unlocked cheat bits in the word at 0x800CD224 (table at 0x800BD958; 1FF = master).

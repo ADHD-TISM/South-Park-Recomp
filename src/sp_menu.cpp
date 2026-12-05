@@ -128,10 +128,43 @@ namespace {
     std::string notice;      // shown on the help line until the cursor moves
     int (*key_resolver)(const char*) = nullptr;
 
-    const char* const action_labels[18] = {
-        "N64 A", "N64 B", "Z", "Start", "L", "R", "C up", "C down", "C left", "C right",
-        "D-pad up", "D-pad down", "D-pad left", "D-pad right", "Stick up", "Stick down", "Stick left", "Stick right",
-    };
+    // What each N64 button (index into sp::action_names) does in the game, from the manual's
+    // control diagrams (pages 9 and 10), for player 1's CONTROL TYPE (sp::control_type):
+    // A next kid/gadget, B previous, Z fire, R jump, L unused, D-pad primary/secondary fire and
+    // the sniper chicken's zoom. TO-ROCK: C up/down move, C left/right sidestep, stick looks and
+    // turns. BROWN-EYE: C up/down look down/up, C left/right sidestep, stick moves and turns.
+    // invert_look swaps the look directions the way get_input (main.cpp) does.
+    std::string action_label(int action) {
+        const int layout = sp::control_type(0);
+        const bool invert = sp::settings().invert_look;
+        switch (action) {
+        case 0: return "Next kid/gadget";
+        case 1: return "Previous kid/gadget";
+        case 2: return "Fire";
+        case 3: return "Pause";
+        case 4: return "Not used (L)";
+        case 5: return "Jump";
+        case 6: return layout == 0 ? "Move forward" : invert ? "Look up" : "Look down";
+        case 7: return layout == 0 ? "Move back" : invert ? "Look down" : "Look up";
+        case 8: return "Sidestep left";
+        case 9: return "Sidestep right";
+        case 10: return "Fire mode / zoom (up)";
+        case 11: return "Fire mode / zoom (down)";
+        case 12: return "Fire mode / zoom (left)";
+        case 13: return "Fire mode / zoom (right)";
+        // The N64 stick: original TO-ROCK looks down when pushed up.
+        case 14: return layout == 0 ? (invert ? "Look up" : "Look down") : "Move forward";
+        case 15: return layout == 0 ? (invert ? "Look down" : "Look up") : "Move back";
+        case 16: return "Turn left";
+        case 17: return "Turn right";
+        default: return "Nothing";
+        }
+    }
+
+    // The game's CONTROL TYPE by its Options name.
+    const char* layout_name() {
+        return sp::control_type(0) == 0 ? "TO-ROCK" : "BROWN-EYE";
+    }
 
     // Gamepad picture items. source: the SDL control name, "@left" / "@right" for the sticks,
     // "" for a fixed control that is shown but cannot be changed. (sx, sy): the control's centre
@@ -269,12 +302,20 @@ namespace {
             return "Settings menu";
         }
         if (item.source[0] == '@') {
+            // The N64 stick and the C buttons do different things in the two layouts.
             std::string role = role_of(item.source + 1);
-            return role == "aim" ? "Aim (N64 stick)" : role == "c" ? "Move (C buttons)" : "Nothing";
+            const bool to_rock = sp::control_type(0) == 0;
+            if (role == "aim") return to_rock ? "Look, turn" : "Move, turn";
+            if (role == "c") return to_rock ? "Move, sidestep" : "Look, sidestep";
+            return "Nothing";
         }
         std::string out;
         for (int action : actions_of(item.source)) {
-            out += (out.empty() ? "" : " + ") + std::string(action_labels[action]);
+            // The D-pad's actions do not fit beside "D-pad right" in full: the keyboard view
+            // has the long form (fire mode / zoom, with the direction).
+            std::string label = action_label(action);
+            if (action >= 10 && action <= 13) label = "Fire mode";
+            out += (out.empty() ? "" : " + ") + label;
         }
         return out.empty() ? "Nothing" : out;
     }
@@ -328,7 +369,7 @@ namespace {
 
     std::string action_name_text(const std::string& action) {
         for (int i = 0; i < 14; i++) {
-            if (action == sp::action_names[i]) return action_labels[i];
+            if (action == sp::action_names[i]) return action_label(i);
         }
         return "Nothing";
     }
@@ -911,7 +952,7 @@ sp::menu::Result sp::menu::capture_key(const char* sdl_name) {
             note_change(key.c_str());
         }
     }
-    notice = std::string(action_labels[item]) + ": " + pretty_keys(name);
+    notice = action_label(item) + ": " + pretty_keys(name);
     return Result::Changed;
 }
 
@@ -1190,6 +1231,9 @@ namespace {
         w.text_mode();
         paint(w, look::title);
         text("Controls", -1, 0, left + 14, top + 8);
+        // The actions shown follow the game's own CONTROL TYPE (its Options screen).
+        paint(w, look::faint);
+        text(std::string("Game layout: ") + layout_name(), -1, 1, left + 76, top + 9);
         {
             const float sy0 = top + 6, sy1 = top + 22, sx0 = 262, smid = 322, sx1 = right - 12;
             w.fill_mode();
@@ -1272,7 +1316,12 @@ namespace {
                 help = std::string("Press a gamepad button to swap with ") + pad_items[item].name + "   (Back: cancel)";
             }
             else if (item >= 0 && item < pad_item_count && pad_items[item].source[0] == '@') {
-                help = "Left / Right: aim, move or nothing";
+                help = "Left / Right: swap the sticks, or turn this one off";
+            }
+            else if (item >= 0 && item < pad_item_count && actions_of(pad_items[item].source).size() == 1 &&
+                     actions_of(pad_items[item].source)[0] >= 10 && actions_of(pad_items[item].source)[0] <= 13) {
+                // "Fire mode" is short for this: say the rest here.
+                help = "Fire mode: primary or secondary fire; also zooms the sniper chicken";
             }
             else if (item >= 0 && item < pad_item_count) {
                 help = "Left / Right: change    A: swap with a button you press";
@@ -1294,7 +1343,7 @@ namespace {
                 if (sel) bar(x - 2, y - 1.5f, x + width + 2, y + 13.5f);
                 w.text_mode();
                 paint(w, sel ? look::title : look::text);
-                const char* label = row < 18 ? action_labels[row] : mouse_labels[row - 18];
+                const std::string label = row < 18 ? action_label(row) : std::string(mouse_labels[row - 18]);
                 text(label, -1, 1, x + 6, y);
                 paint(w, sel ? look::title : look::value);
                 const float room = (width - 8.0f - text_width(label, 1) / 2.0f - 8.0f) * 2.0f;
@@ -1302,7 +1351,7 @@ namespace {
                 text(value, 1, 1, x + width - 4 - half, y);
             }
             if (capture == 2 && item >= 0 && item < 18) {
-                help = std::string("Press the key for ") + action_labels[item] + "   (Esc: cancel)";
+                help = "Press the key for " + action_label(item) + "   (Esc: cancel)";
             }
             else if (item >= 0 && item < 18) {
                 help = "Enter / A: press a new key for it";

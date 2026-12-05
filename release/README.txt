@@ -47,12 +47,16 @@ The game stands still while the menu is open.
 "Test rumble" shakes every connected gamepad for half a second.
 
 "Controls" opens the Controls page. The switch at its top shows one of two views:
-- Gamepad: a picture of a gamepad with each button's N64 button beside it. Choose a
-  button; left / right change what it does; A, then another gamepad button, swaps the two.
-  The sticks choose between aim (the N64 stick), move (the C buttons) or nothing.
-- Keyboard and mouse: each N64 button with its keys. Choose one, press Enter, then the new
+- Gamepad: a picture of a gamepad with what each button does in the game beside it (fire,
+  jump, next gadget, ...). Choose a button; left / right change what it does; A, then
+  another gamepad button, swaps the two. Each stick can take the other stick's job or none.
+- Keyboard and mouse: each action with its keys. Choose one, press Enter, then the new
   key. Below them: mouse aim on or off, mouse speed, mouse up and down, mouse buttons.
 "Reset" puts the shown view back to the defaults. B or Backspace goes back a page.
+The actions follow the game's own CONTROL TYPE (game Options): TO-ROCK (the default: the
+stick looks and turns, the C buttons move) or BROWN-EYE (the stick moves and turns, C up
+and C down look). The page names the one in use. With BROWN-EYE, "Look up and down"
+swaps C up and C down, and the mouse's up and down press them.
 
 Saving
 ------

@@ -350,6 +350,25 @@ Iguana / Acclaim, Turok 2 engine.
     "Controls" with a ">" value; Quit game in soft red. The panel was 246 alpha at first: the game's
     menu sign showed through in widescreen, so it is opaque. Checked: `shots/m_*.png` (4:3),
     `shots/mx_*.png` (widescreen), `shots/ms_12.png` (640x480).
+  - Action names (user request, same day): the page shows what a button does, not its N64 name
+    (`action_label` in `sp_menu.cpp`). Source: the game's manual, scan "South Park (USA).pdf" in the
+    archive.org item Nintendo64Manuals_201812, control diagrams on manual pages 9 and 10:
+    A next kid/gadget, B previous, Z fire gadget, R jump, L not labelled, Start pause, D-pad toggles
+    primary/secondary fire and the sniper chicken's zoom. TO-ROCK (game default, "Turok"): stick
+    looks and turns, C up/down move forward/back, C left/right sidestep. BROWN-EYE: stick moves and
+    turns, C up looks DOWN, C down looks UP, C left/right sidestep.
+  - CONTROL TYPE in RAM: byte 0x800CD240 (0 TO-ROCK, 1 BROWN-EYE) for player 1; found with
+    SP_RAM_DUMP on the Options screen, toggled 3 times (`shots/opt_sheet.png`, `tools/ramdiff.py`).
+    Players 2 to 4: not found (0x800CD241 is the index of the controller that pressed A or Start,
+    per Codex's trace in funcs_51.c), so they count as TO-ROCK. `sp::control_type(port)` in
+    `sp_game.h`; the game writes the byte with a plain store, the port reads it relaxed (one byte).
+  - Because of it, get_input: invert_look flips the stick only in TO-ROCK; in BROWN-EYE (the stick
+    walks there) it swaps C up and C down (after the mouse buttons, so a click bound to C up swaps
+    too). Mouse up/down: the stick in TO-ROCK; in BROWN-EYE it adds up and presses C up / C down one
+    step at a time (the manual: the head stays where it was looked). Not tried in play.
+  - Codex review of the action names: 6 findings, all handled (players 2-4 byte, mouse click swap order,
+    slow BROWN-EYE mouse, label widths, kid/gadget and zoom wording; the plain-store byte read is kept).
+  - Checked by script: TO-ROCK and BROWN-EYE labels on both views (`shots/act_*.png`, `shots/be_*.png`).
   - Checked by script (1600x900 window, `shots/d43_*.png` 4:3 at the logos, `shots/w_*.png`
     widescreen main menu): page fits the 4:3 centre in both; swap LB/RB, a stick role change and
     key_a = p were written to settings.cfg. NOT checked: a real gamepad, a real mouse, capture
