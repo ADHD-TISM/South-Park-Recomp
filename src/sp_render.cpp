@@ -881,3 +881,7 @@ void sp::renderer::RT64Context::send_dummy_workload(uint32_t) {
 std::unique_ptr<ultramodern::renderer::RendererContext> sp::renderer::create_render_context(uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode) {
     return std::make_unique<sp::renderer::RT64Context>(rdram, window_handle, developer_mode);
 }
+
+uint64_t sp::presented_pictures() {
+    return RT64::presentedPictureCount().load(std::memory_order_relaxed);
+}

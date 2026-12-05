@@ -76,6 +76,15 @@
       "defaults": { "framerate": "original" }
     },
     {
+      "id": "fps_counter", "label": "FPS counter", "group": "Picture", "advanced": true,
+      "help": "Shows game frames and shown pictures per second in the top-left corner.",
+      "choices": [
+        { "label": "Off", "set": { "fps_counter": "off" } },
+        { "label": "On", "set": { "fps_counter": "on" } }
+      ],
+      "defaults": { "fps_counter": "off" }
+    },
+    {
       "id": "api", "label": "Graphics API", "group": "Picture", "advanced": true,
       "help": "Automatic uses Direct3D 12 on Windows.",
       "choices": [

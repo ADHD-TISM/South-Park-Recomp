@@ -73,6 +73,9 @@ namespace {
         "# Graphics API: auto, d3d12 or vulkan.\n"
         "api = auto\n"
         "\n"
+        "# FPS counter in the top-left corner: off or on (game frames and shown pictures per second).\n"
+        "fps_counter = off\n"
+        "\n"
         "# Graphics card: auto (the graphics API chooses), nvidia, amd, intel, or part of\n"
         "# the card's name (for example: gtx 1080). The log names the card in use.\n"
         "gpu = auto\n";
@@ -165,6 +168,12 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         }
         current.api = value;
     }
+    else if (key == "fps_counter") {
+        if (!one_of(value, { "off", "on", "no", "yes", "0", "1" })) {
+            return bad_value();
+        }
+        current.fps_counter = one_of(value, { "on", "yes", "1" });
+    }
     else if (key == "start") {
         // off, or episode-stage (1-1 .. 5-4): go to that level through the level select cheat.
         const bool ok = (value == "off") || (value.size() == 3 && value[1] == '-' &&
@@ -242,6 +251,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         if (key == "api") return current.api;
         if (key == "gpu") return current.gpu;
         if (key == "start") return current.start;
+        if (key == "fps_counter") return current.fps_counter ? "on" : "off";
         if (auto it = current.bindings.find(key); it != current.bindings.end()) return it->second;
         return {};
     };

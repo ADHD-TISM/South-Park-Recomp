@@ -23,6 +23,7 @@ namespace sp {
         std::string api = "auto";          // auto, d3d12, vulkan
         std::string gpu = "auto";          // auto, nvidia, amd, intel, or part of the card's name
         std::string start = "off";         // off, or episode-stage (1-1 .. 5-4): test aid, goes there by level select
+        bool fps_counter = false;          // FPS counter in the top-left corner
         // Controls: one entry per name in binding_defaults(). Values are key or gamepad
         // control names, lower case, separated by commas. main.cpp turns them into codes.
         std::map<std::string, std::string> bindings;

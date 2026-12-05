@@ -11,6 +11,7 @@
 
 #include <Windows.h>
 
+#include "sp_game.h"
 #include "sp_settings.h"
 
 namespace {
@@ -21,10 +22,10 @@ namespace {
     int cursor = 0;
     std::vector<std::string> changed_keys;
 
-    enum Row { RowResume, RowVolume, RowWindow, RowAspect, RowResolution, RowMsaa, RowFramerate, RowSticks, RowLook, RowRumbleTest, RowQuit, RowCount };
+    enum Row { RowResume, RowVolume, RowWindow, RowAspect, RowResolution, RowMsaa, RowFramerate, RowSticks, RowLook, RowFps, RowRumbleTest, RowQuit, RowCount };
     const char* const labels[RowCount] = {
         "Resume", "Volume", "Window mode", "Picture shape", "Render resolution", "Anti-aliasing",
-        "Frame rate", "Gamepad sticks", "Look up and down", "Test rumble", "Quit game",
+        "Frame rate", "Gamepad sticks", "Look up and down", "FPS counter", "Test rumble", "Quit game",
     };
 
     std::string value_text(int row) {
@@ -38,6 +39,7 @@ namespace {
         case RowFramerate: return set.framerate == "display" ? "Match display" : "Original 30";
         case RowSticks: return set.sticks == "n64" ? "N64 layout" : "Twin stick";
         case RowLook: return set.invert_look ? "Up looks up" : "Original";
+        case RowFps: return set.fps_counter ? "On" : "Off";
         default: return {};
         }
     }
@@ -94,6 +96,10 @@ namespace {
         case RowLook:
             set.invert_look = !set.invert_look;
             note_change("invert_look");
+            return true;
+        case RowFps:
+            set.fps_counter = !set.fps_counter;
+            note_change("fps_counter");
             return true;
         default:
             return false;
@@ -341,8 +347,82 @@ sp::menu::Result sp::menu::press(Key key) {
     return Result::None;
 }
 
+namespace {
+    // End the port's list and hook it into the game's list: in place of the FullSync (draw,
+    // sync, return to the list) or of the top-level EndDL (branch).
+    void hook_into_list(Writer& w, Found& found, bool sync_form) {
+        if (sync_form) {
+            w.cmd(0xE9000000, 0);
+            w.cmd(0xDF000000, 0);
+            if (!found.patched) {
+                found.sync[0] = 0xDE000000;
+                found.sync[1] = 0x80000000u | list_phys;
+            }
+        }
+        else {
+            w.cmd(0xDF000000, 0);
+            if (!found.patched) {
+                found.last_end[0] = 0xDE010000;
+                found.last_end[1] = 0x80000000u | list_phys;
+            }
+        }
+    }
+
+    // FPS counter (setting fps_counter), top-left: game frames per second (graphics tasks the game
+    // submitted, sp::gfx_tasks) and pictures shown per second (swap chain presents, Match display's
+    // in-between pictures included). Measured over about one second. Called with `lock` held.
+    void draw_fps_counter(uint8_t* rdram, uint32_t dl_address) {
+        static uint32_t window_start = 0;
+        static uint32_t window_tasks = 0;
+        static uint64_t window_pictures = 0;
+        static int game_fps = 0, shown_fps = 0;
+        const uint32_t now = GetTickCount();
+        const uint32_t tasks = sp::gfx_tasks.load(std::memory_order_relaxed);
+        const uint64_t pictures = sp::presented_pictures();
+        if (window_start == 0) {
+            window_start = now;
+            window_tasks = tasks;
+            window_pictures = pictures;
+        }
+        else if (now - window_start >= 1000) {
+            const uint32_t elapsed = now - window_start;
+            game_fps = (int)(((uint64_t)(tasks - window_tasks) * 1000 + elapsed / 2) / elapsed);
+            shown_fps = (int)(((pictures - window_pictures) * 1000 + elapsed / 2) / elapsed);
+            window_start = now;
+            window_tasks = tasks;
+            window_pictures = pictures;
+        }
+
+        Found found;
+        int budget = 60000;
+        walk(rdram, dl_address, 0, found, budget);
+        if (found.sync == nullptr && found.last_end == nullptr && !found.patched) {
+            return;
+        }
+        const bool sync_form = found.patched ? !found.patched_branch : found.sync != nullptr;
+        Writer w{ reinterpret_cast<uint32_t*>(rdram + list_phys), (found.fb_width >= 160 ? (float)found.fb_width : 480.0f) / 480.0f };
+        w.cmd(0xE7000000, 0);
+        w.cmd(0xEF000000 | 0x002CF0, 0x00504240);
+        w.cmd(0xED000000, (w.fx(480.0f) << 12) | w.fx(360.0f));
+        w.fill_mode();
+        w.color(0, 0, 0, 150);
+        w.rect(4.0f, 3.0f, 126.0f, 16.0f);
+        w.text_mode();
+        w.color(255, 255, 255, 255);
+        char text[64];
+        std::snprintf(text, sizeof(text), "Game %d  |  Shown %d", game_fps, shown_fps);
+        render_strip(rdram, 0, text, -1, 1);
+        w.strip(0, 8.0f, 3.5f);
+        hook_into_list(w, found, sync_form);
+    }
+}
+
 void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     if (!open_flag.load(std::memory_order_relaxed)) {
+        std::lock_guard guard{ lock };
+        if (sp::settings().fps_counter) {
+            draw_fps_counter(rdram, dl_address);
+        }
         return;
     }
     std::lock_guard guard{ lock };
@@ -370,7 +450,7 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     w.cmd(0xED000000, (w.fx(480.0f) << 12) | w.fx(360.0f));
 
     const float left = 70.0f, right = 410.0f, top = 28.0f, bottom = 332.0f;
-    const float row_top = 68.0f, row_pitch = 21.0f;
+    const float row_top = 68.0f, row_pitch = 19.5f;
     w.fill_mode();
     w.color(200, 170, 60, 255);
     w.rect(left - 2, top - 2, right + 2, bottom + 2);
@@ -410,20 +490,5 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     render_strip(rdram, slot, "Esc / Back: close", 1, 1);
     w.strip(slot++, right - 16 - strip_w / 2.0f, 306.0f);
 
-    if (sync_form) {
-        // Take the place of the list's FullSync: draw, sync, return to the list.
-        w.cmd(0xE9000000, 0);
-        w.cmd(0xDF000000, 0);
-        if (!found.patched) {
-            found.sync[0] = 0xDE000000;
-            found.sync[1] = 0x80000000u | list_phys;
-        }
-    }
-    else {
-        w.cmd(0xDF000000, 0);
-        if (!found.patched) {
-            found.last_end[0] = 0xDE010000;
-            found.last_end[1] = 0x80000000u | list_phys;
-        }
-    }
+    hook_into_list(w, found, sync_form);
 }
