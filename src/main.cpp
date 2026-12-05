@@ -730,7 +730,8 @@ namespace {
     void apply_start(uint16_t& buttons, float& y) {
         static const std::pair<uint32_t, uint32_t> target = [] {
             const std::string& s = sp::settings().start;
-            if (s.size() != 3) return std::pair<uint32_t, uint32_t>{ 0, 0 };
+            // "off" is also 3 characters: only "E-S" names a target.
+            if (s.size() != 3 || s[1] != '-') return std::pair<uint32_t, uint32_t>{ 0, 0 };
             return std::pair<uint32_t, uint32_t>{ (uint32_t)(s[0] - '0'), (uint32_t)(s[2] - '0') };
         }();
         if (target.first == 0 || sp::rdram_base == nullptr) {
