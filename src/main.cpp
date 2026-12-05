@@ -71,8 +71,9 @@ namespace {
     std::mutex pads_mutex;
     // Settings-menu stick latches, one per gamepad (SDL instance id) and axis. Window thread.
     std::map<SDL_JoystickID, std::array<int, 4>> menu_latches;
-    // Trigger state per gamepad (left, right) for the CONTROLS page's wait. Window thread.
-    std::map<SDL_JoystickID, std::array<bool, 2>> trigger_held;
+    // Per gamepad (left, right trigger): may answer the CONTROLS page's wait for a button, because
+    // the trigger was at rest when the wait began or has been since. Window thread.
+    std::map<SDL_JoystickID, std::array<bool, 2>> trigger_armed;
 
     // Mouse play (window thread writes, game thread reads): captured = SDL relative mode is on.
     std::atomic_bool mouse_captured{ false };
@@ -96,6 +97,25 @@ namespace {
         do {
             next = pack_motion((int32_t)(old >> 32) + x, (int32_t)(uint32_t)old + y);
         } while (!mouse_motion.compare_exchange_weak(old, next, std::memory_order_relaxed));
+    }
+
+    // Window thread: when the CONTROLS page starts waiting for a gamepad button, note which
+    // triggers are at rest; a trigger held at that moment must be let go before it counts.
+    void arm_triggers_on_new_wait() {
+        static bool waiting_before = false;
+        const bool waiting = sp::menu::capturing() == 1;
+        if (waiting && !waiting_before) {
+            std::lock_guard pad_lock{ pads_mutex };
+            trigger_armed.clear();
+            for (SDL_GameController* pad : pads) {
+                if (pad != nullptr) {
+                    const SDL_JoystickID id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad));
+                    trigger_armed[id] = { SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) < 8000,
+                                          SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) < 8000 };
+                }
+            }
+        }
+        waiting_before = waiting;
     }
 
     // Window thread: end the mouse capture (SDL relative mode) and drop held buttons.
@@ -418,6 +438,7 @@ namespace {
         }
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            arm_triggers_on_new_wait();
             switch (event.type) {
             case SDL_QUIT:
                 // Window closed with the settings menu open: close it first, which saves changes.
@@ -517,11 +538,13 @@ namespace {
                 // fresh pull counts (pressed past 20000 from below 8000), so a trigger already
                 // held when the wait began does not answer it.
                 if (event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
-                    bool& held = trigger_held[event.caxis.which][event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT];
-                    const bool was_held = held;
-                    if (event.caxis.value > 20000) held = true;
-                    else if (event.caxis.value < 8000) held = false;
-                    if (sp::menu::capturing() == 1 && held && !was_held) {
+                    // armed: the trigger has been at rest (below 8000) since the wait began.
+                    bool& armed = trigger_armed[event.caxis.which][event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT];
+                    if (event.caxis.value < 8000) {
+                        armed = true;
+                    }
+                    if (sp::menu::capturing() == 1 && armed && event.caxis.value > 20000) {
+                        armed = false;
                         const char* name = event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? "lefttrigger" : "righttrigger";
                         if (sp::menu::capture_pad(name) == sp::menu::Result::Changed) {
                             apply_live_settings();
@@ -594,7 +617,7 @@ namespace {
             }
             case SDL_CONTROLLERDEVICEREMOVED: {
                 menu_latches.erase(event.cdevice.which);
-                trigger_held.erase(event.cdevice.which);
+                trigger_armed.erase(event.cdevice.which);
                 std::lock_guard pad_lock{ pads_mutex };
                 for (auto& pad : pads) {
                     if (pad != nullptr &&
@@ -1464,15 +1487,23 @@ namespace {
         // the cursor, which a mouse would throw around. Added after invert_look, which has its
         // own mouse switch (mouse_invert_y; default: mouse up looks up).
         if (controller_num == 0) {
-            const uint64_t motion = mouse_motion.exchange(0, std::memory_order_relaxed);
-            const int dx = (int32_t)(motion >> 32), dy = (int32_t)(uint32_t)motion;
+            // The epoch read before and after: a release or capture in between makes this read
+            // straddle two sessions, so its motion is dropped and the filter starts again.
             static float last_mx = 0.0f, last_my = 0.0f;
             static uint32_t last_epoch = 0;
-            if (const uint32_t epoch = mouse_epoch.load(std::memory_order_relaxed); epoch != last_epoch) {
-                last_epoch = epoch;    // a new capture starts without the old filter value
+            const uint32_t epoch_before = mouse_epoch.load(std::memory_order_acquire);
+            const bool captured = mouse_captured.load(std::memory_order_acquire);
+            uint64_t motion = mouse_motion.exchange(0, std::memory_order_acq_rel);
+            const uint32_t epoch_after = mouse_epoch.load(std::memory_order_acquire);
+            if (epoch_before != last_epoch || epoch_after != epoch_before) {
+                last_epoch = epoch_after;
                 last_mx = last_my = 0.0f;
+                if (epoch_after != epoch_before) {
+                    motion = 0;
+                }
             }
-            if (mouse_captured.load(std::memory_order_relaxed) && in_menu == 0) {
+            const int dx = (int32_t)(motion >> 32), dy = (int32_t)(uint32_t)motion;
+            if (captured && epoch_after == epoch_before && in_menu == 0) {
                 // Stick deflection per read (about 59 reads per second): sensitivity 50 turns
                 // 8 pixels per read (a brisk move) into 0.6. Averaged with the previous read, as
                 // reads and window events are not in step; a small push gets past the game's
