@@ -418,6 +418,10 @@ Iguana / Acclaim, Turok 2 engine.
     not measured. Codex, left as found (upstream): no hard one-batch latency bound when presentation really
     falls behind; RT64 still sleeps one target period between pictures, which on a mixed 60/120 Hz setup
     may mis-pace if the target rate is the faster screen's.
+- v0.2.0 (2026-12-05): controls page, full pad mapping, mouse play, turn/look speed, modern menu
+  look, Match display intro fix. `version_string` 0.2.0; zips from `tools/release.sh` (hashes in the
+  release notes, `dist/notes_v0.2.0.md`), `tools/pkgtest.ps1` 13 of 13. Not VirusTotal-scanned at
+  release time.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
