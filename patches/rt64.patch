@@ -424,7 +424,7 @@ index cd64c98..0921e9c 100644
          std::vector<interop::float4x4> modViewTransforms;
          std::vector<interop::float4x4> modProjTransforms;
 diff --git a/src/hle/rt64_workload_queue.cpp b/src/hle/rt64_workload_queue.cpp
-index 5b0b726..8db8430 100644
+index 5b0b726..51d700a 100644
 --- a/src/hle/rt64_workload_queue.cpp
 +++ b/src/hle/rt64_workload_queue.cpp
 @@ -121,8 +121,29 @@ namespace RT64 {
@@ -495,7 +495,15 @@ index 5b0b726..8db8430 100644
      }
  
      void WorkloadQueue::threadConfigurationValidate() {
-@@ -881,9 +910,14 @@ namespace RT64 {
+@@ -858,7 +887,6 @@ namespace RT64 {
+         uint32_t originalRateForTicks = 0;
+         uint32_t displayRateForTicks = 0;
+         int processCursor = -1;
+-        bool frameReduction = false;
+         while (threadsRunning) {
+             {
+                 std::unique_lock<std::mutex> cursorLock(cursorMutex);
+@@ -881,9 +909,14 @@ namespace RT64 {
                      continue;
                  }
  
@@ -511,6 +519,47 @@ index 5b0b726..8db8430 100644
  
                  // FIXME: This is a very hacky way to find out if we need to advance the frame if the workload was paused for the first time.
                  if (!workload.paused || (!gameFrames[curFrameIndex].workloads.empty() && (gameFrames[curFrameIndex].workloads[0] != (uint32_t)processCursor))) {
+@@ -974,12 +1007,6 @@ namespace RT64 {
+                     displayFrames = uint32_t((logicalTicks - displayTicks) / workload.viOriginalRate);
+                     deltaTimeMs = 1.0f / float(workloadConfig.targetRate);
+ 
+-                    if ((displayFrames > 1) && frameReduction) {
+-                        displayTicks += workload.viOriginalRate;
+-                        displayFrames--;
+-                        frameReduction = false;
+-                    }
+-
+                     assert((logicalTicks > displayTicks) && "Logical ticks must always remain bigger than the display ticks.");
+                     assert(((logicalTicks - displayTicks) <= (workloadConfig.targetRate + workload.viOriginalRate)) && "The gap between logical ticks and display ticks can't be bigger than the target rate.");
+                     assert((displayFrames > 0) && "At least one display frame must be generated.");
+@@ -1018,6 +1045,10 @@ namespace RT64 {
+                 const bool usesHDR = ext.sharedResources->renderTargetManager.usesHDR;
+                 uint32_t requiredFrames = (usingMSAA && generateInterpolatedFrames) ? displayFrames : (displayFrames - 1);
+                 if ((requiredFrames > 0) && (interpolatedTargets.size() < requiredFrames)) {
++                    // South Park port: grow the vector under the mutex the present queue holds while it reads a
++                    // slot (rt64_present_queue.cpp, "Stall until the interpolated color target is available"):
++                    // a reallocation moves the slots. The targets themselves do not move.
++                    std::scoped_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
+                     uint32_t previousSize = uint32_t(interpolatedTargets.size());
+                     interpolatedTargets.resize(requiredFrames);
+                     for (uint32_t i = previousSize; i < requiredFrames; i++) {
+@@ -1062,8 +1093,15 @@ namespace RT64 {
+                             if (useDifferentCounters && (prevFrameCounters.available > 0) && (targetIndex < prevFrameCounters.available)) {
+                                 // Wait until the target has finished presenting if the alternate frame counter (used by the present queue) is making use of this target.
+                                 std::unique_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
++                                // South Park port: this wait no longer cuts a picture from the next frame (RT64's
++                                // "frameReduction", removed). The game triple-buffers, so its next display list
++                                // arrives while the previous frame's pictures are still being presented: the wait
++                                // happens on most frames and is not a sign of falling behind. With the cut, the
++                                // intro movie (20 fps, 3 pictures per frame at 60 Hz) showed 3, 3, 2 pictures, one
++                                // refresh in 9 repeated, a stutter about 7 times a second in Match display. The
++                                // wait still holds the workload back until the target is free; the time-budget
++                                // skip at the top of the loop still drops later pictures that are late.
+                                 ext.sharedResources->interpolatedCondition.wait(interpolatedLock, [&]() {
+-                                    frameReduction = frameReduction || (prevFrameCounters.presented <= targetIndex);
+                                     return prevFrameCounters.presented > targetIndex;
+                                 });
+                             }
 diff --git a/src/hle/rt64_workload_queue.h b/src/hle/rt64_workload_queue.h
 index e9d7a02..205f4fa 100644
 --- a/src/hle/rt64_workload_queue.h
