@@ -382,6 +382,42 @@ Iguana / Acclaim, Turok 2 engine.
     widescreen main menu): page fits the 4:3 centre in both; swap LB/RB, a stick role change and
     key_a = p were written to settings.cfg. NOT checked: a real gamepad, a real mouse, capture
     and release, game-menu fixed buttons with a remapped pad.
+- User report 2026-12-05 (controls test build, Frame rate = Match display, Picture shape = 4:3): "visual
+  glitches" in the intro movie, at the kids at the bus stop and Mr. Garrison with the bus: uneven /
+  stuttering motion, and flicker or black frames.
+  - Found: stutter in Match display only. The intro runs a steady 20 fps (RT64 rate 20 on every frame,
+    present events every 50.0 ms), so each game frame should give 3 pictures at 60 Hz. RT64 gave 3, 3, 2:
+    one refresh in 9 repeated a picture, a judder about 7 times a second. Cause: `frameReduction` in
+    `WorkloadQueue::threadLoop`. It was set whenever the workload had to wait for the present queue to
+    free an interpolated target, and then cut one picture from the next frame. The game triple-buffers,
+    so its next display list always arrives while the previous frame's pictures are still on their way:
+    the wait is normal here and the cut repeats forever. Fix (RT64 patch): the wait no longer cuts
+    pictures; the dead reduction code is gone. The wait itself and the time-budget skip stay.
+    Codex review: target vector growth now holds `interpolatedMutex` (the present queue reads a slot under
+    it; growth could move slots under it, likelier now that 3-picture batches follow 2-picture ones).
+  - Measured (temporary logs `[rt64f]`/`[rt64p]`, removed): before, batches 3, 3, 2 and present gaps of 1 to
+    46 ms; after, every batch 3 and 3571 of 3600 presents 16.7 ms apart. On screen (Desktop Duplication at
+    120 fps, output 1 only, the bus front edge per picture): before 9 double steps in 120 pictures, after
+    none on D3D12 4:3, D3D12 widescreen and Vulkan. Original rate is unchanged (one ~37 px step per game
+    frame). Clip: `shots/intro_stutter_before_after.mp4` (top before, bottom after, half speed; the runs are
+    ~0.5 s apart).
+  - Flicker / black frames: not found. Brightness per picture has no single-picture dips (the black parts
+    are the movie's own fades, also at Original). A-B-A pixel counts in Match display come from animation
+    and are no use here (see the bias note above). A "black wedge" from Mr. Garrison is his guitar neck
+    at an angle; Original shows it too. The judder may be what read as flicker; not confirmed with the user.
+  - Ruled out on the way: RT64's rate estimate (steady 20 here, so `logicalRateFromFactors` is not involved);
+    present pacing (a fixed-grid pacer was tried and is not needed once the cut is gone); per-projection
+    camera mapping (`matchScene` maps only the first projection of a scene and copies it to the rest; the
+    intro loads three per frame, P00 1.81 / 1.70 / 1.70, but the bus edge showed no back-and-forth either
+    way, so it was left as found).
+  - Environment: the Dell (where test windows go) runs at 60 Hz here, the primary at 120 Hz. With RT64's
+    sleep removed, presents came 8.4 ms apart: on this mixed setup vsync follows the faster screen.
+    RT64's target rate is 60, from the window's monitor.
+  - Checked after the fix: 6 x 50 s runs with `SP_ASPECT_FLIP=250` (4 D3D12, 2 Vulkan): 0 stalls; scripted
+    run into level 1, widescreen Match display: 0 stalls, picture right. Gameplay smoothness at 30 fps was
+    not measured. Codex, left as found (upstream): no hard one-batch latency bound when presentation really
+    falls behind; RT64 still sleeps one target period between pictures, which on a mixed 60/120 Hz setup
+    may mis-pace if the target rate is the faster screen's.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
