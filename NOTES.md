@@ -624,6 +624,32 @@ Iguana / Acclaim, Turok 2 engine.
     with a message instead of crashing at boot. A refused delete of a bad copy no longer throws.
   - FPS counter: "Shown" counts successful presents only (rt64.patch) and restarts its
     window after the menu ("--" until the first new reading).
+  - settings.cfg that exists but cannot be read (locked, read denied): kept as it is. The
+    run uses the defaults and the log says so. Before, it was treated as missing and
+    truncated to the defaults. The file is read with Win32 calls, which tell "missing" from
+    "cannot read" and a read error from the end of the file. Defaults are written only when
+    the file is absent: to a new temporary file (`CREATE_NEW`), then renamed through the
+    same handle without replacing (a file that appears meanwhile is kept); write, short
+    write and close failures are reported. Saves keep the file's line ends (CRLF, or LF if
+    the file has LF only). Later
+    saves: the menu writes only the keys the player changed, merged into the file, and
+    refuses while the file still cannot be read. Checked on a test copy: read denied (error
+    5) and locked (error 32), each with a menu change: file unchanged, save refused; readable
+    file with a menu change: only `volume` changed, other lines kept. Accepted limit: an
+    edit made to the file by another program while the menu saves can be lost.
+  - Crash reporter: one lock for all DbgHelp use (first-chance report, unhandled filter,
+    `SP_DUMP_AT` dump). First-chance only tries the lock: a second faulting thread skips its
+    report. The unhandled filter prints the header, waits 3 s at most for the lock, then
+    prints why the stack was skipped.
+    A thread that faults while it holds the lock never waits on itself; `__finally` frees
+    the lock if an exception unwinds through a report. A second thread that crashes during
+    a report waits for it instead of ending the process mid-report. Reports write to the
+    OS handle behind stderr (no CRT stream lock). A watchdog thread ends the process if a
+    report runs over 15 s: exit code 4 (3 means "ROM missing" to RecompLauncher), nothing
+    printed. Crash and first-chance reports have separate deadlines. The dump resumes each
+    thread before it prints.
+    Checked with a test program that includes `sp_crash.cpp` (8 threads faulting together,
+    re-entry, lock held by another thread, a stuck report, two threads crashing together).
 
 Scripted path to level 1 (times in ms from start, 640x480 corner window):
 

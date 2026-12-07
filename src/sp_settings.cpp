@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
-#include <fstream>
+#include <cstring>
 #include <sstream>
 
 #include <Windows.h>
@@ -289,29 +289,176 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
     return true;
 }
 
+namespace {
+    enum class ReadResult { Ok, Missing, Failed };
+    constexpr size_t max_file_size = 1024 * 1024; // no settings file is this big; reads and saves both stop here
+
+    // Read the whole file. Unlike an ifstream, this tells a missing file from one that exists
+    // but cannot be read, and a read error from the end of the file.
+    ReadResult read_whole(const std::filesystem::path& path, std::string& text, DWORD& code) {
+        text.clear();
+        code = 0;
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            code = GetLastError();
+            if (code != ERROR_FILE_NOT_FOUND && code != ERROR_PATH_NOT_FOUND) {
+                return ReadResult::Failed;
+            }
+            // Confirm the absence. If the check itself fails, the file counts as present.
+            std::error_code exists_error;
+            const bool exists = std::filesystem::exists(path, exists_error);
+            return exists || exists_error ? ReadResult::Failed : ReadResult::Missing;
+        }
+        char buf[4096];
+        for (;;) {
+            DWORD got = 0;
+            if (!ReadFile(file, buf, sizeof(buf), &got, nullptr)) {
+                code = GetLastError();
+                CloseHandle(file);
+                return ReadResult::Failed;
+            }
+            if (got == 0) {
+                break;
+            }
+            text.append(buf, got);
+            if (text.size() > max_file_size) {
+                code = ERROR_FILE_TOO_LARGE;
+                CloseHandle(file);
+                return ReadResult::Failed;
+            }
+        }
+        CloseHandle(file);
+        return ReadResult::Ok;
+    }
+
+    std::vector<std::string> split_lines(const std::string& text) {
+        std::vector<std::string> lines;
+        std::istringstream in{ text };
+        std::string line;
+        while (std::getline(in, line)) {
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            lines.push_back(line);
+        }
+        return lines;
+    }
+
+    // Write `text` to a new file beside `path`, then rename it into place through the same
+    // handle: a full disk or a crash cannot leave half a settings file, and no other file can
+    // be swapped in under the temporary name. `replace` false never replaces a file that
+    // appeared meanwhile. On failure only the temporary file is deleted, through its handle.
+    bool publish(const std::filesystem::path& path, const std::string& text, bool replace, std::string& error) {
+        std::filesystem::path temp;
+        HANDLE file = INVALID_HANDLE_VALUE;
+        DWORD code = 0;
+        for (int attempt = 0; attempt < 16; attempt++) {
+            temp = path;
+            temp += "." + std::to_string(GetCurrentProcessId()) + "." + std::to_string(GetTickCount64()) +
+                "." + std::to_string(attempt) + ".new";
+            // CREATE_NEW never opens (or truncates) a file or link that already has the name.
+            file = CreateFileW(temp.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            code = file == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+            if (file != INVALID_HANDLE_VALUE || (code != ERROR_FILE_EXISTS && code != ERROR_ALREADY_EXISTS)) {
+                break;
+            }
+        }
+        if (file == INVALID_HANDLE_VALUE) {
+            error = "Could not create " + temp.string() + " (error " + std::to_string(code) + ")";
+            return false;
+        }
+        std::string failure;
+        DWORD written = 0;
+        if (!WriteFile(file, text.data(), (DWORD)text.size(), &written, nullptr)) {
+            failure = "Could not write " + temp.string() + " (error " + std::to_string(GetLastError()) + ")";
+        }
+        else if (written != text.size()) {
+            failure = "Could not write " + temp.string() + " (" + std::to_string(written) + " of " +
+                std::to_string(text.size()) + " bytes written)";
+        }
+        else if (!FlushFileBuffers(file)) {
+            failure = "Could not write " + temp.string() + " (error " + std::to_string(GetLastError()) + ")";
+        }
+        else {
+            const std::wstring target = path.wstring();
+            std::vector<unsigned char> buf(sizeof(FILE_RENAME_INFO) + target.size() * sizeof(wchar_t), 0);
+            FILE_RENAME_INFO* info = (FILE_RENAME_INFO*)buf.data();
+            info->ReplaceIfExists = replace ? TRUE : FALSE;
+            info->RootDirectory = nullptr;
+            info->FileNameLength = (DWORD)(target.size() * sizeof(wchar_t));
+            std::memcpy(info->FileName, target.data(), info->FileNameLength);
+            if (!SetFileInformationByHandle(file, FileRenameInfo, info, (DWORD)buf.size())) {
+                code = GetLastError();
+                failure = code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS
+                    ? path.string() + " appeared while it was being written; it was not replaced"
+                    : "Could not replace " + path.string() + " (error " + std::to_string(code) + ")";
+            }
+        }
+        if (!failure.empty()) {
+            FILE_DISPOSITION_INFO dispose{ TRUE };
+            SetFileInformationByHandle(file, FileDispositionInfo, &dispose, sizeof(dispose));
+            CloseHandle(file);
+            error = failure;
+            return false;
+        }
+        if (!CloseHandle(file)) {
+            error = "Could not close " + path.string() + " (error " + std::to_string(GetLastError()) + ")";
+            return false;
+        }
+        return true;
+    }
+
+    // Line ends as in the file read: CRLF (what the game always wrote before) unless the file
+    // uses LF only.
+    std::string join_lines(const std::vector<std::string>& lines, bool crlf) {
+        std::string text;
+        for (const std::string& line : lines) {
+            text += line;
+            text += crlf ? "\r\n" : "\n";
+        }
+        return text;
+    }
+}
+
 bool sp::load_settings(const std::filesystem::path& config_dir, std::string& error) {
     std::filesystem::path path = config_dir / "settings.cfg";
     settings_path = path;
-    std::ifstream in{ path };
-    if (!in) {
-        std::ofstream out{ path };
-        out << default_file;
-        out << "\n# Controls. Up to 4 names per line, separated by commas.\n"
-               "# key_*: keyboard keys by name (a, 1, space, return, up, left shift, f5, ...).\n"
-               "# pad_*: gamepad controls (a, b, x, y, start, leftshoulder, rightshoulder,\n"
-               "#        leftstick, rightstick, lefttrigger, righttrigger, dpup, dpdown, dpleft, dpright).\n"
-               "#        Back and Guide open the settings menu. The game's own menus always use\n"
-               "#        A, B, Start, the D-pad and the sticks, whatever is set here.\n"
-               "# mouse_*: one N64 button per mouse button (a, b, z, start, l, r, c_up, c_down,\n"
-               "#        c_left, c_right, d_up, d_down, d_left, d_right, or none).\n";
+    std::string text;
+    DWORD code = 0;
+    const ReadResult read = read_whole(path, text, code);
+    if (read == ReadResult::Failed) {
+        // A file that exists but cannot be read (locked, read denied) is the player's: keep it.
+        // The run goes on with the defaults in memory. Nothing rewrites the file unless the
+        // player changes a setting in the menu; save_settings then writes only the changed keys,
+        // and refuses while the file still cannot be read.
+        error = "Could not read " + path.string() + " (error " + std::to_string(code) +
+            "); using the default settings, the file is kept";
+        return false;
+    }
+    if (read == ReadResult::Missing) {
+        std::ostringstream body;
+        body << default_file;
+        body << "\n# Controls. Up to 4 names per line, separated by commas.\n"
+                "# key_*: keyboard keys by name (a, 1, space, return, up, left shift, f5, ...).\n"
+                "# pad_*: gamepad controls (a, b, x, y, start, leftshoulder, rightshoulder,\n"
+                "#        leftstick, rightstick, lefttrigger, righttrigger, dpup, dpdown, dpleft, dpright).\n"
+                "#        Back and Guide open the settings menu. The game's own menus always use\n"
+                "#        A, B, Start, the D-pad and the sticks, whatever is set here.\n"
+                "# mouse_*: one N64 button per mouse button (a, b, z, start, l, r, c_up, c_down,\n"
+                "#        c_left, c_right, d_up, d_down, d_left, d_right, or none).\n";
         for (const auto& entry : binding_defaults()) {
-            out << entry.first << " = " << entry.second << "\n";
+            body << entry.first << " = " << entry.second << "\n";
+        }
+        std::string publish_error;
+        if (!publish(path, join_lines(split_lines(body.str()), true), false, publish_error)) {
+            error = publish_error + "; using the default settings";
+            return false;
         }
         return true;
     }
     bool ok = true;
-    std::string line;
-    while (std::getline(in, line)) {
+    for (std::string line : split_lines(text)) {
         size_t hash = line.find('#');
         if (hash != std::string::npos) {
             line.erase(hash);
@@ -356,28 +503,15 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         error = "Settings were not loaded, so they cannot be saved.";
         return false;
     }
-    std::vector<std::string> lines;
-    {
-        // A file that exists but cannot be read must not be replaced by a shorter one.
-        std::error_code exists_error;
-        bool exists = std::filesystem::exists(settings_path, exists_error);
-        std::ifstream in{ settings_path };
-        if (exists && !in) {
-            error = "Could not read " + settings_path.string() + "; settings not saved";
-            return false;
-        }
-        std::string line;
-        while (std::getline(in, line)) {
-            if (!line.empty() && line.back() == '\r') {
-                line.pop_back();
-            }
-            lines.push_back(line);
-        }
-        if (in.bad()) {
-            error = "Could not read " + settings_path.string() + "; settings not saved";
-            return false;
-        }
+    // A file that exists but cannot be read must not be replaced by a shorter one.
+    std::string old_text;
+    DWORD code = 0;
+    const ReadResult read = read_whole(settings_path, old_text, code);
+    if (read == ReadResult::Failed) {
+        error = "Could not read " + settings_path.string() + " (error " + std::to_string(code) + "); settings not saved";
+        return false;
     }
+    std::vector<std::string> lines = split_lines(old_text);
     for (const std::string& key : keys) {
         std::string replacement = key + " = " + value_of(key);
         bool found = false;
@@ -395,32 +529,12 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
             lines.push_back(replacement);
         }
     }
-    std::ostringstream text;
-    for (const std::string& line : lines) {
-        text << line << "\n";
-    }
-    // Write a new file beside the old one and swap it in only when it is complete, so a full
-    // disk or a crash cannot leave half a settings file.
-    std::filesystem::path temp = settings_path;
-    temp += "." + std::to_string(GetCurrentProcessId()) + ".new"; // one per process
-    {
-        std::ofstream out{ temp, std::ios::trunc };
-        out << text.str();
-        out.close();
-        if (out.fail()) {
-            std::error_code ignored;
-            std::filesystem::remove(temp, ignored);
-            error = "Could not write " + temp.string();
-            return false;
-        }
-    }
-    std::error_code ec;
-    std::filesystem::rename(temp, settings_path, ec);
-    if (ec) {
-        std::error_code ignored;
-        std::filesystem::remove(temp, ignored);
-        error = "Could not replace " + settings_path.string();
+    const bool crlf = old_text.find('\n') == std::string::npos || old_text.find("\r\n") != std::string::npos;
+    const std::string new_text = join_lines(lines, crlf);
+    if (new_text.size() > max_file_size) {
+        error = settings_path.string() + " would grow past 1 MB; settings not saved";
         return false;
     }
-    return true;
+    // A file that was missing is created, never replacing one that appeared since the read.
+    return publish(settings_path, new_text, read == ReadResult::Ok, error);
 }
