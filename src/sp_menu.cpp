@@ -18,6 +18,7 @@
 namespace {
     std::mutex lock;                 // guards everything below and sp::settings() while the menu edits it
     std::atomic_bool open_flag{ false };
+    bool fps_restart = false;        // FPS counter: start a new window (menu opened, counter off)
     std::atomic<uint32_t> drawn_at{ 0 };
     std::atomic<uint32_t> drawn_into{ 0 };
     int cursor = 0;
@@ -820,6 +821,7 @@ sp::menu::Result sp::menu::press(Key key) {
             page = 0;
             capture = 0;
             notice.clear();
+            fps_restart = true;
             open_flag.store(true);
         }
         return Result::None;
@@ -998,10 +1000,17 @@ namespace {
         static uint32_t window_start = 0;
         static uint32_t window_tasks = 0;
         static uint64_t window_pictures = 0;
-        static int game_fps = 0, shown_fps = 0;
+        static int game_fps = -1, shown_fps = -1;   // -1: no reading yet, shown as "--"
         const uint32_t now = GetTickCount();
         const uint32_t tasks = sp::gfx_tasks.load(std::memory_order_relaxed);
         const uint64_t pictures = sp::presented_pictures();
+        // After the settings menu (or with the counter switched off): start a new window, so the
+        // first reading does not count menu redraws or the time the game was held.
+        if (fps_restart) {
+            fps_restart = false;
+            window_start = 0;
+            game_fps = shown_fps = -1;
+        }
         if (window_start == 0) {
             window_start = now;
             window_tasks = tasks;
@@ -1033,7 +1042,12 @@ namespace {
         w.text_mode();
         w.color(255, 255, 255, 255);
         char text[64];
-        std::snprintf(text, sizeof(text), "Game %d  |  Shown %d", game_fps, shown_fps);
+        if (game_fps < 0) {
+            std::snprintf(text, sizeof(text), "Game --  |  Shown --");
+        }
+        else {
+            std::snprintf(text, sizeof(text), "Game %d  |  Shown %d", game_fps, shown_fps);
+        }
         render_strip(rdram, 0, text, -1, 1);
         w.strip(0, 8.0f, 3.5f);
         hook_into_list(w, found, sync_form);
@@ -1438,14 +1452,19 @@ namespace {
 }
 
 void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
+    // open_flag is read under the lock press() changes it under, so an open cannot fall
+    // between the check and the FPS counter's use of fps_restart.
+    std::lock_guard guard{ lock };
     if (!open_flag.load(std::memory_order_relaxed)) {
-        std::lock_guard guard{ lock };
         if (sp::settings().fps_counter) {
             draw_fps_counter(rdram, dl_address);
         }
+        else {
+            fps_restart = true;
+        }
         return;
     }
-    std::lock_guard guard{ lock };
+    fps_restart = true;
     Found found;
     int budget = 60000;
     walk(rdram, dl_address, 0, found, budget);

@@ -608,6 +608,22 @@ Iguana / Acclaim, Turok 2 engine.
     fullscreen, Vulkan.
 - Gamepad sticks: left stick = C buttons (move), right stick = analog (aim), as the user
   asked. `SP_STICKS=n64` restores left = analog, right = C.
+- Fixes after the v0.2.0 Codex review (2026-12-07; 4 Codex rounds on the fixes):
+  - Closing the settings menu: the game buttons held at that moment (Enter or A on Resume)
+    stay away from the game until each is let go (`swallow_ports`, `held_back` in main.cpp).
+    Before, Enter also arrived as N64 Start and opened the game's pause menu. Alt+Enter:
+    Return is no game key while Alt is down, nor after the chord until Return comes up.
+    Checked with real keys (Enter held on Resume, a fresh Enter, Alt+Enter, Alt let go first).
+    Accepted limit: a new button pressed in the few ms between the close and the game's next
+    controller read is held back too, until it is let go.
+  - Audio catch-up queues whole stereo frames (half a frame swapped left and right).
+  - MSAA: a menu change to a sample count the GPU rejects turns MSAA off, the rule RT64's
+    start-up check uses. Accepted limit (as before at start-up): the menu still shows and
+    saves the chosen value.
+  - ROM copy: after select_rom, the copy is checked again; a short copy (disk full) exits
+    with a message instead of crashing at boot. A refused delete of a bad copy no longer throws.
+  - FPS counter: "Shown" counts successful presents only (rt64.patch) and restarts its
+    window after the menu ("--" until the first new reading).
 
 Scripted path to level 1 (times in ms from start, 640x480 corner window):
 

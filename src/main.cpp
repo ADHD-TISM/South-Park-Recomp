@@ -86,6 +86,17 @@ namespace {
     std::atomic_int mouse_speed{ 50 };
     std::atomic_bool mouse_invert{ false };
     std::atomic_bool invert_look_now{ false };      // sp::settings().invert_look, for the game thread
+    // Bit n set: at its next read, controller port n holds back the buttons held at that moment
+    // until each is let go (other buttons pass at once). Set while the settings menu is open,
+    // whose closing key (Enter, A) may also be a game button. get_input clears the bit it uses.
+    std::atomic<uint32_t> swallow_ports{ 0 };
+    // The N64 buttons each port holds back (above). Guarded by pads_mutex; for ports 2 to 4,
+    // cleared with the port's swallow bit when a gamepad comes or goes, so a new pad inherits
+    // nothing (port 1 keeps it: the keyboard and mouse share that port).
+    uint16_t held_back[4] = {};
+    // Alt+Enter was pressed: the keyboard's Return is not a game key until it is let go, even
+    // if Alt is let go first. Window thread sets it, get_input clears it.
+    std::atomic_bool return_held_back{ false };
     std::atomic_int turn_percent{ 100 }, look_percent{ 100 };   // turn_sensitivity, look_sensitivity
 
     uint64_t pack_motion(int32_t x, int32_t y) {
@@ -269,6 +280,12 @@ namespace {
 
     // In-game settings menu (sp_menu.cpp).
     void menu_key(sp::menu::Key key) {
+        // The key that closes the menu (Enter or A on Resume) is still held when the game reads
+        // the controls again, and Enter is also N64 Start: the game's pause menu opened at once.
+        // Set before the press, so no read can see the menu closed and the swallow not yet set.
+        if (sp::menu::is_open()) {
+            swallow_ports.fetch_or(0xFu);
+        }
         switch (sp::menu::press(key)) {
         case sp::menu::Result::Changed:
             apply_live_settings();
@@ -475,6 +492,9 @@ namespace {
                 // F11 or Alt+Enter: toggle fullscreen.
                 if (event.key.repeat == 0 && (event.key.keysym.scancode == SDL_SCANCODE_F11 ||
                         (event.key.keysym.scancode == SDL_SCANCODE_RETURN && (event.key.keysym.mod & KMOD_ALT)))) {
+                    if (event.key.keysym.scancode == SDL_SCANCODE_RETURN) {
+                        return_held_back.store(true);   // Enter is also N64 Start by default
+                    }
                     fullscreen_now = !fullscreen_now;
                     sp::menu::set_fullscreen(fullscreen_now);
                     ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
@@ -607,10 +627,16 @@ namespace {
                 break;
             case SDL_CONTROLLERDEVICEADDED: {
                 std::lock_guard pad_lock{ pads_mutex };
-                for (auto& pad : pads) {
+                for (int port = 0; port < 4; port++) {
+                    auto& pad = pads[port];
                     // SP_NOPAD: scripted runs leave the gamepad alone (no input, no rumble).
                     if (pad == nullptr && std::getenv("SP_NOPAD") == nullptr) {
                         pad = SDL_GameControllerOpen(event.cdevice.which);
+                        // Port 1 also carries the keyboard and mouse: its hold stays.
+                        if (port != 0) {
+                            held_back[port] = 0;
+                            swallow_ports.fetch_and(~(1u << port));
+                        }
                         break;
                     }
                 }
@@ -620,11 +646,17 @@ namespace {
                 menu_latches.erase(event.cdevice.which);
                 trigger_armed.erase(event.cdevice.which);
                 std::lock_guard pad_lock{ pads_mutex };
-                for (auto& pad : pads) {
+                for (int port = 0; port < 4; port++) {
+                    auto& pad = pads[port];
                     if (pad != nullptr &&
                         SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == event.cdevice.which) {
                         SDL_GameControllerClose(pad);
                         pad = nullptr;
+                        // Port 1 also carries the keyboard and mouse: its hold stays.
+                        if (port != 0) {
+                            held_back[port] = 0;
+                            swallow_ports.fetch_and(~(1u << port));
+                        }
                     }
                 }
                 break;
@@ -693,17 +725,23 @@ namespace {
 
         uint64_t cur_queued_microseconds = uint64_t(SDL_GetQueuedAudioSize(audio_device)) / bytes_per_frame * 1000000 / sample_rate;
         uint32_t num_bytes_to_queue = audio_convert.len_cvt - output_channels * discarded_output_frames * sizeof(swap_buffer[0]);
-        float* samples_to_queue = swap_buffer.data() + output_channels * discarded_output_frames / 2;
+        // Skip half the discarded frames at the start, in whole frames (an odd count started
+        // the queue on a right sample).
+        float* samples_to_queue = swap_buffer.data() + output_channels * (discarded_output_frames / 2);
 
         // Skip samples when too much audio is queued, so latency does not build up.
         uint32_t skip_factor = (uint32_t)(cur_queued_microseconds / 100000);
         if (skip_factor != 0) {
-            uint32_t skip_ratio = 1 << skip_factor;
-            num_bytes_to_queue /= skip_ratio;
-            for (size_t i = 0; i < num_bytes_to_queue / (output_channels * sizeof(swap_buffer[0])); i++) {
+            // Whole stereo frames only: halving the byte count of an odd number of frames left
+            // half a frame in the queue, and every later buffer had left and right swapped.
+            const uint32_t frame_bytes = (uint32_t)(output_channels * sizeof(swap_buffer[0]));
+            const uint32_t skip_ratio = 1u << std::min<uint32_t>(skip_factor, 16);
+            const uint32_t frames_kept = num_bytes_to_queue / frame_bytes / skip_ratio;
+            for (size_t i = 0; i < frames_kept; i++) {
                 samples_to_queue[2 * i + 0] = samples_to_queue[2 * skip_ratio * i + 0];
                 samples_to_queue[2 * i + 1] = samples_to_queue[2 * skip_ratio * i + 1];
             }
+            num_bytes_to_queue = frames_kept * frame_bytes;
         }
         SDL_QueueAudio(audio_device, samples_to_queue, num_bytes_to_queue);
     }
@@ -1293,6 +1331,7 @@ namespace {
 
         // The settings menu takes all input while it is open.
         if (sp::menu::is_open()) {
+            swallow_ports.fetch_or(1u << controller_num);
             *buttons = 0;
             *x = 0.0f;
             *y = 0.0f;
@@ -1301,9 +1340,16 @@ namespace {
 
         const Uint8* keys = SDL_GetKeyboardState(nullptr);
         if (controller_num == 0 && window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {
+            // Alt+Enter toggles fullscreen: Return does not count while Alt is held (the game can
+            // read the keys before the window thread handles the key event), nor after Alt+Enter
+            // until Return is let go (Alt may come up first).
+            if (!keys[SDL_SCANCODE_RETURN]) {
+                return_held_back.store(false);
+            }
+            const bool skip_return = keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT] || return_held_back.load();
             auto key_down = [&](int which) {
                 for (SDL_Scancode code : key_binds[which]) {
-                    if (keys[code]) return true;
+                    if (keys[code] && !(skip_return && code == SDL_SCANCODE_RETURN)) return true;
                 }
                 return false;
             };
@@ -1411,6 +1457,18 @@ namespace {
             if (controller_num == 0 && sp::control_type(0) == 0) {
                 fy = scale_axis(fy, look_percent.load(std::memory_order_relaxed));
             }
+        }
+
+        // After the settings menu: the keyboard and gamepad buttons held then stay away from the
+        // game until each is let go; others pass. Before the test aids, which press their own.
+        // pads_mutex (held above) guards held_back.
+        {
+            const uint32_t bit = 1u << controller_num;
+            if (swallow_ports.fetch_and(~bit) & bit) {
+                held_back[controller_num] |= b;
+            }
+            held_back[controller_num] &= b;
+            b &= (uint16_t)~held_back[controller_num];
         }
 
         if (controller_num == 0) {
@@ -1993,8 +2051,13 @@ int main(int argc, char** argv) {
     register_overlays();
 
     // The runtime keeps a checked copy of the ROM in the config folder. Use it when it is
-    // there, so a start does not re-read, re-hash and re-write 16 MB.
-    recomp::check_all_stored_roms();
+    // there, so a start does not re-read, re-hash and re-write 16 MB. The check deletes a bad
+    // copy, which throws if Windows refuses the delete: then the ROM is checked again below.
+    try {
+        recomp::check_all_stored_roms();
+    }
+    catch (const std::exception&) {
+    }
     if (!recomp::is_rom_valid(sp::game_id)) {
         if (rom_path.empty()) {
             exit_error("ROM not found. Put \"South Park (USA).z64\" beside the program or pass --rom <path>.", exit_code_rom);
@@ -2017,6 +2080,18 @@ int main(int argc, char** argv) {
         }
         switch (rom_result) {
         case recomp::RomValidationError::Good:
+            // select_rom reports Good without checking that its copy was written. A full disk
+            // left a short copy, and the game then started with no ROM and crashed. Check the
+            // copy the game will load (a bad one is deleted, so the next start tries again).
+            // The check deletes a bad copy, which throws if Windows refuses the delete.
+            try {
+                recomp::check_all_stored_roms();
+            }
+            catch (const std::exception&) {
+            }
+            if (!recomp::is_rom_valid(sp::game_id)) {
+                exit_error("Could not save a copy of the ROM in " + data_dir.string() + ". Is the disk full?", exit_code_rom);
+            }
             break;
         case recomp::RomValidationError::FailedToOpen:
             exit_error("Could not open the ROM file: " + rom_path.string(), exit_code_rom);

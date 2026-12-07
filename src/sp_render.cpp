@@ -37,6 +37,7 @@ static uint32_t debug_last_cimg = 0; // SP_MENU_DEBUG only
 
 static RT64::UserConfiguration::Antialiasing device_max_msaa = RT64::UserConfiguration::Antialiasing::None;
 static bool sample_positions_supported = false;
+static RT64::RenderSampleCounts device_msaa_counts = RT64::RenderSampleCount::COUNT_1;
 static bool high_precision_fb_enabled = false;
 
 static uint8_t DMEM[0x1000];
@@ -302,19 +303,17 @@ sp::renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Wi
     // Set the application's fullscreen state.
     app->setFullScreen(cur_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
 
-    // Check if the selected device actually supports MSAA sample positions and MSAA for for the formats that will be used
-    // and downgrade the configuration accordingly.
-    if (app->device->getCapabilities().sampleLocations) {
-        RT64::RenderSampleCounts color_sample_counts = app->device->getSampleCountsSupported(RT64::RenderFormat::R8G8B8A8_UNORM);
-        RT64::RenderSampleCounts depth_sample_counts = app->device->getSampleCountsSupported(RT64::RenderFormat::D32_FLOAT);
-        RT64::RenderSampleCounts common_sample_counts = color_sample_counts & depth_sample_counts;
-        device_max_msaa = compute_max_supported_aa(common_sample_counts);
-        sample_positions_supported = true;
+    // The MSAA sample counts the device takes for the formats RT64 renders with: the same
+    // check RT64's setup makes (rt64_application.cpp), which turns a count outside them off.
+    // update_config applies the same rule to menu changes.
+    {
+        const bool hdr = app->shaderLibrary != nullptr && app->shaderLibrary->usesHDR;
+        RT64::RenderSampleCounts color_sample_counts = app->device->getSampleCountsSupported(RT64::RenderTarget::colorBufferFormat(hdr));
+        RT64::RenderSampleCounts depth_sample_counts = app->device->getSampleCountsSupported(RT64::RenderTarget::depthBufferFormat());
+        device_msaa_counts = color_sample_counts & depth_sample_counts;
+        device_max_msaa = compute_max_supported_aa(device_msaa_counts);
     }
-    else {
-        device_max_msaa = RT64::UserConfiguration::Antialiasing::None;
-        sample_positions_supported = false;
-    }
+    sample_positions_supported = app->device->getCapabilities().sampleLocations;
 
     high_precision_fb_enabled = app->shaderLibrary->usesHDR;
 }
@@ -756,7 +755,8 @@ void sp::renderer::RT64Context::send_dl(const OSTask* task) {
         fprintf(stderr, "[sp] gfx task ucode=%08X data=%08X dl=%08X\n", (uint32_t)task->t.ucode, (uint32_t)task->t.ucode_data, (uint32_t)task->t.data_ptr);
         // SP_TRACE_DL=n: print the first n commands of the first display lists.
         // RDRAM words are stored host-endian, so a plain 32-bit read gives the value.
-        if (std::getenv("SP_TRACE_DL")) {
+        static const bool trace_dl_on = std::getenv("SP_TRACE_DL") != nullptr;
+        if (trace_dl_on) {
             trace_dl(app->core.RDRAM, (uint32_t)task->t.data_ptr, 0);
         }
     }
@@ -835,11 +835,17 @@ bool sp::renderer::RT64Context::update_config(const ultramodern::renderer::Graph
         app->setFullScreen(new_config.wm_option == ultramodern::renderer::WindowMode::Fullscreen);
     }
 
+    const RT64::UserConfiguration::Antialiasing msaa_before = app->userConfig.antialiasing;
     set_application_user_config(app.get(), new_config);
+    // A menu change to a sample count the GPU rejects rebuilt the render targets with it. Same
+    // rule as RT64's start-up check, so a setting behaves the same live and after a restart.
+    if ((device_msaa_counts & RT64::UserConfiguration::msaaSampleCount(app->userConfig.antialiasing)) == 0) {
+        app->userConfig.antialiasing = RT64::UserConfiguration::Antialiasing::None;
+    }
 
     app->updateUserConfig(true);
 
-    if (new_config.msaa_option != old_config.msaa_option) {
+    if (app->userConfig.antialiasing != msaa_before) {
         app->updateMultisampling();
     }
     return true;
