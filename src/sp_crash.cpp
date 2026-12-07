@@ -39,8 +39,17 @@ namespace {
         if (handle == nullptr || handle == INVALID_HANDLE_VALUE) {
             return;
         }
+        // CRLF, as the text-mode stream gives the rest of the log.
+        char crlf[2 * sizeof(buf)];
+        DWORD len = 0;
+        for (int i = 0; i < n; i++) {
+            if (buf[i] == '\n') {
+                crlf[len++] = '\r';
+            }
+            crlf[len++] = buf[i];
+        }
         DWORD written = 0;
-        WriteFile(handle, buf, (DWORD)n, &written, nullptr);
+        WriteFile(handle, crlf, len, &written, nullptr);
     }
 
     // ---- the DbgHelp lock
@@ -95,6 +104,10 @@ namespace {
     volatile LONG64 first_chance_since = 0; // a first-chance report (one at a time: it holds the lock)
     HANDLE report_event = nullptr;         // wakes the watchdog
     constexpr ULONGLONG report_limit_ms = 15000;
+    // First-chance reports also run in healthy games (the runtime throws and catches a C++
+    // exception when a thread ends), and the first one loads the .pdb: a longer limit, so a
+    // slow symbol load never ends a game that would have gone on.
+    constexpr ULONGLONG first_chance_limit_ms = 60000;
     constexpr UINT watchdog_exit_code = 4;
 
     void report_begin(volatile LONG64& since) {
@@ -106,13 +119,13 @@ namespace {
 
     // True if the report is still running past its deadline. The deadline is claimed (set to
     // -1) atomically, so a report that ended after the read is never taken as stuck.
-    bool overdue(volatile LONG64& since, bool& running) {
+    bool overdue(volatile LONG64& since, ULONGLONG limit_ms, bool& running) {
         const LONG64 start = since;
         if (start == 0) {
             return false;
         }
         running = true;
-        if (start < 0 || GetTickCount64() - (ULONGLONG)start <= report_limit_ms) {
+        if (start < 0 || GetTickCount64() - (ULONGLONG)start <= limit_ms) {
             return false;
         }
         return InterlockedCompareExchange64(&since, -1, start) == start;
@@ -123,7 +136,8 @@ namespace {
             WaitForSingleObject(report_event, INFINITE);
             for (;;) {
                 bool running = false;
-                if (overdue(crash_since, running) || overdue(first_chance_since, running)) {
+                if (overdue(crash_since, report_limit_ms, running) ||
+                        overdue(first_chance_since, first_chance_limit_ms, running)) {
                     // Nothing is printed: a stalled report may be stuck on stderr itself.
                     // Exit code 4: not 3, which RecompLauncher reads as "ROM missing".
                     TerminateProcess(GetCurrentProcess(), watchdog_exit_code);
@@ -295,6 +309,7 @@ namespace {
                 }
             }
             CloseHandle(thread);
+            Sleep(10); // a crash waiting for the lock (it checks every 5 ms) gets it between threads
         }
         CloseHandle(snap);
         sp::dump_debug_ring();

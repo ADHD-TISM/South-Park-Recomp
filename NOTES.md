@@ -644,10 +644,12 @@ Iguana / Acclaim, Turok 2 engine.
     A thread that faults while it holds the lock never waits on itself; `__finally` frees
     the lock if an exception unwinds through a report. A second thread that crashes during
     a report waits for it instead of ending the process mid-report. Reports write to the
-    OS handle behind stderr (no CRT stream lock). A watchdog thread ends the process if a
-    report runs over 15 s: exit code 4 (3 means "ROM missing" to RecompLauncher), nothing
-    printed. Crash and first-chance reports have separate deadlines. The dump resumes each
-    thread before it prints.
+    OS handle behind stderr (no CRT stream lock), with CRLF line ends like the rest of the
+    log. A watchdog thread ends the process if a crash report runs over 15 s, or a
+    first-chance report over 60 s (those also run in healthy games: the runtime throws and
+    catches a C++ exception when a thread ends, and the first report loads the .pdb). Exit
+    code 4 (3 means "ROM missing" to RecompLauncher), nothing printed. The dump resumes each
+    thread before it prints and pauses 10 ms between threads, so a crash can take the lock.
     Checked with a test program that includes `sp_crash.cpp` (8 threads faulting together,
     re-entry, lock held by another thread, a stuck report, two threads crashing together).
 
