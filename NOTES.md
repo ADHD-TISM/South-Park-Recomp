@@ -697,6 +697,28 @@ Iguana / Acclaim, Turok 2 engine.
   `tools/keytest.ps1` reaches Options; `tools/chain.sh 4 8000 280 600`: 4 level ends,
   0 problem lines. `tools/keytest.ps1` misses its 53 s key on some runs, old build included
   (same recording): test timing, not this change.
+- Menu redraw race (v0.2.0 Codex review, 2026-12-08; `src/sp_render.cpp`, runtime patch). While
+  the settings menu holds the game, `update_screen` redraws the last display list from live
+  RDRAM (`sp::menu::draw` writes the menu into it, then RT64 reads it and presents). The hold
+  only withholds retraces, so the game's main loop (`func_00207044`) could still act on a
+  message during a redraw: a retrace let through just before the hold, a frame done message
+  (its handler rebuilds the dynamic buffers), or the first retrace after Resume. Now the redraw
+  waits for the main loop: `recomp::set_recv_watch` (runtime patch, `osRecvMesg_recomp`) calls
+  a hook before and after the main loop's receive on queue 0x800CD398. A redraw starts only while
+  the loop waits in that receive. If a message arrives during a redraw, the loop does not act on
+  it until the redraw and its present are done; meanwhile it yields 1 ms at a time
+  (`yield_self_1ms`), as if busy: game threads of a higher priority still run. The menu music
+  plays on (checked with `SP_AUDIO_DUMP`). Only the main loop receives from that queue
+  (`func_0020957C` also does, but nothing calls it). The hold and its release are unchanged. Rejected on the way (Codex): a mutex
+  taken by the hold release (does not cover pause entry), a retrace-count gate (a guess), a
+  native wait in the hook (stops the whole cooperative game if RT64 stalls). Known limit: a
+  present stalled inside RT64 keeps the loop waiting; the stalled gfx thread stops the game at
+  its next frame anyway (SP done comes after `send_dl`). 5 Codex rounds. Checked: `SP_MENU_SCRIPT`
+  open/close stress (open 90 to 400 ms, closed with Back or with Resume), 70 cycles in level 1
+  and 60 on the main menu, screenshots every 4 s, 0 problem lines, no bad frames; the cursor
+  still moves while held; quit with the menu open (window close and Quit game): exit 0 in
+  about 0.4 s; real-key swallow test (held Enter on Resume, fresh Enter, Alt+Enter) passes;
+  `tools/chain.sh 4 8000 280 600`: 4 level ends, 0 problem lines.
 
 Scripted path to level 1 (times in ms from start, 640x480 corner window):
 

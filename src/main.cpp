@@ -2227,6 +2227,8 @@ int main(int argc, char** argv) {
     cfg.error_handling_callbacks = { .message_box = message_box };
     cfg.threads_callbacks = { .get_game_thread_name = nullptr };
 
+    // The settings menu's redraw waits for the game's main loop (sp_render.cpp).
+    sp::renderer::watch_main_loop();
     recomp::start(cfg);
 
 #ifdef _WIN32

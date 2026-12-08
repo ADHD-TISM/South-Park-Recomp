@@ -16,7 +16,7 @@ recomps build by hand. Items marked "(main)" are on `main` but in no release yet
 
 | # | Section | Status | Have | Missing |
 |---|---------|--------|------|---------|
-| 1 | Settings menu | Partial | In-game menu (`sp_menu.cpp`): Escape or Back/Guide; volume, window mode, picture shape, render resolution, anti-aliasing, frame rate, stick layout, look direction, turn speed, look speed, FPS counter, Test rumble, Quit game; CONTROLS page with a drawn gamepad, rebinding of keys and pad buttons, and Reset for the controls; changed lines written back to `settings.cfg`. The keys that close the menu no longer reach the game (main) | Undo changes and Reset to defaults for the whole menu; a performance page; the menu shows a chosen MSAA level even when the GPU cannot do it and MSAA is off (main) |
+| 1 | Settings menu | Partial | In-game menu (`sp_menu.cpp`): Escape or Back/Guide; volume, window mode, picture shape, render resolution, anti-aliasing, frame rate, stick layout, look direction, turn speed, look speed, FPS counter, Test rumble, Quit game; CONTROLS page with a drawn gamepad, rebinding of keys and pad buttons, and Reset for the controls; changed lines written back to `settings.cfg`. The keys that close the menu no longer reach the game (main); the menu redraw no longer races the game on Resume (main) | Undo changes and Reset to defaults for the whole menu; a performance page; the menu shows a chosen MSAA level even when the GPU cannot do it and MSAA is off (main) |
 | 2 | Graphics API | Partial | RT64: D3D12 and Vulkan (`api` setting); graphics card choice (`gpu` setting) | NVIDIA and Intel checks |
 | 3 | Display and window | Partial | Windowed and fullscreen (F11, Alt+Enter), frame rate original (30) or interpolated to the display | Monitor picker by name, VRR and HDR not checked |
 | 4 | Resolution scaling | Partial | Render resolution that follows the window, 1x, 2x | A fixed 4x and 8x choice; output filter choice |
@@ -44,11 +44,10 @@ recomps build by hand. Items marked "(main)" are on `main` but in no release yet
 
 ## Open review findings
 
-From the Codex review of v0.2.0 (2026-12-07). The other 10 findings are fixed on `main` (the keyboard read race:
-the window thread publishes a key snapshot, see NOTES.md).
+From the Codex review of v0.2.0 (2026-12-07). All 11 findings are fixed on `main` (the keyboard read race: the
+window thread publishes a key snapshot; the menu redraw race: the redraw waits for the game's main loop; see
+NOTES.md).
 
-- Choosing Resume while the menu frame is being redrawn can let the game overwrite that frame's display list
-  (`sp_render.cpp` `update_screen`, the hold in `main.cpp`): a bad frame or a crash. Narrow timing window.
 - Older than the review (found in its follow-up): with the settings menu open, Return held, focus lost and
   regained, Windows' first key repeat can reach the menu as a fresh Enter and choose the current row.
 
@@ -58,7 +57,7 @@ In this order.
 
 1. A full play-through by hand (the README's open item), with a real pad and mouse on the CONTROLS page.
 2. Release v0.2.1 with the fixes on `main`; scan it and v0.2.0 on VirusTotal.
-3. The 2 open review findings, one at a time, each with real-key tests.
+3. The open review finding (Return repeat after a focus change), with real-key tests.
 4. Licences (18, P0): add the texts for the DXC DLLs and for every library linked in from RT64 and N64ModernRuntime.
 5. `skip_intro = after_first` (13).
 6. Config versioning (17): a version line and migration.
