@@ -624,6 +624,26 @@ Iguana / Acclaim, Turok 2 engine.
     with a message instead of crashing at boot. A refused delete of a bad copy no longer throws.
   - FPS counter: "Shown" counts successful presents only (rt64.patch) and restarts its
     window after the menu ("--" until the first new reading).
+- Controller Pak partial write (v0.2.0 Codex review, 2026-12-07; 5 Codex rounds on the fix,
+  `src/sp_pak.cpp`). A block write that failed after some bytes reached the file left the new
+  bytes on disk while the game got error 4 and RAM was rolled back. Now a failed block write
+  puts the old block back in RAM and on disk: first the old 32 bytes in place, else the whole
+  image through `controllerpak.mpk.new-<pid>` and a rename. If both fail, the pak is marked
+  stale: every later block write, and every 64th read, rewrites the whole image until one
+  works. The normal path is still one 32-byte write per block. Whole-image writes keep any
+  bytes past 32 KB (copied in 64 KB pieces, a short read aborts). A new pak is only ever
+  created with a no-replace move; if a pak appears meanwhile, saving stops for that run.
+  A bad pak is moved aside with a no-replace move too.
+  On POSIX the no-replace move is a hard link plus unlink: a new pak counts as saved once
+  linked; a leftover `.new-<pid>` name is removed before reuse, so it can never truncate the pak.
+  Test switch `SP_PAK_FAIL=N[:S]`: in-place block write N gets inverted bytes on disk and
+  fails; S=1 the in-place restore works, S=2 it fails and the whole image is written,
+  S=3 that fails too (stale). The log then says whether disk and image agree.
+  Checked (`tools/savetest.sh save`, N=17 = block 8, the inode table): fresh start; S=1 and
+  S=2 "disk matches image" (S=2 on a 64 KB pak, tail kept); S=3 "disk DIFFERS" then "stale
+  file repaired by a write"; the game retried and saved note 1 each time; then save and load,
+  0 problem lines. Known limit: two game copies on one pak at once are not locked against
+  each other (a swap of the file between the tail read and the rename is not caught).
 
 Scripted path to level 1 (times in ms from start, 640x480 corner window):
 
@@ -661,7 +681,7 @@ IJKL = C buttons, TFGH = D-pad. Gamepad: A, X = B, triggers = Z, right stick = C
 
 Environment switches for the game: `SP_VOLUME=0..100`, `SP_NOPAD=1` (ignore gamepads),
 `SP_PAD_SCRIPT` (scripted input, format in `src/main.cpp`), `SP_WINDOW=x,y,w,h`,
-`SP_MENU_SCRIPT`, `SP_AUTOPLAY`, `SP_TRACE_RUMBLE=1`, `SP_STICKS=n64`, `SP_PORTS=n`, `SP_NOPAK=1`, `SP_LEVEL_END=ms`, `SP_POKE=...`, `SP_AUDIO_DUMP=file`, `SP_TRACE_VI=1`,
+`SP_MENU_SCRIPT`, `SP_AUTOPLAY`, `SP_TRACE_RUMBLE=1`, `SP_STICKS=n64`, `SP_PORTS=n`, `SP_NOPAK=1`, `SP_PAK_FAIL=N[:S]` (test: fail pak block write N), `SP_LEVEL_END=ms`, `SP_POKE=...`, `SP_AUDIO_DUMP=file`, `SP_TRACE_VI=1`,
 `SP_DISPLAY=n`, `SP_TRACE=1` (PI DMA, RSP task log), `SP_TRACE_DL=1` (display list
 address check), `SP_DUMP_AT=n` (thread stacks after n seconds; read with
 `python -P tools/gamestacks.py run.log`), `SP_RT64_DEV=1`.
