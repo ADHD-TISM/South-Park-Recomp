@@ -44,11 +44,13 @@ recomps build by hand. Items marked "(main)" are on `main` but in no release yet
 
 ## Open review findings
 
-From the Codex review of v0.2.0 (2026-12-07). The other 9 findings are fixed on `main`.
+From the Codex review of v0.2.0 (2026-12-07). 9 findings are fixed on `main`; the keyboard read race is fixed
+on branch `claude/input-snapshot-9c5861` (the window thread publishes a key snapshot, see NOTES.md).
 
 - Choosing Resume while the menu frame is being redrawn can let the game overwrite that frame's display list
   (`sp_render.cpp` `update_screen`, the hold in `main.cpp`): a bad frame or a crash. Narrow timing window.
-- The game thread reads SDL's keyboard state and window focus while the window thread updates them, without a lock.
+- Older than the review (found in its follow-up): with the settings menu open, Return held, focus lost and
+  regained, Windows' first key repeat can reach the menu as a fresh Enter and choose the current row.
 
 ## Work list
 
