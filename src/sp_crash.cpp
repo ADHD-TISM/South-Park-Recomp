@@ -1,9 +1,18 @@
 // Crash reporter: prints the exception and a symbolised stack to stderr.
 // Needs the .pdb beside the executable for names and line numbers.
+//
+// Rules that keep a report from hanging the process:
+// - DbgHelp is single-threaded. All Sym* and StackWalk64 calls hold one lock (sym_owner).
+//   The first-chance report only tries it; the unhandled filter waits 3 s at most; a thread
+//   that faults while it holds the lock never waits on itself.
+// - Output goes straight to the OS handle behind stderr, not through the CRT stream lock.
+// - A watchdog thread, made at start-up, ends the process if one report runs over 15 s.
 #ifdef _WIN32
 #include <Windows.h>
 #include <DbgHelp.h>
 #include <TlHelp32.h>
+#include <io.h>
+#include <cstdarg>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -11,75 +20,141 @@
 #include "sp_game.h"
 
 namespace {
-    LONG WINAPI on_crash(EXCEPTION_POINTERS* info) {
-        static LONG entered = 0;
-        if (InterlockedExchange(&entered, 1) != 0) {
-            return EXCEPTION_CONTINUE_SEARCH;
+    // Write to the handle behind stderr (a console, a pipe, or the log file main.cpp reopens
+    // stderr to). stderr is unbuffered, so the order with fprintf output stays.
+    void out(const char* format, ...) {
+        char buf[1024];
+        va_list args;
+        va_start(args, format);
+        int n = _vsnprintf_s(buf, sizeof(buf), _TRUNCATE, format, args);
+        va_end(args);
+        if (n < 0) {
+            n = (int)strlen(buf);
         }
-        const EXCEPTION_RECORD* rec = info->ExceptionRecord;
-        HMODULE exe = GetModuleHandleW(nullptr);
-        fprintf(stderr, "\n[crash] code %08lX at %p (exe base %p)\n",
-            rec->ExceptionCode, rec->ExceptionAddress, (void*)exe);
-        if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2) {
-            fprintf(stderr, "[crash] %s address %p\n",
-                rec->ExceptionInformation[0] == 1 ? "write to" : "read of",
-                (void*)rec->ExceptionInformation[1]);
-            if (sp::rdram_base != nullptr) {
-                // Offset from RDRAM. KSEG0 0x80000000 is offset 0; a kuseg address V is 0x80000000 + V.
-                fprintf(stderr, "[crash] rdram offset 0x%llX\n",
-                    (unsigned long long)(rec->ExceptionInformation[1] - (ULONG_PTR)sp::rdram_base));
-            }
+        const int fd = _fileno(stderr);
+        if (fd < 0) {
+            return;
         }
-
-        HANDLE process = GetCurrentProcess();
-        SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
-        SymInitialize(process, nullptr, TRUE);
-
-        CONTEXT ctx = *info->ContextRecord;
-        STACKFRAME64 frame{};
-        frame.AddrPC.Offset = ctx.Rip;
-        frame.AddrPC.Mode = AddrModeFlat;
-        frame.AddrFrame.Offset = ctx.Rbp;
-        frame.AddrFrame.Mode = AddrModeFlat;
-        frame.AddrStack.Offset = ctx.Rsp;
-        frame.AddrStack.Mode = AddrModeFlat;
-
-        for (int i = 0; i < 40; i++) {
-            if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &ctx,
-                    nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr)) {
-                break;
-            }
-            DWORD64 pc = frame.AddrPC.Offset;
-            if (pc == 0) {
-                break;
-            }
-            char buf[sizeof(SYMBOL_INFO) + 256];
-            SYMBOL_INFO* sym = (SYMBOL_INFO*)buf;
-            sym->SizeOfStruct = sizeof(SYMBOL_INFO);
-            sym->MaxNameLen = 255;
-            DWORD64 disp = 0;
-            IMAGEHLP_LINE64 line{};
-            line.SizeOfStruct = sizeof(line);
-            DWORD line_disp = 0;
-            if (SymFromAddr(process, pc, &disp, sym)) {
-                if (SymGetLineFromAddr64(process, pc, &line_disp, &line)) {
-                    fprintf(stderr, "[crash] #%02d %s+0x%llX (%s:%lu)\n", i, sym->Name, disp, line.FileName, line.LineNumber);
-                }
-                else {
-                    fprintf(stderr, "[crash] #%02d %s+0x%llX\n", i, sym->Name, disp);
-                }
-            }
-            else {
-                fprintf(stderr, "[crash] #%02d %p\n", i, (void*)pc);
-            }
+        HANDLE handle = (HANDLE)_get_osfhandle(fd);
+        if (handle == nullptr || handle == INVALID_HANDLE_VALUE) {
+            return;
         }
-        fflush(stderr);
-        return EXCEPTION_EXECUTE_HANDLER;
+        // CRLF, as the text-mode stream gives the rest of the log.
+        char crlf[2 * sizeof(buf)];
+        DWORD len = 0;
+        for (int i = 0; i < n; i++) {
+            if (buf[i] == '\n') {
+                crlf[len++] = '\r';
+            }
+            crlf[len++] = buf[i];
+        }
+        DWORD written = 0;
+        WriteFile(handle, crlf, len, &written, nullptr);
     }
-}
 
-namespace {
-    void print_stack(HANDLE process, HANDLE thread, CONTEXT ctx, int max_frames) {
+    // ---- the DbgHelp lock
+    // Owner is a thread id (0 = free), so a thread that faults while it holds the lock (inside
+    // DbgHelp itself) sees that and skips the stack instead of waiting on itself.
+    volatile LONG sym_owner = 0;
+    bool sym_ready = false; // SymInitialize done; only touched with the lock held
+
+    enum class SymLock { Taken, Busy, Reentered };
+
+    SymLock sym_try_lock() {
+        const LONG self = (LONG)GetCurrentThreadId();
+        const LONG prev = InterlockedCompareExchange(&sym_owner, self, 0);
+        if (prev == 0) {
+            return SymLock::Taken;
+        }
+        return prev == self ? SymLock::Reentered : SymLock::Busy;
+    }
+
+    // Bounded wait: gives up after `ms` milliseconds.
+    SymLock sym_lock_for(DWORD ms) {
+        const ULONGLONG until = GetTickCount64() + ms;
+        for (;;) {
+            const SymLock got = sym_try_lock();
+            if (got != SymLock::Busy || GetTickCount64() >= until) {
+                return got;
+            }
+            Sleep(5);
+        }
+    }
+
+    void sym_unlock() {
+        InterlockedExchange(&sym_owner, 0);
+    }
+
+    // Call with the lock held.
+    void sym_init(HANDLE process) {
+        if (!sym_ready) {
+            SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+            sym_ready = SymInitialize(process, nullptr, TRUE) != FALSE;
+        }
+    }
+
+    const char* sym_skip_reason(SymLock got) {
+        return got == SymLock::Reentered ? "fault inside the stack printer" : "another thread is printing a stack";
+    }
+
+    // ---- the watchdog
+    // One deadline per kind of report, so the end of one never clears the other.
+    // GetTickCount64() when the report began; 0 = none running.
+    volatile LONG64 crash_since = 0;       // the unhandled filter (never cleared: the process ends)
+    volatile LONG64 first_chance_since = 0; // a first-chance report (one at a time: it holds the lock)
+    HANDLE report_event = nullptr;         // wakes the watchdog
+    constexpr ULONGLONG report_limit_ms = 15000;
+    // First-chance reports also run in healthy games (the runtime throws and catches a C++
+    // exception when a thread ends), and the first one loads the .pdb: a longer limit, so a
+    // slow symbol load never ends a game that would have gone on.
+    constexpr ULONGLONG first_chance_limit_ms = 60000;
+    constexpr UINT watchdog_exit_code = 4;
+
+    void report_begin(volatile LONG64& since) {
+        InterlockedExchange64(&since, (LONG64)GetTickCount64());
+        if (report_event != nullptr) {
+            SetEvent(report_event);
+        }
+    }
+
+    // True if the report is still running past its deadline. The deadline is claimed (set to
+    // -1) atomically, so a report that ended after the read is never taken as stuck.
+    bool overdue(volatile LONG64& since, ULONGLONG limit_ms, bool& running) {
+        const LONG64 start = since;
+        if (start == 0) {
+            return false;
+        }
+        running = true;
+        if (start < 0 || GetTickCount64() - (ULONGLONG)start <= limit_ms) {
+            return false;
+        }
+        return InterlockedCompareExchange64(&since, -1, start) == start;
+    }
+
+    DWORD WINAPI watchdog_thread(LPVOID) {
+        for (;;) {
+            WaitForSingleObject(report_event, INFINITE);
+            for (;;) {
+                bool running = false;
+                if (overdue(crash_since, report_limit_ms, running) ||
+                        overdue(first_chance_since, first_chance_limit_ms, running)) {
+                    // Nothing is printed: a stalled report may be stuck on stderr itself.
+                    // Exit code 4: not 3, which RecompLauncher reads as "ROM missing".
+                    TerminateProcess(GetCurrentProcess(), watchdog_exit_code);
+                }
+                if (!running) {
+                    break;
+                }
+                Sleep(250);
+            }
+        }
+    }
+
+    // Thread id of the thread inside the unhandled filter (0 = none).
+    volatile LONG reporter = 0;
+
+    // ---- stack printing (call with the DbgHelp lock held)
+    void print_stack(HANDLE process, HANDLE thread, CONTEXT ctx, int max_frames, const char* prefix, bool numbered) {
         STACKFRAME64 frame{};
         frame.AddrPC.Offset = ctx.Rip;
         frame.AddrPC.Mode = AddrModeFlat;
@@ -101,33 +176,104 @@ namespace {
             sym->SizeOfStruct = sizeof(SYMBOL_INFO);
             sym->MaxNameLen = 255;
             DWORD64 disp = 0;
+            char number[16] = "";
+            if (numbered) {
+                _snprintf_s(number, sizeof(number), _TRUNCATE, "#%02d ", i);
+            }
             if (SymFromAddr(process, pc, &disp, sym)) {
                 IMAGEHLP_LINE64 line{};
                 line.SizeOfStruct = sizeof(line);
                 DWORD line_disp = 0;
                 if (SymGetLineFromAddr64(process, pc, &line_disp, &line)) {
-                    const char* base = strrchr(line.FileName, '\\');
-                    fprintf(stderr, "    %s+0x%llX (%s:%lu)\n", sym->Name, disp, base ? base + 1 : line.FileName, line.LineNumber);
+                    const char* file = line.FileName;
+                    if (!numbered) {
+                        const char* base = strrchr(line.FileName, '\\');
+                        file = base ? base + 1 : line.FileName;
+                    }
+                    out("%s%s%s+0x%llX (%s:%lu)\n", prefix, number, sym->Name, disp, file, line.LineNumber);
                 }
                 else {
-                    fprintf(stderr, "    %s+0x%llX\n", sym->Name, disp);
+                    out("%s%s%s+0x%llX\n", prefix, number, sym->Name, disp);
                 }
+            }
+            else if (numbered) {
+                out("%s%s%p\n", prefix, number, (void*)pc);
             }
         }
     }
 
-    // Print the stack of every thread that is inside recompiled game code
-    // (a frame named func_* or *_recomp), after SP_DUMP_AT seconds.
+    // Call with the DbgHelp lock held. Prints `header` and a stack, then frees the lock (and
+    // clears the first-chance deadline, if asked) even if an exception unwinds through here.
+    void locked_stack(const char* header, HANDLE thread, const CONTEXT* ctx, int max_frames,
+            const char* prefix, bool numbered, bool first_chance) {
+        __try {
+            if (first_chance) {
+                report_begin(first_chance_since);
+            }
+            out("%s", header);
+            HANDLE process = GetCurrentProcess();
+            sym_init(process);
+            print_stack(process, thread, *ctx, max_frames, prefix, numbered);
+        }
+        __finally {
+            // Deadline first: once the lock is free, the next report may arm its own.
+            if (first_chance) {
+                InterlockedExchange64(&first_chance_since, 0);
+            }
+            sym_unlock();
+        }
+    }
+
+    LONG WINAPI on_crash(EXCEPTION_POINTERS* info) {
+        const LONG self = (LONG)GetCurrentThreadId();
+        const LONG prev = InterlockedCompareExchange(&reporter, self, 0);
+        if (prev != 0) {
+            // A second crashing thread: returning now would end the process in the middle of
+            // the first thread's report. Wait: the first thread ends the process when its report
+            // is done, or the watchdog ends it at the report's deadline. The extra second only
+            // matters if the watchdog thread could not be made. A fault inside the report itself
+            // (same thread) ends the process at once.
+            if (prev != self) {
+                Sleep((DWORD)report_limit_ms + 1000);
+            }
+            return EXCEPTION_EXECUTE_HANDLER;
+        }
+        report_begin(crash_since); // never ended: the process ends after this report
+        const EXCEPTION_RECORD* rec = info->ExceptionRecord;
+        HMODULE exe = GetModuleHandleW(nullptr);
+        out("\n[crash] code %08lX at %p (exe base %p)\n", rec->ExceptionCode, rec->ExceptionAddress, (void*)exe);
+        if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2) {
+            out("[crash] %s address %p\n",
+                rec->ExceptionInformation[0] == 1 ? "write to" : "read of",
+                (void*)rec->ExceptionInformation[1]);
+            if (sp::rdram_base != nullptr) {
+                // Offset from RDRAM. KSEG0 0x80000000 is offset 0; a kuseg address V is 0x80000000 + V.
+                out("[crash] rdram offset 0x%llX\n",
+                    (unsigned long long)(rec->ExceptionInformation[1] - (ULONG_PTR)sp::rdram_base));
+            }
+        }
+        const SymLock got = sym_lock_for(3000);
+        if (got != SymLock::Taken) {
+            out("[crash] no stack: %s\n", sym_skip_reason(got));
+            return EXCEPTION_EXECUTE_HANDLER;
+        }
+        locked_stack("", GetCurrentThread(), info->ContextRecord, 40, "[crash] ", true, false);
+        return EXCEPTION_EXECUTE_HANDLER;
+    }
+
+    // Print the stack of every thread, after SP_DUMP_AT seconds. Each thread is stopped only
+    // to read its registers, then resumed before anything is printed: a stopped thread that
+    // holds a lock (heap, loader, CRT) cannot block the dump.
     DWORD WINAPI dump_thread(LPVOID param) {
         Sleep((DWORD)(uintptr_t)param * 1000);
-        HANDLE process = GetCurrentProcess();
-        SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
-        SymInitialize(process, nullptr, TRUE);
         DWORD self = GetCurrentThreadId();
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snap == INVALID_HANDLE_VALUE) {
+            return 0;
+        }
         THREADENTRY32 te{};
         te.dwSize = sizeof(te);
-        fprintf(stderr, "\n[dump] thread stacks\n");
+        out("\n[dump] thread stacks\n");
         for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
             if (te.th32OwnerProcessID != GetCurrentProcessId() || te.th32ThreadID == self) {
                 continue;
@@ -136,47 +282,65 @@ namespace {
             if (thread == nullptr) {
                 continue;
             }
-            SuspendThread(thread);
             CONTEXT ctx{};
             ctx.ContextFlags = CONTEXT_FULL;
-            if (GetThreadContext(thread, &ctx)) {
+            bool have_ctx = false;
+            if (SuspendThread(thread) != (DWORD)-1) {
+                have_ctx = GetThreadContext(thread, &ctx) != FALSE;
+                ResumeThread(thread);
+            }
+            if (have_ctx) {
+                char header[256];
                 PWSTR name = nullptr;
                 GetThreadDescription(thread, &name);
-                fprintf(stderr, "[dump] thread %lu %ls\n", te.th32ThreadID, name ? name : L"");
+                _snprintf_s(header, sizeof(header), _TRUNCATE, "[dump] thread %lu %ls\n", te.th32ThreadID, name ? name : L"");
                 if (name) {
                     LocalFree(name);
                 }
-                print_stack(process, thread, ctx, 14);
+                // The lock is taken per thread, so a crash meanwhile is not kept waiting long.
+                const SymLock got = sym_lock_for(3000);
+                if (got == SymLock::Taken) {
+                    // The thread runs again: frames past its current depth may be stale. Reads go
+                    // through ReadProcessMemory, so a changed stack gives wrong frames, not a fault.
+                    locked_stack(header, thread, &ctx, 14, "    ", false, false);
+                }
+                else {
+                    out("[dump] thread %lu: no stack: %s\n", te.th32ThreadID, sym_skip_reason(got));
+                }
             }
-            ResumeThread(thread);
             CloseHandle(thread);
+            Sleep(10); // a crash waiting for the lock (it checks every 5 ms) gets it between threads
         }
         CloseHandle(snap);
         sp::dump_debug_ring();
-        fflush(stderr);
         return 0;
     }
-}
 
-namespace {
     // First-chance report. Catches what the unhandled filter never sees: C++
-    // exceptions that end in std::terminate, stack overflows, fail-fast paths.
+    // exceptions that end in std::terminate, stack overflows. (Fail-fast skips all handlers.)
     LONG WINAPI on_first_chance(EXCEPTION_POINTERS* info) {
         DWORD code = info->ExceptionRecord->ExceptionCode;
         // Thread naming and debugger output use exceptions: ignore them.
         if (code == 0x406D1388 || code == 0x40010006 || code == 0x4001000A || (code & 0xF0000000) != 0xC0000000 && code != 0xE06D7363) {
             return EXCEPTION_CONTINUE_SEARCH;
         }
-        static LONG reports = 0;
-        if (InterlockedIncrement(&reports) > 3) {
+        // A fault inside the crash report itself: leave it to the unhandled filter.
+        if (reporter == (LONG)GetCurrentThreadId()) {
             return EXCEPTION_CONTINUE_SEARCH;
         }
-        fprintf(stderr, "\n[first-chance] code %08lX at %p\n", code, info->ExceptionRecord->ExceptionAddress);
-        HANDLE process = GetCurrentProcess();
-        SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
-        SymInitialize(process, nullptr, TRUE);
-        print_stack(process, GetCurrentThread(), *info->ContextRecord, 16);
-        fflush(stderr);
+        char header[128]; // formatted before the lock: nothing that can fault runs between lock and __try
+        _snprintf_s(header, sizeof(header), _TRUNCATE, "\n[first-chance] code %08lX at %p\n", code, info->ExceptionRecord->ExceptionAddress);
+        // Never wait here: a thread that finds the lock taken (or faults while holding it)
+        // skips its report. Only reports that ran count toward the limit of 3.
+        if (sym_try_lock() != SymLock::Taken) {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        static int reports = 0; // only changed with the lock held
+        if (++reports > 3) {
+            sym_unlock();
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        locked_stack(header, GetCurrentThread(), info->ContextRecord, 16, "    ", false, true); // arms the deadline, frees the lock
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
@@ -186,6 +350,14 @@ namespace {
 }
 
 void sp::install_crash_handler() {
+    report_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (report_event != nullptr) {
+        HANDLE watchdog = CreateThread(nullptr, 64 * 1024, watchdog_thread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+        if (watchdog != nullptr) {
+            SetThreadDescription(watchdog, L"crash report watchdog");
+            CloseHandle(watchdog);
+        }
+    }
     SetUnhandledExceptionFilter(on_crash);
     AddVectoredExceptionHandler(1, on_first_chance);
     atexit(on_exit_report);

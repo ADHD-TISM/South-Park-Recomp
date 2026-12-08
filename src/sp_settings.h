@@ -57,7 +57,9 @@ namespace sp {
     std::string resolved_pad_c_stick(const Settings& s);
 
     // Load the file (creating it if missing). Returns false if a key or value was not understood;
-    // `error` then names it. Unknown keys do not stop the load.
+    // `error` then names it. Unknown keys do not stop the load. A file that exists but cannot be
+    // read is never replaced: the run uses the defaults, returns false and names the file in
+    // `error`. Also false if the defaults file cannot be created, written or closed.
     bool load_settings(const std::filesystem::path& config_dir, std::string& error);
 
     // Write the current values of `keys` back to the file. Other lines, comments and the
