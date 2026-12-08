@@ -53,9 +53,11 @@ namespace {
         main_loop_waiting = true;
     }
 
-    // False while a replay runs: the runtime then yields the main loop 1 ms and asks again, so
-    // the game's other threads (the menu music) still run. Not a native wait, which would stop
-    // the whole cooperative game if the renderer stalled mid-replay.
+    // False while a replay runs: the runtime then yields the main loop 1 ms and asks again, as
+    // if the loop were busy: external messages still arrive, and game threads of a higher
+    // priority still run. Not a native wait, which would stop the whole cooperative game if
+    // the renderer stalled mid-replay. Assumes the main loop is the only thread that receives
+    // from this queue (func_0020957C also does, but nothing calls it).
     bool main_loop_may_go_on() {
         std::lock_guard lock{ main_loop_mutex };
         if (replaying) {

@@ -1,5 +1,5 @@
 diff --git a/librecomp/include/librecomp/game.hpp b/librecomp/include/librecomp/game.hpp
-index a4cf7e8..c8cc996 100644
+index a4cf7e8..bdf5468 100644
 --- a/librecomp/include/librecomp/game.hpp
 +++ b/librecomp/include/librecomp/game.hpp
 @@ -126,6 +126,16 @@ namespace recomp {
@@ -10,10 +10,10 @@ index a4cf7e8..c8cc996 100644
 +    bool map_tlb_view(uint32_t vaddr, uint32_t paddr, uint32_t size);
 +    /// South Park: commit zeroed memory at a virtual address range. See recomp.cpp.
 +    bool commit_virtual(uint32_t vaddr, uint32_t size);
-+    /// South Park: call `before` when a game thread is about to block in osRecvMesg on queue
-+    /// `mq`, and `may_go_on` once that receive returns, on the receiving thread. While
-+    /// `may_go_on` returns false the thread yields 1 ms at a time, so the game's other threads
-+    /// keep running, and asks again. One queue; set once before the game starts.
++    /// South Park: call `before` when a game thread is about to receive from queue `mq`
++    /// (osRecvMesg), and `may_go_on` once that receive returns, on the receiving thread. While
++    /// `may_go_on` returns false the thread yields 1 ms at a time, as if busy (game threads of a
++    /// higher priority still run), and asks again. One queue; set once before the game starts.
 +    void set_recv_watch(int32_t mq, void (*before)(), bool (*may_go_on)());
 +
      SaveType get_save_type();

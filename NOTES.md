@@ -707,8 +707,9 @@ Iguana / Acclaim, Turok 2 engine.
   a hook before and after the main loop's receive on queue 0x800CD398. A redraw starts only while
   the loop waits in that receive. If a message arrives during a redraw, the loop does not act on
   it until the redraw and its present are done; meanwhile it yields 1 ms at a time
-  (`yield_self_1ms`), so the other game threads still run (the menu music plays on, checked with
-  `SP_AUDIO_DUMP`). The hold and its release are unchanged. Rejected on the way (Codex): a mutex
+  (`yield_self_1ms`), as if busy: game threads of a higher priority still run. The menu music
+  plays on (checked with `SP_AUDIO_DUMP`). Only the main loop receives from that queue
+  (`func_0020957C` also does, but nothing calls it). The hold and its release are unchanged. Rejected on the way (Codex): a mutex
   taken by the hold release (does not cover pause entry), a retrace-count gate (a guess), a
   native wait in the hook (stops the whole cooperative game if RT64 stalls). Known limit: a
   present stalled inside RT64 keeps the loop waiting; the stalled gfx thread stops the game at
