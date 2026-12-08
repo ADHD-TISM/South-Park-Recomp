@@ -10,12 +10,14 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 
 #define HLSL_CPU
 #include "hle/rt64_application.h"
 
 #include "ultramodern/ultramodern.hpp"
 #include "ultramodern/config.hpp"
+#include "librecomp/game.hpp"
 
 #include "sp_render.h"
 #include "sp_game.h"
@@ -29,9 +31,44 @@ extern std::atomic_bool ultramodern_hold_retrace;
 static OSTask last_task{};
 static bool have_last_task = false;
 // Screen updates since the last display list arrived. The held game still finishes the frame
-// it was building, so the redraw waits until no list has come for a few retraces: then the
-// game's threads are blocked and the list's memory is no longer being rewritten.
+// it was building, so the redraw waits until no list has come for a few retraces. (Pacing
+// only: what keeps the game out of the list's memory is the main loop watch below.)
 static int updates_since_list = 0;
+
+// The menu replay (update_screen) reads and writes live RDRAM: the last display list and the
+// memory it points to. The game writes that memory on its main loop thread (func_00207044),
+// which acts on each message from queue 0x800CD398 (1 retrace, 2 frame done: the frame done
+// handler rebuilds the dynamic buffers). A replay starts only while that thread waits in its
+// receive, and the thread cannot leave the receive until the replay and its present are done
+// (recomp::set_recv_watch, runtime patch). The settings menu's hold does not decide this: a
+// retrace let through just before the hold, or a frame done message, still wakes the loop.
+namespace {
+    constexpr int32_t main_loop_queue = (int32_t)0x800CD398;
+    std::mutex main_loop_mutex;
+    bool main_loop_waiting = false; // under main_loop_mutex
+    bool replaying = false;         // under main_loop_mutex
+
+    void main_loop_before_receive() {
+        std::lock_guard lock{ main_loop_mutex };
+        main_loop_waiting = true;
+    }
+
+    // False while a replay runs: the runtime then yields the main loop 1 ms and asks again, so
+    // the game's other threads (the menu music) still run. Not a native wait, which would stop
+    // the whole cooperative game if the renderer stalled mid-replay.
+    bool main_loop_may_go_on() {
+        std::lock_guard lock{ main_loop_mutex };
+        if (replaying) {
+            return false;
+        }
+        main_loop_waiting = false;
+        return true;
+    }
+}
+
+void sp::renderer::watch_main_loop() {
+    recomp::set_recv_watch(main_loop_queue, main_loop_before_receive, main_loop_may_go_on);
+}
 // The colour image (frame buffer) the last display list drew into.
 static uint32_t debug_last_cimg = 0; // SP_MENU_DEBUG only
 
@@ -799,7 +836,32 @@ void sp::renderer::RT64Context::update_screen() {
             (uint32_t)ultramodern::renderer::get_vi_regs()->VI_ORIGIN_REG, (uint32_t)ultramodern::renderer::get_vi_regs()->VI_WIDTH_REG);
     }
     static const int gate = std::getenv("SP_MENU_GATE") ? std::atoi(std::getenv("SP_MENU_GATE")) : 4;
+    bool replay = false;
     if (have_last_task && updates_since_list >= gate && ultramodern_hold_retrace.load(std::memory_order_relaxed) && sp::menu::is_open()) {
+        // Only while the game's main loop waits for a message (see main_loop_queue); it then
+        // stays in its receive until `replaying` is cleared below, after the present.
+        {
+            std::lock_guard lock{ main_loop_mutex };
+            replay = main_loop_waiting;
+            replaying = replay;
+        }
+        static int busy_lines = 0;
+        if (!replay && busy_lines < 20) {
+            busy_lines++;
+            fprintf(stderr, "[sp] menu redraw skipped: the game's main loop is running\n");
+        }
+    }
+    // Clears `replaying` and lets the main loop go on, also if the code below throws.
+    struct ReplayEnd {
+        bool active;
+        ~ReplayEnd() {
+            if (active) {
+                std::lock_guard lock{ main_loop_mutex };
+                replaying = false;
+            }
+        }
+    } replay_end{ replay };
+    if (replay) {
         sp::menu::draw(app->core.RDRAM, (uint32_t)last_task.t.data_ptr);
         app->state->rsp->reset();
         app->interpreter->loadUCodeGBI(last_task.t.ucode & 0x3FFFFFF, last_task.t.ucode_data & 0x3FFFFFF, true);
@@ -817,6 +879,7 @@ void sp::renderer::RT64Context::update_screen() {
             vi->VI_ORIGIN_REG = (shown & 0x00FFFFFF) + vi->VI_WIDTH_REG * bytes_per_pixel;
         }
     }
+    // The present reads the frame the replay drew, still with the main loop waiting.
     app->updateScreen();
 }
 

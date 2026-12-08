@@ -1,8 +1,8 @@
 diff --git a/librecomp/include/librecomp/game.hpp b/librecomp/include/librecomp/game.hpp
-index a4cf7e8..86ad7ec 100644
+index a4cf7e8..c8cc996 100644
 --- a/librecomp/include/librecomp/game.hpp
 +++ b/librecomp/include/librecomp/game.hpp
-@@ -126,6 +126,11 @@ namespace recomp {
+@@ -126,6 +126,16 @@ namespace recomp {
      /// 
      void start(const Configuration& cfg);
  
@@ -10,6 +10,11 @@ index a4cf7e8..86ad7ec 100644
 +    bool map_tlb_view(uint32_t vaddr, uint32_t paddr, uint32_t size);
 +    /// South Park: commit zeroed memory at a virtual address range. See recomp.cpp.
 +    bool commit_virtual(uint32_t vaddr, uint32_t size);
++    /// South Park: call `before` when a game thread is about to block in osRecvMesg on queue
++    /// `mq`, and `may_go_on` once that receive returns, on the receiving thread. While
++    /// `may_go_on` returns false the thread yields 1 ms at a time, so the game's other threads
++    /// keep running, and asks again. One queue; set once before the game starts.
++    void set_recv_watch(int32_t mq, void (*before)(), bool (*may_go_on)());
 +
      SaveType get_save_type();
      bool eeprom_allowed();
@@ -164,6 +169,51 @@ index 850689d..bc70f11 100644
  #else
      // munmap returns -1 on failure.
      free_failed = (munmap(rdram, allocation_size) == -1);
+diff --git a/librecomp/src/ultra_translation.cpp b/librecomp/src/ultra_translation.cpp
+index e0d367e..79e87c6 100644
+--- a/librecomp/src/ultra_translation.cpp
++++ b/librecomp/src/ultra_translation.cpp
+@@ -2,6 +2,7 @@
+ #include <ultramodern/ultra64.h>
+ #include <ultramodern/ultramodern.hpp>
+ #include "recomp.h"
++#include "librecomp/game.hpp"
+ 
+ extern "C" void osInitialize_recomp(uint8_t * rdram, recomp_context * ctx) {
+     osInitialize();
+@@ -49,8 +50,32 @@ extern "C" void osCreateMesgQueue_recomp(uint8_t* rdram, recomp_context* ctx) {
+     osCreateMesgQueue(rdram, (int32_t)ctx->r4, (int32_t)ctx->r5, (s32)ctx->r6);
+ }
+ 
++// South Park: one watched queue (recomp::set_recv_watch). Set before any game thread runs.
++static int32_t recv_watch_mq = 0;
++static void (*recv_watch_before)() = nullptr;
++static bool (*recv_watch_may_go_on)() = nullptr;
++
++extern "C" void yield_self_1ms(RDRAM_ARG1); // scheduling.cpp
++
++void recomp::set_recv_watch(int32_t mq, void (*before)(), bool (*may_go_on)()) {
++    recv_watch_mq = mq;
++    recv_watch_before = before;
++    recv_watch_may_go_on = may_go_on;
++}
++
+ extern "C" void osRecvMesg_recomp(uint8_t* rdram, recomp_context* ctx) {
++    const bool watched = recv_watch_mq != 0 && (int32_t)ctx->r4 == recv_watch_mq;
++    if (watched) {
++        recv_watch_before();
++    }
+     ctx->r2 = osRecvMesg(rdram, (int32_t)ctx->r4, (int32_t)ctx->r5, (s32)ctx->r6);
++    if (watched) {
++        // A cooperative wait: this thread counts as running, as if it were busy with the
++        // message, and external messages still reach the game's other threads.
++        while (!recv_watch_may_go_on()) {
++            yield_self_1ms(rdram);
++        }
++    }
+ }
+ 
+ extern "C" void osSendMesg_recomp(uint8_t* rdram, recomp_context* ctx) {
 diff --git a/ultramodern/include/ultramodern/config.hpp b/ultramodern/include/ultramodern/config.hpp
 index 2f22456..25959da 100644
 --- a/ultramodern/include/ultramodern/config.hpp

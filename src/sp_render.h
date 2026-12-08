@@ -33,6 +33,10 @@ namespace sp {
             std::unique_ptr<RT64::Application> app;
         };
 
+        // Install the watch on the game's main loop receive that the settings menu's redraw
+        // (update_screen) waits for. Call once, before the game starts.
+        void watch_main_loop();
+
         std::unique_ptr<ultramodern::renderer::RendererContext> create_render_context(uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode);
     }
 }
