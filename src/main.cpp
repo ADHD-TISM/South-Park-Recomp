@@ -592,6 +592,8 @@ namespace {
 #ifndef _WIN32
             case SDL_KEYUP:
                 // Return let go: a later press is a game key again (Windows: on_windows_message).
+                // Known limit off Windows: SDL's key reset on focus loss also lands here while
+                // Return is held, so a key repeat after focus returns can reach the game as Start.
                 if (event.key.keysym.scancode == SDL_SCANCODE_RETURN) {
                     return_held_back = false;
                 }

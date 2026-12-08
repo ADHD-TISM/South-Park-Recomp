@@ -685,8 +685,8 @@ Iguana / Acclaim, Turok 2 engine.
   that toggles fullscreen). Main Return's native Windows messages end it
   (`SDL_SetWindowsMessageHook`, `on_windows_message`): a key-up, or a fresh press (previous
   state up; this also covers Return let go in another window). Keypad Enter does not count.
-  SDL's own key events cannot end it: on focus loss SDL sends a Return key-up while the key is still held, and the
-  first repeat after focus returns comes as a new press. Known limit: if Alt+Enter, its release
+  SDL's own key events cannot end it: on focus loss SDL sends a Return key-up while the key is
+  still held, and the first repeat after focus returns comes as a new press. Known limit: if Alt+Enter, its release
   and a new Return press all land in one pump (about 1 ms), that new press is held back until
   let go (no Start leaks). Settings menu: `menu_key` arms the swallow bits and sets
   `menu_open` under the snapshot lock before the key goes to the menu; `get_input` counts the

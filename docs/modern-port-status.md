@@ -44,8 +44,8 @@ recomps build by hand. Items marked "(main)" are on `main` but in no release yet
 
 ## Open review findings
 
-From the Codex review of v0.2.0 (2026-12-07). 9 findings are fixed on `main`; the keyboard read race is fixed
-on branch `claude/input-snapshot-9c5861` (the window thread publishes a key snapshot, see NOTES.md).
+From the Codex review of v0.2.0 (2026-12-07). The other 10 findings are fixed on `main` (the keyboard read race:
+the window thread publishes a key snapshot, see NOTES.md).
 
 - Choosing Resume while the menu frame is being redrawn can let the game overwrite that frame's display list
   (`sp_render.cpp` `update_screen`, the hold in `main.cpp`): a bad frame or a crash. Narrow timing window.
