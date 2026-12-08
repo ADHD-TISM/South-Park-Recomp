@@ -95,8 +95,63 @@ namespace {
     // nothing (port 1 keeps it: the keyboard and mouse share that port).
     uint16_t held_back[4] = {};
     // Alt+Enter was pressed: the keyboard's Return is not a game key until it is let go, even
-    // if Alt is let go first. Window thread sets it, get_input clears it.
-    std::atomic_bool return_held_back{ false };
+    // if Alt is let go first. Window thread only (on_windows_message, update_gfx); get_input
+    // sees it through KeySnapshot::skip_return.
+    bool return_held_back = false;
+    // The keyboard as the window thread left it after its last event loop (update_gfx). SDL
+    // changes its own key array and the window flags while the window thread pumps events, so
+    // the game thread (get_input) reads this copy instead. Guarded by key_snapshot_mutex.
+    struct KeySnapshot {
+        std::array<Uint8, SDL_NUM_SCANCODES> keys{};
+        bool focused = false;       // the window has keyboard focus
+        bool skip_return = false;   // Return is not a game key (Alt held, or return_held_back)
+        // The settings menu is open, or a key went to it since this copy was taken (menu_key
+        // sets it at once). get_input treats the menu as open until the next copy, so a port's
+        // swallow bit is used up only against keys that include the menu's closing key.
+        bool menu_open = false;
+    };
+#ifdef _WIN32
+    HWND window_hwnd = nullptr;
+    // Window thread: SDL calls this for each Windows message its event pump takes from the
+    // queue, in arrival order, before TranslateMessage and before update_gfx handles the SDL
+    // events of that pump. It ends return_held_back (set by the Alt+Enter key event) on the main
+    // Return key's real messages: a key-up, or a fresh press (previous state up, bit 30), which
+    // means it was let go in between (also when it was let go while another window had focus,
+    // which sends no key-up here). SDL's own events cannot do this: when focus leaves, SDL
+    // sends a Return key-up while the key is still held, and after focus returns its first key
+    // repeat comes as a new press. Keypad Enter (extended key, bit 24) is a different key.
+    void SDLCALL on_windows_message(void*, void* hwnd, unsigned int message, Uint64 w_param, Sint64 l_param) {
+        if (hwnd != window_hwnd || w_param != VK_RETURN || (l_param & (1LL << 24)) != 0) {
+            return;
+        }
+        const bool key_up = message == WM_KEYUP || message == WM_SYSKEYUP;
+        const bool fresh_press = (message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && (l_param & (1LL << 30)) == 0;
+        if (key_up || fresh_press) {
+            return_held_back = false;
+        }
+    }
+#endif
+    std::mutex key_snapshot_mutex;
+    KeySnapshot key_snapshot;
+    // SDL calls this on the thread that queues each event (key and window events: the window
+    // thread; the lock covers any other caller), also inside Windows' own loop while
+    // the window is moved or resized, when update_gfx does not run and publish. A key let go, or
+    // focus lost, leaves the published copy at once. Only removals: a copy may lose a key before
+    // its event is handled, never gain one (Alt+Enter needs the key-down handled first).
+    int SDLCALL on_sdl_event(void*, SDL_Event* event) {
+        if (event->type == SDL_KEYUP) {
+            const int code = (int)event->key.keysym.scancode;
+            if (code >= 0 && code < SDL_NUM_SCANCODES) {
+                std::lock_guard snapshot_lock{ key_snapshot_mutex };
+                key_snapshot.keys[code] = 0;
+            }
+        }
+        else if (event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+            std::lock_guard snapshot_lock{ key_snapshot_mutex };
+            key_snapshot.focused = false;
+        }
+        return 1;
+    }
     std::atomic_int turn_percent{ 100 }, look_percent{ 100 };   // turn_sensitivity, look_sensitivity
 
     uint64_t pack_motion(int32_t x, int32_t y) {
@@ -255,6 +310,11 @@ namespace {
         SDL_SysWMinfo wm_info;
         SDL_VERSION(&wm_info.version);
         SDL_GetWindowWMInfo(window, &wm_info);
+#ifdef _WIN32
+        window_hwnd = wm_info.info.win.window;
+        SDL_SetWindowsMessageHook(on_windows_message, nullptr);
+#endif
+        SDL_AddEventWatch(on_sdl_event, nullptr);
         return ultramodern::renderer::WindowHandle{ wm_info.info.win.window, GetCurrentThreadId() };
     }
 
@@ -283,8 +343,13 @@ namespace {
         // The key that closes the menu (Enter or A on Resume) is still held when the game reads
         // the controls again, and Enter is also N64 Start: the game's pause menu opened at once.
         // Set before the press, so no read can see the menu closed and the swallow not yet set.
+        // The key copy get_input reads predates this key: keep the menu counted as open until
+        // update_gfx publishes a copy with this key in it. Under the snapshot lock, where
+        // get_input claims its swallow bit, so no read claims it against the older copy.
         if (sp::menu::is_open()) {
+            std::lock_guard snapshot_lock{ key_snapshot_mutex };
             swallow_ports.fetch_or(0xFu);
+            key_snapshot.menu_open = true;
         }
         switch (sp::menu::press(key)) {
         case sp::menu::Result::Changed:
@@ -493,7 +558,7 @@ namespace {
                 if (event.key.repeat == 0 && (event.key.keysym.scancode == SDL_SCANCODE_F11 ||
                         (event.key.keysym.scancode == SDL_SCANCODE_RETURN && (event.key.keysym.mod & KMOD_ALT)))) {
                     if (event.key.keysym.scancode == SDL_SCANCODE_RETURN) {
-                        return_held_back.store(true);   // Enter is also N64 Start by default
+                        return_held_back = true;   // Enter is also N64 Start by default
                     }
                     fullscreen_now = !fullscreen_now;
                     sp::menu::set_fullscreen(fullscreen_now);
@@ -524,6 +589,16 @@ namespace {
                     }
                 }
                 break;
+#ifndef _WIN32
+            case SDL_KEYUP:
+                // Return let go: a later press is a game key again (Windows: on_windows_message).
+                // Known limit off Windows: SDL's key reset on focus loss also lands here while
+                // Return is held, so a key repeat after focus returns can reach the game as Start.
+                if (event.key.keysym.scancode == SDL_SCANCODE_RETURN) {
+                    return_held_back = false;
+                }
+                break;
+#endif
             case SDL_CONTROLLERBUTTONDOWN:
                 // The CONTROLS page waits for a gamepad button (Back or Guide cancels).
                 if (int waiting = sp::menu::capturing(); waiting != 0) {
@@ -668,6 +743,21 @@ namespace {
         // The settings menu (opened by a gamepad too) and mouse = off let the mouse go.
         if (mouse_captured.load(std::memory_order_relaxed) && (sp::menu::is_open() || !mouse_on.load(std::memory_order_relaxed))) {
             release_mouse();
+        }
+        // Publish the keyboard for get_input. Taken after the event loop, so every key change
+        // in this copy has had its event handled above (Alt+Enter has set return_held_back).
+        {
+            int key_count = 0;
+            const Uint8* sdl_keys = SDL_GetKeyboardState(&key_count);
+            key_count = std::clamp(key_count, 0, (int)SDL_NUM_SCANCODES);
+            const bool focused = window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+            const bool skip_return = sdl_keys[SDL_SCANCODE_LALT] || sdl_keys[SDL_SCANCODE_RALT] || return_held_back;
+            std::lock_guard snapshot_lock{ key_snapshot_mutex };
+            key_snapshot.keys.fill(0);
+            std::memcpy(key_snapshot.keys.data(), sdl_keys, (size_t)key_count);
+            key_snapshot.focused = focused;
+            key_snapshot.skip_return = skip_return;
+            key_snapshot.menu_open = sp::menu::is_open();
         }
     }
 
@@ -1329,24 +1419,43 @@ namespace {
         uint16_t b = 0;
         float fx = 0.0f, fy = 0.0f;
 
-        // The settings menu takes all input while it is open.
-        if (sp::menu::is_open()) {
-            swallow_ports.fetch_or(1u << controller_num);
+        // Port 1's keys come from the window thread's copy (key_snapshot), never from SDL's own
+        // key array, which the window thread changes while it pumps events.
+        // The settings menu takes all input while it is open, and until the window thread has
+        // published the keys that closed it (KeySnapshot::menu_open). The port's swallow bit
+        // (see held_back below) is claimed under the same lock as the copy it is used with:
+        // menu_key arms it under that lock, so a claim never pairs it with keys from before.
+        KeySnapshot snapshot;
+        bool menu_open = false;
+        bool swallow = false;
+        {
+            std::lock_guard snapshot_lock{ key_snapshot_mutex };
+            const uint32_t bit = 1u << controller_num;
+            menu_open = sp::menu::is_open() || key_snapshot.menu_open;
+            if (menu_open) {
+                swallow_ports.fetch_or(bit);
+            }
+            else {
+                swallow = (swallow_ports.fetch_and(~bit) & bit) != 0;
+                if (controller_num == 0) {
+                    snapshot = key_snapshot;
+                }
+            }
+        }
+        if (menu_open) {
             *buttons = 0;
             *x = 0.0f;
             *y = 0.0f;
             return true;
         }
 
-        const Uint8* keys = SDL_GetKeyboardState(nullptr);
-        if (controller_num == 0 && window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS)) {
-            // Alt+Enter toggles fullscreen: Return does not count while Alt is held (the game can
-            // read the keys before the window thread handles the key event), nor after Alt+Enter
-            // until Return is let go (Alt may come up first).
-            if (!keys[SDL_SCANCODE_RETURN]) {
-                return_held_back.store(false);
-            }
-            const bool skip_return = keys[SDL_SCANCODE_LALT] || keys[SDL_SCANCODE_RALT] || return_held_back.load();
+        if (controller_num == 0 && snapshot.focused) {
+            const auto& keys = snapshot.keys;
+            // Alt+Enter toggles fullscreen: Return does not count while Alt is held, nor after
+            // Alt+Enter until Return is let go (Alt may come up first). The window thread takes
+            // the copy after it handled the key events, so an Alt+Enter Return never shows down
+            // here before return_held_back is set.
+            const bool skip_return = snapshot.skip_return;
             auto key_down = [&](int which) {
                 for (SDL_Scancode code : key_binds[which]) {
                     if (keys[code] && !(skip_return && code == SDL_SCANCODE_RETURN)) return true;
@@ -1461,10 +1570,9 @@ namespace {
 
         // After the settings menu: the keyboard and gamepad buttons held then stay away from the
         // game until each is let go; others pass. Before the test aids, which press their own.
-        // pads_mutex (held above) guards held_back.
+        // pads_mutex (held above) guards held_back; the swallow bit was claimed above.
         {
-            const uint32_t bit = 1u << controller_num;
-            if (swallow_ports.fetch_and(~bit) & bit) {
+            if (swallow) {
                 held_back[controller_num] |= b;
             }
             held_back[controller_num] &= b;

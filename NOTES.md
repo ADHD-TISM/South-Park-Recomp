@@ -672,6 +672,31 @@ Iguana / Acclaim, Turok 2 engine.
   file repaired by a write"; the game retried and saved note 1 each time; then save and load,
   0 problem lines. Known limit: two game copies on one pak at once are not locked against
   each other (a swap of the file between the tail read and the rename is not caught).
+- Keyboard read race (v0.2.0 Codex review, 2026-12-07; `src/main.cpp`). `get_input` (game
+  thread) read SDL's key array and the window focus flag while the window thread pumped
+  events and changed them. Now `update_gfx` publishes a `KeySnapshot` after its event loop each
+  pass (about every 1 ms): the whole key array, focus, `skip_return` and `menu_open`, under
+  `key_snapshot_mutex`. `get_input` reads only that copy. Every key in a copy has had its event
+  handled, so an Alt+Enter Return never shows down before `return_held_back` is set. An SDL
+  event watch (`on_sdl_event`) takes a released key, or the focus, out of the copy at once:
+  while the window is dragged or resized Windows runs its own loop and `update_gfx` does not
+  publish, so a key let go then would otherwise stay down for the game. It only removes keys.
+  `return_held_back` is now window-thread only. The Alt+Enter key event sets it (the same branch
+  that toggles fullscreen). Main Return's native Windows messages end it
+  (`SDL_SetWindowsMessageHook`, `on_windows_message`): a key-up, or a fresh press (previous
+  state up; this also covers Return let go in another window). Keypad Enter does not count.
+  SDL's own key events cannot end it: on focus loss SDL sends a Return key-up while the key is
+  still held, and the first repeat after focus returns comes as a new press. Known limit: if Alt+Enter, its release
+  and a new Return press all land in one pump (about 1 ms), that new press is held back until
+  let go (no Start leaks). Settings menu: `menu_key` arms the swallow bits and sets
+  `menu_open` under the snapshot lock before the key goes to the menu; `get_input` counts the
+  menu as open until the next copy, and claims its swallow bit under the same lock as the copy
+  it uses, so the held closing key is always in the keys it holds back. 7 Codex rounds.
+  Checked with real key presses (`SP_PAD_RECORD`): Enter held on Resume does not select, a fresh
+  Enter does, Alt+Enter twice and Alt let go first do not (one Start recorded in each run);
+  `tools/keytest.ps1` reaches Options; `tools/chain.sh 4 8000 280 600`: 4 level ends,
+  0 problem lines. `tools/keytest.ps1` misses its 53 s key on some runs, old build included
+  (same recording): test timing, not this change.
 
 Scripted path to level 1 (times in ms from start, 640x480 corner window):
 
