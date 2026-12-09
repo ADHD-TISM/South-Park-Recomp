@@ -722,6 +722,53 @@ Iguana / Acclaim, Turok 2 engine.
   still moves while held; quit with the menu open (window close and Quit game): exit 0 in
   about 0.4 s; real-key swallow test (held Enter on Resume, fresh Enter, Alt+Enter) passes;
   `tools/chain.sh 4 8000 280 600`: 4 level ends, 0 problem lines.
+- RecompLauncher setup step (branch `recomplauncher-setup`, 2026-12-08/09; for the release after
+  v0.2.1). `recomplauncher.json` gains `prepare`: `SouthParkRecompiled.exe --prepare --data {data}
+  --rom={game}`, `done` = the kept copy `{data}/southpark.n64.us.1.0.z64` and `{data}/setup.done`,
+  `keeps_copy`, `folders.game` = `{data}` (the launcher only reads it to find what was kept);
+  `start` no longer passes the ROM, so Play needs only the kept copy (the player may delete their
+  ROM: Free Up Space). New exit code 5 = the kept copy could not be read (another program holds
+  it); in `exit_codes` and release/README.txt.
+  - `--prepare` (`run_prepare` in `main.cpp`): no window, no audio, no log file, no settings file;
+    prints `progress <0-1> <text>` lines to stdout and ends with `_exit` so the reason is the last
+    line. It does not use the runtime's `check_all_stored_roms`/`select_rom` (they delete a copy
+    they could not read and write the copy in place). `check_kept_copy()` reads the kept copy
+    (`_wfsopen` shared, fread/ferror, at most 16 MB + 1, retried about 2 s) and hashes it with the
+    runtime's `check_hash`: Missing, Good, Damaged or Unreadable. Good: "Already built" whatever
+    `--rom` names (the launcher reruns the step after every update with the first ROM, which may
+    have changed). Unreadable: exit 1, nothing touched. Otherwise the pick is read once (bounded),
+    size 16777216, .v64/.n64 put in .z64 order, hashed; wrong = `wrong-input game <reason>`, exit
+    3. The copy goes to `<data>/sprom.<pid>.tmp`, is read back, `MoveFileExW` replaces the kept
+    copy, then `setup.done` (temp name + rename). A zip is unpacked into the step's TEMP
+    (`spzip.<pid>.tmp`). Old temp files (> 10 min) are removed at the start. `--rom=` and
+    `--data=` one-argument forms added (the launcher drops the whole `{game}` argument with
+    keeps_copy).
+  - Normal start: if the runtime finds no good copy, `check_kept_copy()` decides. Unreadable (or
+    Good on a second look but still refused by the runtime) exits 5 and keeps copy and marker.
+    Damaged is deleted (the runtime keeps an empty file); then setup.done is removed so the
+    launcher asks for setup again; a repair with a good `--rom` writes it back.
+  - Runtime patch (`librecomp/src/recomp.cpp`): `read_file` returns nothing on a failed read; the
+    stored copy is deleted only when it was read and its hash is wrong; a failed late load
+    (`load_stored_rom` in `wait_for_game_started`) exits 5 instead of booting with no ROM (box only
+    outside RecompLauncher).
+  - 9 Codex rounds. Accepted limits: a zip holding several ROMs where an earlier one is another
+    release; two programs changing one data folder at once (a second setup run may fail with "try
+    again"); a restore that leaves an empty or folder-shaped kept copy beside setup.done before the
+    next Play; a ROM path with a character the ANSI code page turns into a quote.
+  - Checked: 26 `--prepare` cases (good .z64/.v64/.n64/.zip, wrong size, wrong game, damaged dump,
+    random 16 MB, missing, no ROM with and without a kept copy, damaged kept copy, same ROM again
+    in every format without a rewrite, wrong pick over a good setup, two runs at once, stale temp
+    files, a data folder named outside the ANSI code page, a read-only setup.done); 6 normal starts
+    (after setup with no ROM near the program, no setup = 3, damaged copy = 3 and marker removed,
+    empty copy, repair with --rom restores the marker, the old --rom start); the copy held by
+    another program (FileShare.Delete only: start 5, setup 1, both keep copy and marker; held for
+    writing with read sharing: works). RecompLauncher 0.90.0-beta.70, developer build: the check
+    lists "Setup step: SouthParkRecompiled.exe"; Easy Setup with the .z64 runs the step ("Ready to
+    Play", copy and setup.done written), Play starts `--data` only and the game runs (log: 2 vm
+    region lines, 0 problem lines); a damaged ROM shows "Setup Didn't Finish" with the reason and
+    "Try Another Copy" (this launcher version shows the `wrong-input` line as text; its current
+    source reopens the row); a zipped ROM sets up. Not checked: Free Up Space and an update rerun
+    in the launcher itself.
 
 Scripted path to level 1 (times in ms from start, 640x480 corner window):
 

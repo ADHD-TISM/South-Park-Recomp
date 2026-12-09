@@ -24,7 +24,7 @@ recomps build by hand. Items marked "(main)" are on `main` but in no release yet
 | 9 | Save files | Partial | Controller Pak as a standard 32 KB pak file, written block by block in place; a failed block write is undone on disk too, else the whole image is written through a temporary file and a rename (main, test switch `SP_PAK_FAIL`) | A kill-during-save test; 3 backups; the temporary file is not flushed to disk before the rename (a power cut can damage the pak) |
 | 10 | Controllers | Partial | Up to 4 gamepads (SDL2), twin-stick or N64 layout, inverted look, turn and look speed, keyboard and mouse play (mouse capture, aim, mouse buttons), rebinding in the CONTROLS page and in `settings.cfg`, rumble from the game's pulses (felt by the user, wired and wireless, 2026-12-01); hot-plug handled in code | Stick deadzone setting; hot-plug and the CONTROLS page not checked by hand with a real pad and mouse |
 | 11 | Optimizations | Partial | Frame interpolation option; FPS counter (game frames and pictures shown; "Shown" counts successful presents only, main) | Frame-time graph; 99th percentile measured |
-| 14 | Disc handling | Partial | `.z64`, `.n64`, `.v64` and zipped ROMs; an XXH3-64 check of the ROM with a "Wrong ROM" message (it names the SHA-1); a ROM copy that could not be saved (disk full) now gives a message instead of a crash at start (main); RecompLauncher matches CRC32 | Distinct messages for a bad dump and a modified dump; the README still says zipped ROMs do not work |
+| 14 | Disc handling | Partial | `.z64`, `.n64`, `.v64` and zipped ROMs; an XXH3-64 check of the ROM with a "Wrong ROM" message (it names the SHA-1); a ROM copy that could not be saved (disk full) now gives a message instead of a crash at start (main); RecompLauncher matches CRC32; a RecompLauncher setup step (`--prepare`) checks the ROM once, keeps a copy and tells Easy Setup when the ROM is wrong, so Play needs only the kept copy (branch `recomplauncher-setup`, for the release after v0.2.1) | Distinct messages for a bad dump and a modified dump |
 | 15 | Logging and crashes | Partial | Crash handler (`sp_crash.cpp`): exception and stack to stderr (names only with the `.pdb`, which releases do not ship); one lock for all DbgHelp use and a watchdog that ends a stuck report with exit code 4 (main); `southpark.log` and `.prev.log` | Minidump and a crash dialog with the folder; "Open log folder"; `release/README.txt` lists exit codes 0, 1 and 3 but not 4 |
 | 16 | Regression tests | Partial | `SP_PAD_SCRIPT`, `SP_MENU_SCRIPT`, `SP_AUTOPLAY`, `SP_PAD_RECORD`, `SP_PAK_FAIL` (main), `tools/tour.sh`, `soak.sh`, `chain.sh`, `savetest.sh`, `keytest.ps1`, screenshots | A golden-image compare tool; a frame-time check |
 | 17 | Config versioning | Partial | A `settings.cfg` that exists but cannot be read is kept, not overwritten with defaults; menu saves write only the changed keys (main) | A version line in `settings.cfg`, migration with a backup, clamping on load |
@@ -57,7 +57,10 @@ In this order.
 
 1. A full play-through by hand (the README's open item), with a real pad and mouse on the CONTROLS page.
 2. Publish v0.2.1 (zips, notes and package test done; the "(main)" items ship in it); scan it and v0.2.0 on
-   VirusTotal.
+   VirusTotal. The v0.2.1 exe is 1/60 on VirusTotal (Microsoft Defender, Wacatac.B!ml); a false-positive
+   report was sent to Microsoft on 2026-12-09: publish after it is cleared.
+2a. Merge the RecompLauncher setup step (branch `recomplauncher-setup`) for the next release; check Free Up
+   Space and an update rerun in RecompLauncher itself.
 3. The open review finding (Return repeat after a focus change), with real-key tests.
 4. Licences (18, P0): add the texts for the DXC DLLs and for every library linked in from RT64 and N64ModernRuntime.
 5. `skip_intro = after_first` (13).

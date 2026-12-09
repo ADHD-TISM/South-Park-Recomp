@@ -50,6 +50,8 @@ extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 // Holds back the game's retrace message (events.cpp in ultramodern).
 extern std::atomic_bool ultramodern_hold_retrace;
 extern RspUcodeFunc aspMain;
+// The runtime's ROM hash check (librecomp recomp.cpp): XXH3-64 of the .z64 bytes.
+bool check_hash(const std::vector<uint8_t>& rom_data, uint64_t expected_hash);
 
 namespace {
     SDL_Window* window = nullptr;
@@ -65,6 +67,9 @@ namespace {
         return count;
     }
     std::filesystem::path rom_path;
+    // --prepare: RecompLauncher's setup step. Checks the ROM and stores the runtime's copy, with
+    // no window, and prints progress lines to stdout (see run_prepare).
+    bool prepare_mode = false;
     std::atomic<float> main_volume{ 1.0f }; // written by the window thread, read for each audio buffer
     // Guards pads[]: the window thread opens and closes gamepads, the game thread reads them
     // and sends rumble. Without it a pad that disconnects mid-read leaves a closed handle in use.
@@ -204,11 +209,20 @@ namespace {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "South Park: Recompiled", msg, nullptr);
     }
 
-    // Exit codes (listed in recomplauncher.json): 1 = start-up error, 3 = ROM missing or wrong.
+    // Exit codes (listed in recomplauncher.json): 1 = start-up error, 3 = ROM missing or wrong,
+    // 4 = a crash report hung (sp_crash.cpp), 5 = the kept ROM copy could not be read (in use).
     constexpr int exit_code_rom = 3;
+    constexpr int exit_code_rom_busy = 5;
 
     [[noreturn]] void exit_error(const std::string& msg, int code = EXIT_FAILURE) {
-        if (std::getenv("RECOMPLAUNCHER") != nullptr) {
+        if (prepare_mode) {
+            // The setup step has no window: the launcher shows the last lines printed.
+            printf("%s\n", msg.c_str());
+            fflush(stdout);
+            fflush(stderr);
+            _exit(code); // the reason stays the last line printed
+        }
+        else if (std::getenv("RECOMPLAUNCHER") != nullptr) {
             // RecompLauncher shows its own message for the exit code; a box would block it.
             fprintf(stderr, "%s\n", msg.c_str());
         }
@@ -243,6 +257,13 @@ namespace {
 #else
         (void)data_dir;
 #endif
+    }
+
+    // A path as UTF-8 text. path::string() converts to the ANSI code page and throws on
+    // names it cannot hold (a user folder in another script).
+    std::string path_text(const std::filesystem::path& path) {
+        std::u8string text = path.u8string();
+        return std::string(text.begin(), text.end());
     }
 
     std::filesystem::path program_dir() {
@@ -1965,21 +1986,34 @@ namespace {
         recomp::overlays::register_overlays(sections, overlays);
     }
 
-    // Write the N64 ROM inside a zip archive to <data_dir>/rom_from_zip.<pid>.tmp and return that
-    // path. Empty, with `error` set, when the archive cannot be read or holds no ROM.
-    std::filesystem::path extract_rom_from_zip(const std::filesystem::path& zip_path, const std::filesystem::path& data_dir, std::string& error) {
+    // True for a path ending in ".zip" in any case. Compared as wide text: extension().string()
+    // throws on names outside the ANSI code page.
+    bool is_zip(const std::filesystem::path& path) {
+        std::wstring extension = path.extension().wstring();
+        for (wchar_t& c : extension) {
+            if (c >= L'A' && c <= L'Z') {
+                c = (wchar_t)(c - L'A' + L'a');
+            }
+        }
+        return extension == L".zip";
+    }
+
+    // Write the N64 ROM inside a zip archive to <data_dir>/spzip.<pid>.tmp and return that
+    // path. Empty, with `error` set, when the archive cannot be read or holds no ROM. If the
+    // temporary file could not be written, `write_failed` (when given) is set: not the zip's fault.
+    std::filesystem::path extract_rom_from_zip(const std::filesystem::path& zip_path, const std::filesystem::path& data_dir, std::string& error, bool* write_failed = nullptr) {
         // An N64 ROM is 64 MB at most, so a far larger archive is not one: do not load it.
         std::error_code size_error;
         std::uintmax_t archive_size = std::filesystem::file_size(zip_path, size_error);
         if (size_error || archive_size > 0x8000000) {
-            error = "Could not read the zip file (missing, or over 128 MB): " + zip_path.string();
+            error = "Could not read the zip file (missing, or over 128 MB): " + path_text(zip_path);
             return {};
         }
         std::ifstream in{ zip_path, std::ios::binary };
         std::vector<char> archive{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
         mz_zip_archive zip{};
         if (archive.empty() || !mz_zip_reader_init_mem(&zip, archive.data(), archive.size(), 0)) {
-            error = "Could not read the zip file: " + zip_path.string();
+            error = "Could not read the zip file: " + path_text(zip_path);
             return {};
         }
         std::filesystem::path out;
@@ -2001,7 +2035,7 @@ namespace {
                 continue;
             }
             // One name per process, so two games started at once do not share the file.
-            std::filesystem::path target = data_dir / ("rom_from_zip." + std::to_string(GetCurrentProcessId()) + ".tmp");
+            std::filesystem::path target = data_dir / ("spzip." + std::to_string(GetCurrentProcessId()) + ".tmp"); // shorter than the kept copy's name
             std::ofstream file{ target, std::ios::binary | std::ios::trunc };
             file.write(rom.data(), (std::streamsize)rom.size());
             file.close();
@@ -2011,11 +2045,16 @@ namespace {
             else {
                 std::error_code remove_error;
                 std::filesystem::remove(target, remove_error);
+                if (write_failed != nullptr) {
+                    *write_failed = true;
+                    error = "Could not write a temporary copy of the ROM in " + path_text(data_dir) + ". Is the disk full?";
+                    break;
+                }
             }
         }
         mz_zip_reader_end(&zip);
-        if (out.empty()) {
-            error = "The zip file holds no .z64, .n64 or .v64 ROM: " + zip_path.string();
+        if (out.empty() && (write_failed == nullptr || !*write_failed)) {
+            error = "The zip file holds no .z64, .n64 or .v64 ROM: " + path_text(zip_path);
         }
         return out;
     }
@@ -2030,6 +2069,258 @@ namespace {
             }
         }
         return {};
+    }
+
+    // ---- RecompLauncher's setup step (prepare in recomplauncher.json)
+    constexpr size_t rom_size = 0x1000000; // South Park (USA) is exactly 16 MB
+
+    // The runtime's checked copy of the ROM in the data folder (GameEntry::stored_filename).
+    std::filesystem::path kept_copy_path(const std::filesystem::path& data_dir) {
+        return data_dir / (std::u8string(sp::game_id) + u8".z64");
+    }
+
+    // At most `limit` bytes of a file. False when it cannot be opened or a read fails. fread and
+    // ferror tell a read error from the end of the file (an ifstream can report a dropped
+    // network read as a short file).
+    bool read_bounded(const std::filesystem::path& path, size_t limit, std::vector<uint8_t>& bytes) {
+        bytes.clear();
+        // Shared for reading and writing, like the runtime's own reads: another program holding
+        // the file open (a hex editor) does not stop this read.
+        FILE* file = _wfsopen(path.c_str(), L"rb", _SH_DENYNO);
+        if (file == nullptr) {
+            return false;
+        }
+        bytes.resize(limit);
+        size_t got = 0;
+        while (got < limit) {
+            size_t n = fread(bytes.data() + got, 1, limit - got, file);
+            got += n;
+            if (n == 0) {
+                break;
+            }
+        }
+        bool failed = ferror(file) != 0;
+        fclose(file);
+        if (failed) {
+            bytes.clear();
+            return false;
+        }
+        bytes.resize(got);
+        return true;
+    }
+
+    // What the kept copy is. Unreadable (open or read failed, maybe held by another program for
+    // a moment) is never taken as damaged: nothing is deleted or invalidated for it.
+    enum class KeptCopy { Missing, Good, Damaged, Unreadable };
+    // An unreadable copy is tried again for about 2 s first: a backup or virus scan that holds
+    // it usually lets go by then. Only called at start-up and in the setup step, never per frame.
+    KeptCopy check_kept_copy(const std::filesystem::path& data_dir) {
+        const std::filesystem::path path = kept_copy_path(data_dir);
+        for (int attempt = 0; ; attempt++) {
+            std::error_code ec;
+            bool there = std::filesystem::exists(path, ec);
+            if (!ec && !there) {
+                return KeptCopy::Missing;
+            }
+            std::vector<uint8_t> bytes;
+            if (!ec && read_bounded(path, rom_size + 1, bytes)) {
+                return bytes.size() == rom_size && check_hash(bytes, sp::rom_hash) ? KeptCopy::Good : KeptCopy::Damaged;
+            }
+            if (attempt == 8) {
+                return KeptCopy::Unreadable;
+            }
+            Sleep(250);
+        }
+    }
+
+    // <data>/setup.done (listed in prepare.done): written to a temporary name and renamed once
+    // closed, so a run cut short never leaves an empty one.
+    bool write_setup_marker(const std::filesystem::path& data_dir) {
+        const std::filesystem::path marker = data_dir / "setup.done";
+        const std::filesystem::path temp = data_dir / ("setup.done." + std::to_string(GetCurrentProcessId()) + ".tmp");
+        std::ofstream out{ temp, std::ios::binary | std::ios::trunc };
+        out << "South Park: Recompiled " << version_string << "\n";
+        out.close();
+        std::error_code ec;
+        if (!out.fail()) {
+            std::filesystem::rename(temp, marker, ec);
+            if (!ec) {
+                return true;
+            }
+        }
+        std::filesystem::remove(temp, ec);
+        return false;
+    }
+
+    // Checks the ROM the player picked and keeps a copy in the data folder, so Play starts from
+    // that copy. The runtime's own check and write (check_all_stored_roms, select_rom) are not
+    // used here: they delete a copy they could not read and write it in place. Here the picked
+    // ROM is read once into memory (at most 16 MB + 1 byte), put in .z64 byte order and hashed;
+    // the copy is written to a temporary file beside it, read back, and moved over the old one
+    // in one step; setup.done comes last. So the kept copy is always whole, two runs at once
+    // cannot mix, and a cancel at any point leaves either the old state or the finished one.
+    // A wrong ROM prints "wrong-input game <reason>" and Easy Setup reopens that row. With no
+    // --rom (the launcher leaves it out when the player's copy is gone: keeps_copy), the kept
+    // copy must be good.
+    int run_prepare(const std::filesystem::path& data_dir) {
+        auto progress = [](double done, const char* text) {
+            printf("progress %.2f %s\n", done, text);
+            fflush(stdout);
+        };
+        auto wrong_input = [](const std::string& reason) {
+            printf("wrong-input game %s\n", reason.c_str());
+            fflush(stdout);
+            return exit_code_rom;
+        };
+        auto fail = [](const std::string& reason) {
+            printf("%s\n", reason.c_str());
+            fflush(stdout);
+            return EXIT_FAILURE;
+        };
+        auto finish = [&](const char* text) {
+            // A marker already there is kept as it is (it may be read-only or held open; it is
+            // only ever there beside a good copy, see below).
+            std::error_code exists_error;
+            if (std::filesystem::exists(data_dir / "setup.done", exists_error)) {
+                progress(1.0, text);
+                return EXIT_SUCCESS;
+            }
+            if (!write_setup_marker(data_dir)) {
+                return fail("Could not write " + path_text(data_dir / "setup.done") + ". Is the disk full?");
+            }
+            progress(1.0, text);
+            return EXIT_SUCCESS;
+        };
+
+        progress(0.0, "Starting");
+        std::error_code ec;
+        // Temporary files of a run that was cancelled (the launcher ends the whole process, so
+        // nothing cleaned up). One older than 10 minutes is not a run still going.
+        {
+            std::filesystem::directory_iterator it{ data_dir, ec };
+            for (; !ec && it != std::filesystem::directory_iterator{}; it.increment(ec)) {
+                const std::wstring name = it->path().filename().wstring();
+                bool ours = name.ends_with(L".tmp") && (name.starts_with(L"sprom.") || name.starts_with(L"setup.done."));
+                std::error_code time_error;
+                auto written = it->last_write_time(time_error);
+                if (ours && !time_error && std::filesystem::file_time_type::clock::now() - written > std::chrono::minutes(10)) {
+                    std::error_code remove_error;
+                    std::filesystem::remove(it->path(), remove_error);
+                }
+            }
+            ec.clear();
+        }
+        const KeptCopy kept = check_kept_copy(data_dir);
+        if (kept == KeptCopy::Unreadable) {
+            return fail("Could not read the ROM copy in " + path_text(data_dir) + ". Is another program using it? Try the setup again.");
+        }
+        // A good copy keeps its marker whatever this run does: the copy is never rewritten then
+        // (a valid pick has the same bytes), so the setup stays complete even if this run fails.
+        // Without a good copy the marker is wrong already, and goes before anything is written.
+        if (kept != KeptCopy::Good) {
+            std::filesystem::remove(data_dir / "setup.done", ec);
+            if (ec) {
+                return fail("Could not remove " + path_text(data_dir / "setup.done") + ".");
+            }
+        }
+        // A good copy is already kept: the game is set up, whatever file comes with this run.
+        // The launcher runs the step again after every update with the ROM it was first given,
+        // which may have changed or been damaged since; the kept copy is what Play uses.
+        if (kept == KeptCopy::Good) {
+            return finish("Already built");
+        }
+        if (rom_path.empty()) {
+            // Not wrong-input: run without the player's copy, the launcher has no row to reopen.
+            return fail("The ROM copy kept from the last setup is gone or damaged. Set up again with your South Park (USA) ROM.");
+        }
+
+        // A zipped ROM: unpacked into the step's own temp folder, which the launcher empties.
+        std::filesystem::path unzipped;
+        if (is_zip(rom_path)) {
+            progress(0.2, "Unpacking the zip");
+            std::filesystem::path temp = std::filesystem::temp_directory_path(ec);
+            if (ec || temp.empty()) {
+                temp = data_dir;
+            }
+            std::string zip_error;
+            bool write_failed = false;
+            unzipped = extract_rom_from_zip(rom_path, temp, zip_error, &write_failed);
+            if (unzipped.empty()) {
+                return write_failed ? fail(zip_error) : wrong_input(zip_error);
+            }
+        }
+
+        // Read once; every check below is on these bytes.
+        progress(0.4, "Checking your ROM");
+        std::vector<uint8_t> rom;
+        bool read_ok = read_bounded(unzipped.empty() ? rom_path : unzipped, rom_size + 1, rom);
+        if (!unzipped.empty()) {
+            std::filesystem::remove(unzipped, ec);
+        }
+        if (!read_ok) {
+            if (!unzipped.empty()) {
+                // Our own unpacked file: not the player's pick that is wrong.
+                return fail("Could not read the ROM unpacked from the zip. Is another program using the temp folder? Try the setup again.");
+            }
+            return wrong_input("Could not open that file. Is it still there, and not in use?");
+        }
+        if (rom.size() != rom_size) {
+            return wrong_input(rom.size() > rom_size
+                ? std::string("That file is bigger than 16 MB. South Park (USA) is 16 MB (16777216 bytes): pick a full, unmodified ROM.")
+                : "That file is " + std::to_string(rom.size()) + " bytes. South Park (USA) is 16 MB (16777216 bytes): pick a full, unmodified ROM.");
+        }
+        // Into the .z64 byte order, from .v64 (16-bit swapped) or .n64 (32-bit swapped).
+        if (rom[0] == 0x37 && rom[1] == 0x80 && rom[2] == 0x40 && rom[3] == 0x12) {
+            for (size_t i = 0; i < rom.size(); i += 2) {
+                std::swap(rom[i], rom[i + 1]);
+            }
+        }
+        else if (rom[0] == 0x40 && rom[1] == 0x12 && rom[2] == 0x37 && rom[3] == 0x80) {
+            for (size_t i = 0; i < rom.size(); i += 4) {
+                std::swap(rom[i], rom[i + 3]);
+                std::swap(rom[i + 1], rom[i + 2]);
+            }
+        }
+        else if (!(rom[0] == 0x80 && rom[1] == 0x37 && rom[2] == 0x12 && rom[3] == 0x40)) {
+            return wrong_input("That file is not a Nintendo 64 ROM.");
+        }
+        if (!check_hash(rom, sp::rom_hash)) {
+            // The header's name (0x20) tells another release or a damaged dump from another game.
+            if (std::memcmp(rom.data() + 0x20, "South Park", 10) == 0) {
+                return wrong_input("That is South Park, but not the USA release this needs (game code NDTE), or the file is damaged.");
+            }
+            return wrong_input("That is not South Park (USA). This needs the ROM with SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC.");
+        }
+
+
+        progress(0.6, "Keeping a copy");
+        const std::filesystem::path copy = kept_copy_path(data_dir);
+        // A name shorter than the copy's own, so a data folder near the path length limit
+        // never fails here when the copy itself would fit.
+        const std::filesystem::path temp_copy = data_dir / ("sprom." + std::to_string(GetCurrentProcessId()) + ".tmp");
+        {
+            std::ofstream out{ temp_copy, std::ios::binary | std::ios::trunc };
+            const bool opened = out.is_open();
+            out.write(reinterpret_cast<const char*>(rom.data()), (std::streamsize)rom.size());
+            out.close();
+            std::vector<uint8_t> back;
+            if (out.fail() || !read_bounded(temp_copy, rom_size + 1, back) || back != rom) {
+                std::filesystem::remove(temp_copy, ec);
+                return fail(opened
+                    ? "Could not save a copy of the ROM in " + path_text(data_dir) + ". Is the disk full?"
+                    : "Could not create a file in " + path_text(data_dir) + ". Is the folder read-only, or in use?");
+            }
+        }
+        if (!MoveFileExW(temp_copy.c_str(), copy.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            const DWORD error = GetLastError();
+            std::filesystem::remove(temp_copy, ec);
+            return fail("Could not replace " + path_text(copy) + " (Windows error " + std::to_string(error) + "). Is another program using it? Try the setup again.");
+        }
+        progress(0.8, "Checking the copy");
+        if (check_kept_copy(data_dir) != KeptCopy::Good) {
+            return fail("The ROM copy in " + path_text(data_dir) + " did not read back correctly. Try the setup again.");
+        }
+        return finish("ROM checked and copied");
     }
 }
 
@@ -2053,12 +2344,27 @@ int main(int argc, char** argv) {
 #else
     auto path_arg = [&](int i) { return std::filesystem::path(argv[i]); };
 #endif
+    // "--rom=<path>" and "--data=<path>" in one argument: the part after the first "=".
+    auto path_after_equals = [&](int i) {
+        std::wstring text = path_arg(i).wstring();
+        size_t equals = text.find(L'=');
+        return std::filesystem::path(equals == std::wstring::npos ? std::wstring() : text.substr(equals + 1));
+    };
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--rom") == 0 && i + 1 < argc) {
             rom_path = path_arg(++i);
         }
+        else if (std::strncmp(argv[i], "--rom=", 6) == 0) {
+            rom_path = path_after_equals(i);
+        }
         else if (std::strcmp(argv[i], "--data") == 0 && i + 1 < argc) {
             data_arg = path_arg(++i);
+        }
+        else if (std::strncmp(argv[i], "--data=", 7) == 0) {
+            data_arg = path_after_equals(i);
+        }
+        else if (std::strcmp(argv[i], "--prepare") == 0) {
+            prepare_mode = true;
         }
         else if (std::strcmp(argv[i], "--volume") == 0 && i + 1 < argc) {
             setting_overrides.push_back(std::string("volume=") + argv[++i]);
@@ -2073,19 +2379,23 @@ int main(int argc, char** argv) {
     if (const char* env = std::getenv("SP_STICKS")) {
         setting_overrides.push_back(std::string("sticks=") + env);
     }
-    if (rom_path.empty()) {
+    // The setup step uses only the ROM it is given: none means "check the stored copy".
+    if (rom_path.empty() && !prepare_mode) {
         rom_path = find_rom(exe_dir);
     }
 
 #ifdef _WIN32
-    timeBeginPeriod(1);
     SetConsoleOutputCP(CP_UTF8);
-    // Force wasapi, as Zelda64Recomp does: directsound has sample queueing trouble.
-    SDL_setenv("SDL_AUDIODRIVER", "wasapi", true);
 #endif
-
-    SDL_InitSubSystem(SDL_INIT_AUDIO);
-    reset_audio(48000);
+    if (!prepare_mode) {
+#ifdef _WIN32
+        timeBeginPeriod(1);
+        // Force wasapi, as Zelda64Recomp does: directsound has sample queueing trouble.
+        SDL_setenv("SDL_AUDIODRIVER", "wasapi", true);
+#endif
+        SDL_InitSubSystem(SDL_INIT_AUDIO);
+        reset_audio(48000);
+    }
 
     // Settings, saves, logs and the runtime's copy of the ROM live in one data folder:
     // --data <dir>, else RECOMPLAUNCHER_DATA (set by RecompLauncher), else userdata beside the program.
@@ -2102,15 +2412,20 @@ int main(int argc, char** argv) {
         std::error_code ec;
         std::filesystem::create_directories(data_dir, ec);
         if (ec) {
-            exit_error("Could not create the data folder: " + data_dir.string());
+            exit_error("Could not create the data folder: " + path_text(data_dir));
         }
     }
-    open_log_file(data_dir);
-    fprintf(stderr, "[sp] South Park: Recompiled %s, data folder %s\n", version_string.c_str(), data_dir.string().c_str());
+    // The setup step keeps the game's log as it is: its output goes to the launcher.
+    // Nor this line: the launcher shows the step's last lines to the player on a failure.
+    if (!prepare_mode) {
+        open_log_file(data_dir);
+        fprintf(stderr, "[sp] South Park: Recompiled %s, data folder %s\n", version_string.c_str(), path_text(data_dir).c_str());
+    }
     recomp::register_config_path(data_dir);
 
-    // Settings: file first, then command line and environment overrides.
-    {
+    // Settings: file first, then command line and environment overrides. The setup step
+    // needs none (and must not write a settings file before the launcher writes its own).
+    if (!prepare_mode) {
         std::string error;
         if (!sp::load_settings(data_dir, error)) {
             fprintf(stderr, "[sp] %s\n", error.c_str());
@@ -2158,23 +2473,65 @@ int main(int argc, char** argv) {
 
     register_overlays();
 
+    if (prepare_mode) {
+        // _exit: no exit-time lines after the reason (the launcher shows the last lines printed).
+        // Nothing has started that needs shutting down.
+        int code = run_prepare(data_dir);
+        fflush(stdout);
+        fflush(stderr);
+        _exit(code);
+    }
+
     // The runtime keeps a checked copy of the ROM in the config folder. Use it when it is
     // there, so a start does not re-read, re-hash and re-write 16 MB. The check deletes a bad
-    // copy, which throws if Windows refuses the delete: then the ROM is checked again below.
+    // copy (only one it could read: runtime patch), which throws if Windows refuses the delete.
     try {
         recomp::check_all_stored_roms();
     }
     catch (const std::exception&) {
     }
     if (!recomp::is_rom_valid(sp::game_id)) {
+        // No good copy. A copy that is there but cannot be read right now (another program holds
+        // it) stops the start with code 5 and is left alone: under RecompLauncher it may be the
+        // player's only copy (the launcher's Free Up Space), and asking for the ROM would be wrong.
+        // Good on this second look: the hold ended in between, so the runtime checks again.
+        const KeptCopy kept = check_kept_copy(data_dir);
+        if (kept == KeptCopy::Good) {
+            try {
+                recomp::check_all_stored_roms();
+            }
+            catch (const std::exception&) {
+            }
+        }
+        if (kept == KeptCopy::Unreadable || (kept == KeptCopy::Good && !recomp::is_rom_valid(sp::game_id))) {
+            exit_error("Could not read the ROM copy in " + path_text(data_dir) + ". Is another program using it? Try again.", exit_code_rom_busy);
+        }
+    }
+    if (!recomp::is_rom_valid(sp::game_id)) {
+        // Gone or damaged: RecompLauncher's setup is no longer complete. Its marker goes, so the
+        // launcher asks for the setup again instead of starting a game that cannot run. A repair
+        // below with a good --rom puts it back.
+        // A damaged copy the runtime left (it keeps an empty one, which it cannot tell from a
+        // failed read) is removed here, so the launcher never sees it as a finished file.
+        bool marker_removed = false;
+        {
+            std::error_code ec;
+            if (check_kept_copy(data_dir) == KeptCopy::Damaged) {
+                std::filesystem::remove(kept_copy_path(data_dir), ec);
+            }
+            if (std::filesystem::exists(data_dir / "setup.done", ec)) {
+                marker_removed = std::filesystem::remove(data_dir / "setup.done", ec);
+                if (!marker_removed) {
+                    fprintf(stderr, "[sp] could not remove %s: the launcher may still count the game as set up\n", path_text(data_dir / "setup.done").c_str());
+                }
+            }
+        }
         if (rom_path.empty()) {
             exit_error("ROM not found. Put \"South Park (USA).z64\" beside the program or pass --rom <path>.", exit_code_rom);
         }
         // A zipped ROM: take the one .z64 / .n64 / .v64 file out to a temporary file.
         std::filesystem::path unzipped;
-        std::string extension = rom_path.extension().string();
-        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-        if (extension == ".zip") {
+        if (is_zip(rom_path)) {
             std::string zip_error;
             unzipped = extract_rom_from_zip(rom_path, data_dir, zip_error);
             if (unzipped.empty()) {
@@ -2198,11 +2555,15 @@ int main(int argc, char** argv) {
             catch (const std::exception&) {
             }
             if (!recomp::is_rom_valid(sp::game_id)) {
-                exit_error("Could not save a copy of the ROM in " + data_dir.string() + ". Is the disk full?", exit_code_rom);
+                exit_error("Could not save a copy of the ROM in " + path_text(data_dir) + ". Is the disk full?", exit_code_rom);
+            }
+            // Repaired: the launcher's setup is complete again.
+            if (marker_removed && check_kept_copy(data_dir) == KeptCopy::Good) {
+                write_setup_marker(data_dir);
             }
             break;
         case recomp::RomValidationError::FailedToOpen:
-            exit_error("Could not open the ROM file: " + rom_path.string(), exit_code_rom);
+            exit_error("Could not open the ROM file: " + path_text(rom_path), exit_code_rom);
         default:
             exit_error("Wrong ROM. This program needs South Park (USA), SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC.", exit_code_rom);
         }
