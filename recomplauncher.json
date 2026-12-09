@@ -17,7 +17,14 @@
   ],
   "start": {
     "program": ["SouthParkRecompiled.exe"],
-    "args": ["--data", "{data}", "--rom", "{input:game}"]
+    "args": ["--data", "{data}"]
+  },
+  "prepare": {
+    "program": ["SouthParkRecompiled.exe"],
+    "args": ["--prepare", "--data", "{data}", "--rom={game}"],
+    "label": "Checking your ROM and keeping a copy",
+    "done": ["{data}/southpark.n64.us.1.0.z64", "{data}/setup.done"],
+    "keeps_copy": true
   },
   "config": [
     {
@@ -261,6 +268,7 @@
   ],
   "saves": ["{data}/controllerpak.mpk", "{data}/settings.cfg"],
   "folders": {
+    "game": [{ "path": "{data}" }],
     "saves": [{ "path": "{data}" }],
     "logs": [{ "path": "{data}/logs" }]
   },
@@ -269,7 +277,8 @@
   ],
   "exit_codes": {
     "0": "ok",
-    "3": "Your South Park ROM is missing, or it is not the USA release (game code NDTE, SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC). Pick your copy again on the game's page."
+    "3": "Your South Park ROM is missing, or it is not the USA release (game code NDTE, SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC). Pick your copy again on the game's page.",
+    "5": "The game could not read its copy of your ROM: another program may be using it (an antivirus scan or a backup). Wait a moment and press Play again."
   },
   "system": {
     "windows": { "version": "10", "graphics": { "d3d12": "12_0" } }
