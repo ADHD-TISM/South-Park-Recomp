@@ -422,6 +422,9 @@ Iguana / Acclaim, Turok 2 engine.
   look, Match display intro fix. `version_string` 0.2.0; zips from `tools/release.sh` (hashes in the
   release notes, `dist/notes_v0.2.0.md`), `tools/pkgtest.ps1` 13 of 13. Not VirusTotal-scanned at
   release time.
+- v0.2.1 (2026-12-08, packed, not yet published): the 11 fixes from the v0.2.0 Codex review (below).
+  `version_string` 0.2.1; READMEs: exit code 4 added, zipped ROMs work. Zips from `tools/release.sh`
+  (hashes in `dist/notes_v0.2.1.md`), `tools/pkgtest.ps1` 13 of 13.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.

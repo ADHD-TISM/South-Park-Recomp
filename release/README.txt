@@ -96,7 +96,8 @@ Data folder
 It holds settings.cfg, controllerpak.mpk, the checked ROM copy and logs\southpark.log.
 If the game fails, send logs\southpark.log with your report.
 
-Exit codes: 0 normal, 1 start-up error, 3 ROM missing or wrong.
+Exit codes: 0 normal, 1 start-up error, 3 ROM missing or wrong,
+4 a crash report hung and was cut off (the report so far is in logs\southpark.log).
 
 Licences
 --------

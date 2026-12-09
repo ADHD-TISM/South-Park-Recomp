@@ -19,7 +19,7 @@ saving to and loading from the Controller Pak. Not yet checked: a full play-thro
 ## How to play
 
 1. You need your own ROM of the USA release: South Park (USA), game code NDTE, as a `.z64`, `.n64` or `.v64` file
-   (as a `.z64`: SHA-1 `42D7350D1F9040C5546F481C4D650B99A23AADBC`). Zipped ROMs do not work: unzip first.
+   (as a `.z64`: SHA-1 `42D7350D1F9040C5546F481C4D650B99A23AADBC`). A `.zip` that holds one of these files works too.
 2. In RecompLauncher: add the game, pick your ROM on its setup screen, and press Play. Settings show on the game's page.
 3. Without RecompLauncher: unzip a release, put the ROM beside `SouthParkRecompiled.exe` as `South Park (USA).z64`
    (or pass `--rom <path>`), and start the program.

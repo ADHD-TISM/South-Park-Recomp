@@ -37,7 +37,7 @@ recomps build by hand. Items marked "(main)" are on `main` but in no release yet
 | 6 | Anti-aliasing | Partial | MSAA 2x to 8x; a level the GPU rejects turns MSAA off, at start and in the menu (main) | FXAA or SMAA |
 | 12 | Audio | Partial | Master volume; catch-up after a stall keeps left and right in order (main) | Music and effects volumes, device picker |
 | 13 | Quality-of-life | Partial | Quit game in the menu | `skip_intro = after_first` (P0 in the checklist; scripted runs press Start at 36, 41 and 47 s to get past the logos); a screenshot key |
-| 19 | Packaging and updates | Done | RecompLauncher catalog entry, Windows zip, `tools/pkgtest.ps1` (13/13 for v0.2.0) | VirusTotal scan of v0.2.0 |
+| 19 | Packaging and updates | Done | RecompLauncher catalog entry, Windows zip, `tools/pkgtest.ps1` (13/13 for v0.2.1) | VirusTotal scan of v0.2.0 and v0.2.1 |
 | 20 | Linux and Steam Deck | None | — | A Linux build (Windows only so far) |
 | 29 | Platform integration | Partial | Achievements built on a local branch only (8 rules, Recomp Achievements SDK): shelved, not on GitHub | The SDK authors' licence answer (GPL-3.0); a real RecompLauncher session; release |
 | 7, 8, 21–28 | ReShade, RT, latency, patch database, textures, localization, mods, photo mode, frame generation, online | None | — | — |
@@ -56,13 +56,13 @@ NOTES.md).
 In this order.
 
 1. A full play-through by hand (the README's open item), with a real pad and mouse on the CONTROLS page.
-2. Release v0.2.1 with the fixes on `main`; scan it and v0.2.0 on VirusTotal.
+2. Publish v0.2.1 (zips, notes and package test done; the "(main)" items ship in it); scan it and v0.2.0 on
+   VirusTotal.
 3. The open review finding (Return repeat after a focus change), with real-key tests.
 4. Licences (18, P0): add the texts for the DXC DLLs and for every library linked in from RT64 and N64ModernRuntime.
 5. `skip_intro = after_first` (13).
 6. Config versioning (17): a version line and migration.
-7. Crash reports (15): minidump and a dialog next to the stack trace; exit code 4 and the zipped-ROM line corrected
-   in the READMEs.
+7. Crash reports (15): minidump and a dialog next to the stack trace.
 8. Save safety (9): flush the temporary pak file before the rename, a kill-during-save test, then 3 backups.
 9. Menu (1): Undo changes and Reset to defaults for the whole menu.
 10. Widescreen check (5): every level at 21:9 and 32:9.
