@@ -125,10 +125,96 @@ index 5c48a6c..b881b08 100644
      hlslpp::float3x3 matrixRotationX(float rad);
      hlslpp::float3x3 matrixRotationY(float rad);
 diff --git a/src/d3d12/rt64_d3d12.cpp b/src/d3d12/rt64_d3d12.cpp
-index b5f04de..588ae75 100644
+index b5f04de..d91f469 100644
 --- a/src/d3d12/rt64_d3d12.cpp
 +++ b/src/d3d12/rt64_d3d12.cpp
-@@ -3162,6 +3162,7 @@ namespace RT64 {
+@@ -40,6 +40,16 @@ extern "C" {
+ #endif
+ 
+ namespace RT64 {
++    // South Park port: reports a failed call if the device is gone, or always if `fatal` (see RenderDeviceLost).
++    static void checkDeviceLost(D3D12Device *device, const char *where, HRESULT res, bool fatal = false) {
++        if (FAILED(res)) {
++            const HRESULT reason = device->d3d->GetDeviceRemovedReason();
++            if (fatal || FAILED(reason)) {
++                RenderDeviceLost(where, uint32_t(res), uint32_t(reason));
++            }
++        }
++    }
++
+     static const uint32_t ShaderDescriptorHeapSize = 65536;
+     static const uint32_t SamplerDescriptorHeapSize = 1024;
+     static const uint32_t TargetDescriptorHeapSize = 16384;
+@@ -1274,6 +1284,16 @@ namespace RT64 {
+     bool D3D12SwapChain::present(uint32_t textureIndex, RenderCommandSemaphore **waitSemaphores, uint32_t waitSemaphoreCount) {
+         UINT syncInterval = vsyncEnabled ? 1 : 0;
+         HRESULT res = d3d->Present(syncInterval, 0);
++        checkDeviceLost(commandQueue->device, "Present", res);
++
++        // South Park port test aid: SP_GPU_LOST=N loses the device at picture N, as a driver reset would.
++        static const long lostAt = (std::getenv("SP_GPU_LOST") != nullptr) ? std::atol(std::getenv("SP_GPU_LOST")) : 0;
++        static long presentCount = 0;
++        if ((lostAt > 0) && (++presentCount == lostAt)) {
++            fprintf(stderr, "RT64: SP_GPU_LOST: removing the D3D12 device\n");
++            commandQueue->device->d3d->RemoveDevice();
++        }
++
+         return SUCCEEDED(res);
+     }
+ 
+@@ -1300,6 +1320,7 @@ namespace RT64 {
+         HRESULT res = d3d->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+         if (FAILED(res)) {
+             fprintf(stderr, "ResizeBuffers failed with error code 0x%lX.\n", res);
++            checkDeviceLost(commandQueue->device, "ResizeBuffers", res);
+             return false;
+         }
+ 
+@@ -2189,13 +2210,13 @@ namespace RT64 {
+         for (uint32_t i = 0; i < signalSemaphoreCount; i++) {
+             D3D12CommandSemaphore *interfaceSemaphore = static_cast<D3D12CommandSemaphore *>(signalSemaphores[i]);
+             interfaceSemaphore->semaphoreValue++;
+-            d3d->Signal(interfaceSemaphore->d3d, interfaceSemaphore->semaphoreValue);
++            checkDeviceLost(device, "Signal", d3d->Signal(interfaceSemaphore->d3d, interfaceSemaphore->semaphoreValue));
+         }
+         
+         if (signalFence != nullptr) {
+             D3D12CommandFence *interfaceFence = static_cast<D3D12CommandFence *>(signalFence);
+-            d3d->Signal(interfaceFence->d3d, interfaceFence->fenceValue);
+-            interfaceFence->d3d->SetEventOnCompletion(interfaceFence->fenceValue, interfaceFence->fenceEvent);
++            checkDeviceLost(device, "Signal", d3d->Signal(interfaceFence->d3d, interfaceFence->fenceValue));
++            checkDeviceLost(device, "SetEventOnCompletion", interfaceFence->d3d->SetEventOnCompletion(interfaceFence->fenceValue, interfaceFence->fenceEvent));
+             interfaceFence->fenceValue++;
+         }
+     }
+@@ -2252,6 +2273,7 @@ namespace RT64 {
+         HRESULT res = device->allocator->CreateResource(&allocationDesc, &resourceDesc, resourceStates, nullptr, &allocation, IID_PPV_ARGS(&d3d));
+         if (FAILED(res)) {
+             fprintf(stderr, "CreateResource failed with error code 0x%lX.\n", res);
++            checkDeviceLost(device, "CreateResource (buffer)", res, true);
+             return;
+         }
+     }
+@@ -2270,8 +2292,8 @@ namespace RT64 {
+             range.End = readRange->end;
+         }
+ 
+-        void *outputData;
+-        d3d->Map(subresource, (readRange != nullptr) ? &range : nullptr, &outputData);
++        void *outputData = nullptr;
++        checkDeviceLost(device, "Map", d3d->Map(subresource, (readRange != nullptr) ? &range : nullptr, &outputData), true);
+         return outputData;
+     }
+ 
+@@ -2363,6 +2385,7 @@ namespace RT64 {
+         HRESULT res = device->allocator->CreateResource(&allocationDesc, &resourceDesc, resourceStates, (desc.optimizedClearValue != nullptr) ? &optimizedClearValue : nullptr, &allocation, IID_PPV_ARGS(&d3d));
+         if (FAILED(res)) {
+             fprintf(stderr, "CreateResource failed with error code 0x%lX.\n", res);
++            checkDeviceLost(device, "CreateResource (texture)", res);
+             return;
+         }
+ 
+@@ -3162,6 +3185,7 @@ namespace RT64 {
          HRESULT res;
          UINT adapterIndex = 0;
          IDXGIAdapter1 *adapterOption = nullptr;
@@ -136,7 +222,7 @@ index b5f04de..588ae75 100644
          while (renderInterface->dxgiFactory->EnumAdapters1(adapterIndex++, &adapterOption) != DXGI_ERROR_NOT_FOUND) {
              DXGI_ADAPTER_DESC1 adapterDesc;
              adapterOption->GetDesc1(&adapterDesc);
-@@ -3221,8 +3222,12 @@ namespace RT64 {
+@@ -3221,8 +3245,12 @@ namespace RT64 {
              // Pick this adapter and device if it has better feature support than the current one.
              bool preferOverNothing = (adapter == nullptr) || (d3d == nullptr);
              bool preferVideoMemory = adapterDesc.DedicatedVideoMemory > description.dedicatedVideoMemory;
@@ -151,7 +237,7 @@ index b5f04de..588ae75 100644
              if (preferOption) {
                  if (d3d != nullptr) {
                      d3d->Release();
-@@ -3248,9 +3253,7 @@ namespace RT64 {
+@@ -3248,9 +3276,7 @@ namespace RT64 {
                      description.driverVersion = adapterVersion.QuadPart;
                  }
  
@@ -162,7 +248,7 @@ index b5f04de..588ae75 100644
              }
              else {
                  deviceOption->Release();
-@@ -3263,6 +3266,8 @@ namespace RT64 {
+@@ -3263,6 +3289,8 @@ namespace RT64 {
              return;
          }
  
@@ -614,14 +700,15 @@ index 10a01cd..49417c4 100644
                      prevProjMatrix = &prevWorkload.drawData.projTransforms[viewProjMap.prevTransformIndex];
                      rigidBody = &viewProjMap.rigidBody;
 diff --git a/src/rhi/rt64_render_interface.h b/src/rhi/rt64_render_interface.h
-index a470113..682277a 100644
+index a470113..6edeb3a 100644
 --- a/src/rhi/rt64_render_interface.h
 +++ b/src/rhi/rt64_render_interface.h
-@@ -4,11 +4,47 @@
+@@ -4,11 +4,61 @@
  
  #pragma once
  
 +#include <algorithm>
++#include <atomic>
 +#include <cctype>
  #include <climits>
 +#include <cstdlib>
@@ -662,14 +749,79 @@ index a470113..682277a 100644
 +        return lowered(deviceName).find(wanted) != std::string::npos;
 +    }
 +
++    // South Park port: called when the graphics device is lost (driver reset, hang or crash, card removed) or
++    // a buffer cannot be made or mapped, from the thread that found out. Nothing RT64 does works after that
++    // (a mapped buffer is a null pointer), so the handler must end the process and not return.
++    // `code`: the failed call's result; `reason`: why the device was removed (D3D12), 0 if it was not or not known.
++    typedef void (*RenderDeviceLostHandler)(const char *where, uint32_t code, uint32_t reason);
++    inline std::atomic<RenderDeviceLostHandler> renderDeviceLostHandler{ nullptr };
++
++    inline void RenderDeviceLost(const char *where, uint32_t code, uint32_t reason) {
++        if (RenderDeviceLostHandler handler = renderDeviceLostHandler.load()) {
++            handler(where, code, reason);
++        }
++    }
++
      // Interfaces.
  
      struct RenderBufferFormattedView {
 diff --git a/src/vulkan/rt64_vulkan.cpp b/src/vulkan/rt64_vulkan.cpp
-index c814269..beb7aba 100644
+index c814269..c327fde 100644
 --- a/src/vulkan/rt64_vulkan.cpp
 +++ b/src/vulkan/rt64_vulkan.cpp
-@@ -3460,6 +3460,14 @@ namespace RT64 {
+@@ -828,6 +828,7 @@ namespace RT64 {
+         VkResult res = vmaMapMemory(device->allocator, allocation, &data);
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "vmaMapMemory failed with error code 0x%X.\n", res);
++            RenderDeviceLost("vmaMapMemory", uint32_t(res), 0);
+             return nullptr;
+         }
+ 
+@@ -2128,6 +2129,10 @@ namespace RT64 {
+             res = vkQueuePresentKHR(commandQueue->queue->vk, &presentInfo);
+         }
+ 
++        if (res == VK_ERROR_DEVICE_LOST) {
++            RenderDeviceLost("vkQueuePresentKHR", uint32_t(res), 0);
++        }
++
+         // Handle the error silently.
+ #if defined(__APPLE__)
+         // Under MoltenVK, VK_SUBOPTIMAL_KHR does not result in a valid state for rendering. We intentionally
+@@ -2318,6 +2323,10 @@ namespace RT64 {
+ 
+         VulkanCommandSemaphore *interfaceSemaphore = static_cast<VulkanCommandSemaphore *>(signalSemaphore);
+         VkResult res = vkAcquireNextImageKHR(commandQueue->device->vk, vk, UINT64_MAX, interfaceSemaphore->vk, VK_NULL_HANDLE, textureIndex);
++        if (res == VK_ERROR_DEVICE_LOST) {
++            RenderDeviceLost("vkAcquireNextImageKHR", uint32_t(res), 0);
++        }
++
+         if ((res != VK_SUCCESS) && (res != VK_SUBOPTIMAL_KHR)) {
+             return false;
+         }
+@@ -3319,6 +3328,10 @@ namespace RT64 {
+ 
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "vkQueueSubmit failed with error code 0x%X.\n", res);
++            if (res == VK_ERROR_DEVICE_LOST) {
++                RenderDeviceLost("vkQueueSubmit", uint32_t(res), 0);
++            }
++
+             return;
+         }
+     }
+@@ -3330,6 +3343,10 @@ namespace RT64 {
+         VkResult res = vkWaitForFences(device->vk, 1, &interfaceFence->vk, VK_TRUE, UINT64_MAX);
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "vkWaitForFences failed with error code 0x%X.\n", res);
++            if (res == VK_ERROR_DEVICE_LOST) {
++                RenderDeviceLost("vkWaitForFences", uint32_t(res), 0);
++            }
++
+             return;
+         }
+ 
+@@ -3460,6 +3477,14 @@ namespace RT64 {
              }
  
              uint32_t deviceTypeScore = deviceTypeScoreTable[deviceTypeIndex];
@@ -684,7 +836,7 @@ index c814269..beb7aba 100644
              bool preferDeviceTypeScore = (deviceTypeScore > currentDeviceTypeScore);
              bool preferOption = preferDeviceTypeScore;
              if (preferOption) {
-@@ -3471,6 +3479,10 @@ namespace RT64 {
+@@ -3471,6 +3496,10 @@ namespace RT64 {
              }
          }
  

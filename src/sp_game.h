@@ -20,6 +20,10 @@ namespace sp {
 
     // Print a symbolised stack on an unhandled exception (sp_crash.cpp).
     void install_crash_handler();
+    // The graphics device is lost (RT64's RenderDeviceLost): logs it, tells the player and ends
+    // the process with gpu_lost_exit_code (in recomplauncher.json). Does not return. Any thread.
+    constexpr int gpu_lost_exit_code = 6;
+    [[noreturn]] void gpu_lost(const char* where, uint32_t code, uint32_t reason);
     // RDRAM base, for crash reports. Set at boot.
     extern uint8_t* rdram_base;
 

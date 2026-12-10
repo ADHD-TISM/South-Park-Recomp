@@ -365,7 +365,36 @@ void sp::install_crash_handler() {
         CreateThread(nullptr, 0, dump_thread, (LPVOID)(uintptr_t)std::atoi(env), 0, nullptr);
     }
 }
+
+void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
+    // Several threads find out at about the same time: the first one reports and ends the
+    // process. The rest wait here, so none goes on with a null buffer and crashes first.
+    static volatile LONG reported = 0;
+    if (InterlockedExchange(&reported, 1) != 0) {
+        Sleep(INFINITE);
+    }
+    out("[gpu] graphics device lost: %s failed with 0x%08X, device removed reason 0x%08X%s\n", where, code, reason,
+        reason == 0x887A0005 ? " (removed)" : reason == 0x887A0006 ? " (hung)" : reason == 0x887A0007 ? " (reset)"
+        : reason == 0x887A0020 ? " (driver internal error)" : reason == 0x887A0001 ? " (invalid call)" : "");
+    // RecompLauncher shows its own message for the exit code; a box would block it.
+    if (std::getenv("RECOMPLAUNCHER") == nullptr) {
+        ClipCursor(nullptr); // mouse play may hold it
+        MessageBoxW(nullptr, L"The graphics driver stopped working, so the game has to close.\n\n"
+            L"Start the game again. If it keeps happening, update your graphics driver.\n"
+            L"What you saved in the game is kept.",
+            L"South Park: Recompiled", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+    }
+    TerminateProcess(GetCurrentProcess(), (UINT)gpu_lost_exit_code);
+    Sleep(INFINITE);
+    std::abort(); // not reached
+}
 #else
+#include <cstdio>
+#include <cstdlib>
 #include "sp_game.h"
 void sp::install_crash_handler() {}
+void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
+    fprintf(stderr, "[gpu] graphics device lost: %s failed with 0x%08X, reason 0x%08X\n", where, code, reason);
+    std::_Exit(gpu_lost_exit_code);
+}
 #endif

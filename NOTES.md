@@ -722,6 +722,19 @@ Iguana / Acclaim, Turok 2 engine.
   still moves while held; quit with the menu open (window close and Quit game): exit 0 in
   about 0.4 s; real-key swallow test (held Enter on Resume, fresh Enter, Alt+Enter) passes;
   `tools/chain.sh 4 8000 280 600`: 4 level ends, 0 problem lines.
+- Graphics device lost (issue 1, player crash on v0.1.1, 2026-12-09; RT64 patch + `sp::gpu_lost`
+  in `src/sp_crash.cpp`). The report's stack (decoded from the v0.1.1 exe) is RT64's "RT64 Buffer"
+  thread copying into a mapped upload buffer that is null: D3D12 `Map` failed, which RT64 never
+  checked. That fits a lost device (driver reset, hang or crash); why it was lost is not in the
+  report. Not v0.1.1 only: v0.2.1 has it too. Now RT64 calls `renderDeviceLostHandler` when a call
+  fails and the device is gone (present, resize, signal, textures; on Vulkan VK_ERROR_DEVICE_LOST),
+  and on any failed buffer map or buffer allocation. The game logs `[gpu] graphics device lost:`
+  with the call, its code and the removal reason, shows a message (not under RecompLauncher) and
+  exits with code 6 (in `recomplauncher.json`). It does not go on playing: that would need RT64 to
+  make every GPU object again. Test aid `SP_GPU_LOST=N` (D3D12): removes the device at picture N.
+  Checked: N=900 without the handler crashes like the report (C0000005, null mapped buffer); with
+  it, message then exit 6, and exit 6 without a box with RECOMPLAUNCHER set; 25 to 30 s runs with
+  the device kept, D3D12 and Vulkan. Not checked: a real driver reset, a lost device on Vulkan.
 
 Scripted path to level 1 (times in ms from start, 640x480 corner window):
 

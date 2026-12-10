@@ -269,7 +269,8 @@
   ],
   "exit_codes": {
     "0": "ok",
-    "3": "Your South Park ROM is missing, or it is not the USA release (game code NDTE, SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC). Pick your copy again on the game's page."
+    "3": "Your South Park ROM is missing, or it is not the USA release (game code NDTE, SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC). Pick your copy again on the game's page.",
+    "6": "The graphics driver stopped working, so the game had to close. Start it again; if it keeps happening, update your graphics driver. What you saved in the game is kept."
   },
   "system": {
     "windows": { "version": "10", "graphics": { "d3d12": "12_0" } }

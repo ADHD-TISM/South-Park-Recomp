@@ -292,6 +292,9 @@ sp::renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Wi
     RT64::ApplicationConfiguration appConfig;
     appConfig.useConfigurationFile = false;
 
+    // A lost graphics device (driver reset) ends the game with a message instead of a crash.
+    RT64::renderDeviceLostHandler = sp::gpu_lost;
+
     // Create the RT64 application.
     app = std::make_unique<RT64::Application>(appCore, appConfig);
 
