@@ -125,7 +125,7 @@ index 5c48a6c..b881b08 100644
      hlslpp::float3x3 matrixRotationX(float rad);
      hlslpp::float3x3 matrixRotationY(float rad);
 diff --git a/src/d3d12/rt64_d3d12.cpp b/src/d3d12/rt64_d3d12.cpp
-index b5f04de..d16cdc6 100644
+index b5f04de..b170140 100644
 --- a/src/d3d12/rt64_d3d12.cpp
 +++ b/src/d3d12/rt64_d3d12.cpp
 @@ -40,6 +40,16 @@ extern "C" {
@@ -202,7 +202,7 @@ index b5f04de..d16cdc6 100644
  
          for (uint32_t i = 0; i < textureCount; i++) {
 -            d3d->GetBuffer(i, IID_PPV_ARGS(&textures[i].d3d));
-+            checkDeviceLost(commandQueue->device, "GetBuffer", d3d->GetBuffer(i, IID_PPV_ARGS(&textures[i].d3d)));
++            checkDeviceLost(commandQueue->device, "GetBuffer", d3d->GetBuffer(i, IID_PPV_ARGS(&textures[i].d3d)), true);
  
              textures[i].desc.width = width;
              textures[i].desc.height = height;
@@ -226,15 +226,15 @@ index b5f04de..d16cdc6 100644
              D3D12CommandSemaphore *interfaceSemaphore = static_cast<D3D12CommandSemaphore *>(signalSemaphores[i]);
              interfaceSemaphore->semaphoreValue++;
 -            d3d->Signal(interfaceSemaphore->d3d, interfaceSemaphore->semaphoreValue);
-+            checkDeviceLost(device, "Signal", d3d->Signal(interfaceSemaphore->d3d, interfaceSemaphore->semaphoreValue));
++            checkDeviceLost(device, "Signal", d3d->Signal(interfaceSemaphore->d3d, interfaceSemaphore->semaphoreValue), true);
          }
          
          if (signalFence != nullptr) {
              D3D12CommandFence *interfaceFence = static_cast<D3D12CommandFence *>(signalFence);
 -            d3d->Signal(interfaceFence->d3d, interfaceFence->fenceValue);
 -            interfaceFence->d3d->SetEventOnCompletion(interfaceFence->fenceValue, interfaceFence->fenceEvent);
-+            checkDeviceLost(device, "Signal", d3d->Signal(interfaceFence->d3d, interfaceFence->fenceValue));
-+            checkDeviceLost(device, "SetEventOnCompletion", interfaceFence->d3d->SetEventOnCompletion(interfaceFence->fenceValue, interfaceFence->fenceEvent));
++            checkDeviceLost(device, "Signal", d3d->Signal(interfaceFence->d3d, interfaceFence->fenceValue), true);
++            checkDeviceLost(device, "SetEventOnCompletion", interfaceFence->d3d->SetEventOnCompletion(interfaceFence->fenceValue, interfaceFence->fenceEvent), true);
              interfaceFence->fenceValue++;
          }
      }
@@ -355,7 +355,7 @@ index 7006549..f9900f0 100644
      const GBIInstance   F3DEX2_NON_FIFO_2_07      = { "F3DEX2.NoN.fifo 2.07",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
      const GBIInstance   F3DEX2_NON_FIFO_2_08      = { "F3DEX2.NoN.fifo 2.08",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } };
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
-index 8579695..2b74fe6 100644
+index 8579695..12a8952 100644
 --- a/src/hle/rt64_present_queue.cpp
 +++ b/src/hle/rt64_present_queue.cpp
 @@ -26,6 +26,11 @@ namespace RT64 {
@@ -410,6 +410,15 @@ index 8579695..2b74fe6 100644
      void PresentQueue::waitForPresentId(uint64_t waitId) {
          std::unique_lock<std::mutex> presentLock(presentIdMutex);
          presentIdCondition.wait(presentLock, [&]() {
+@@ -255,7 +286,7 @@ namespace RT64 {
+         }
+ 
+         // Create the framebuffers if necessary.
+-        if (swapChainFramebuffers.empty()) {
++        if (swapChainValid && swapChainFramebuffers.empty()) {
+             uint32_t textureCount = ext.swapChain->getTextureCount();
+             swapChainFramebuffers.resize(textureCount);
+             for (uint32_t i = 0; i < textureCount; i++) {
 @@ -398,6 +429,9 @@ namespace RT64 {
                  RenderCommandSemaphore *waitSemaphore = drawSemaphore.get();
                  presentTimestamp = Timer::current();
