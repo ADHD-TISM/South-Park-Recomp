@@ -204,7 +204,7 @@ namespace {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "South Park: Recompiled", msg, nullptr);
     }
 
-    // Exit codes (listed in recomplauncher.json): 1 = start-up error, 3 = ROM missing or wrong.
+    // Exit codes (release/README.txt): 1 = start-up error, 3 = ROM missing or wrong, 4 and 6 in sp_crash.cpp.
     constexpr int exit_code_rom = 3;
 
     [[noreturn]] void exit_error(const std::string& msg, int code = EXIT_FAILURE) {

@@ -152,6 +152,8 @@ namespace {
 
     // Thread id of the thread inside the unhandled filter (0 = none).
     volatile LONG reporter = 0;
+    // Thread id of the thread inside sp::gpu_lost (0 = none).
+    volatile LONG gpu_reporter = 0;
 
     // ---- stack printing (call with the DbgHelp lock held)
     void print_stack(HANDLE process, HANDLE thread, CONTEXT ctx, int max_frames, const char* prefix, bool numbered) {
@@ -226,6 +228,14 @@ namespace {
 
     LONG WINAPI on_crash(EXCEPTION_POINTERS* info) {
         const LONG self = (LONG)GetCurrentThreadId();
+        // The graphics device is lost and another thread is telling the player: a crash now comes
+        // from that. Wait for it to end the process, or its message would vanish.
+        const LONG telling = gpu_reporter;
+        if (telling != 0 && telling != self) {
+            out("[crash] code %08lX at %p, after the graphics device was lost\n",
+                info->ExceptionRecord->ExceptionCode, info->ExceptionRecord->ExceptionAddress);
+            Sleep(INFINITE);
+        }
         const LONG prev = InterlockedCompareExchange(&reporter, self, 0);
         if (prev != 0) {
             // A second crashing thread: returning now would end the process in the middle of
@@ -369,17 +379,16 @@ void sp::install_crash_handler() {
 void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
     // Several threads find out at about the same time: the first one reports and ends the
     // process. The rest wait here, so none goes on with a null buffer and crashes first.
-    static volatile LONG reported = 0;
-    if (InterlockedExchange(&reported, 1) != 0) {
+    if (InterlockedCompareExchange(&gpu_reporter, (LONG)GetCurrentThreadId(), 0) != 0) {
         Sleep(INFINITE);
     }
     out("[gpu] graphics device lost: %s failed with 0x%08X, device removed reason 0x%08X%s\n", where, code, reason,
         reason == 0x887A0005 ? " (removed)" : reason == 0x887A0006 ? " (hung)" : reason == 0x887A0007 ? " (reset)"
-        : reason == 0x887A0020 ? " (driver internal error)" : reason == 0x887A0001 ? " (invalid call)" : "");
+        : reason == 0x887A0020 ? " (driver internal error)" : reason == 0x887A0001 ? " (invalid call)" : reason == 0 ? " (not removed, or not known)" : "");
     // RecompLauncher shows its own message for the exit code; a box would block it.
     if (std::getenv("RECOMPLAUNCHER") == nullptr) {
         ClipCursor(nullptr); // mouse play may hold it
-        MessageBoxW(nullptr, L"The graphics driver stopped working, so the game has to close.\n\n"
+        MessageBoxW(nullptr, L"The graphics driver stopped working or ran out of memory, so the game has to close.\n\n"
             L"Start the game again. If it keeps happening, update your graphics driver.\n"
             L"What you saved in the game is kept.",
             L"South Park: Recompiled", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);

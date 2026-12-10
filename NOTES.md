@@ -727,7 +727,7 @@ Iguana / Acclaim, Turok 2 engine.
   thread copying into a mapped upload buffer that is null: D3D12 `Map` failed, which RT64 never
   checked. That fits a lost device (driver reset, hang or crash); why it was lost is not in the
   report. Not v0.1.1 only: v0.2.1 has it too. Now RT64 calls `renderDeviceLostHandler` when a call
-  fails and the device is gone (present, resize, signal, textures; on Vulkan VK_ERROR_DEVICE_LOST),
+  fails and the device is gone (present, resize, signal, textures, pipelines; on Vulkan VK_ERROR_DEVICE_LOST),
   and on any failed buffer map or buffer allocation. The game logs `[gpu] graphics device lost:`
   with the call, its code and the removal reason, shows a message (not under RecompLauncher) and
   exits with code 6 (in `recomplauncher.json`). It does not go on playing: that would need RT64 to
@@ -772,7 +772,7 @@ IJKL = C buttons, TFGH = D-pad. Gamepad: A, X = B, triggers = Z, right stick = C
 
 Environment switches for the game: `SP_VOLUME=0..100`, `SP_NOPAD=1` (ignore gamepads),
 `SP_PAD_SCRIPT` (scripted input, format in `src/main.cpp`), `SP_WINDOW=x,y,w,h`,
-`SP_MENU_SCRIPT`, `SP_AUTOPLAY`, `SP_TRACE_RUMBLE=1`, `SP_STICKS=n64`, `SP_PORTS=n`, `SP_NOPAK=1`, `SP_PAK_FAIL=N[:S]` (test: fail pak block write N), `SP_LEVEL_END=ms`, `SP_POKE=...`, `SP_AUDIO_DUMP=file`, `SP_TRACE_VI=1`,
+`SP_MENU_SCRIPT`, `SP_AUTOPLAY`, `SP_TRACE_RUMBLE=1`, `SP_STICKS=n64`, `SP_PORTS=n`, `SP_NOPAK=1`, `SP_PAK_FAIL=N[:S]` (test: fail pak block write N), `SP_GPU_LOST=N` (test: lose the D3D12 device at picture N), `SP_LEVEL_END=ms`, `SP_POKE=...`, `SP_AUDIO_DUMP=file`, `SP_TRACE_VI=1`,
 `SP_DISPLAY=n`, `SP_TRACE=1` (PI DMA, RSP task log), `SP_TRACE_DL=1` (display list
 address check), `SP_DUMP_AT=n` (thread stacks after n seconds; read with
 `python -P tools/gamestacks.py run.log`), `SP_RT64_DEV=1`.
