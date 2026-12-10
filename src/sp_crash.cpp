@@ -102,6 +102,9 @@ namespace {
     // GetTickCount64() when the report began; 0 = none running.
     volatile LONG64 crash_since = 0;       // the unhandled filter (never cleared: the process ends)
     volatile LONG64 first_chance_since = 0; // a first-chance report (one at a time: it holds the lock)
+    volatile LONG64 gpu_since = 0;         // the log line of sp::gpu_lost (not its message box)
+    // Thread id of the thread inside sp::gpu_lost (0 = none).
+    volatile LONG gpu_reporter = 0;
     HANDLE report_event = nullptr;         // wakes the watchdog
     constexpr ULONGLONG report_limit_ms = 15000;
     // First-chance reports also run in healthy games (the runtime throws and catches a C++
@@ -136,6 +139,9 @@ namespace {
             WaitForSingleObject(report_event, INFINITE);
             for (;;) {
                 bool running = false;
+                if (overdue(gpu_since, report_limit_ms, running)) {
+                    TerminateProcess(GetCurrentProcess(), (UINT)sp::gpu_lost_exit_code);
+                }
                 if (overdue(crash_since, report_limit_ms, running) ||
                         overdue(first_chance_since, first_chance_limit_ms, running)) {
                     // Nothing is printed: a stalled report may be stuck on stderr itself.
@@ -152,8 +158,6 @@ namespace {
 
     // Thread id of the thread inside the unhandled filter (0 = none).
     volatile LONG reporter = 0;
-    // Thread id of the thread inside sp::gpu_lost (0 = none).
-    volatile LONG gpu_reporter = 0;
 
     // ---- stack printing (call with the DbgHelp lock held)
     void print_stack(HANDLE process, HANDLE thread, CONTEXT ctx, int max_frames, const char* prefix, bool numbered) {
@@ -382,15 +386,17 @@ void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
     if (InterlockedCompareExchange(&gpu_reporter, (LONG)GetCurrentThreadId(), 0) != 0) {
         Sleep(INFINITE);
     }
+    report_begin(gpu_since);
     out("[gpu] graphics device lost: %s failed with 0x%08X, device removed reason 0x%08X%s\n", where, code, reason,
         reason == 0x887A0005 ? " (removed)" : reason == 0x887A0006 ? " (hung)" : reason == 0x887A0007 ? " (reset)"
         : reason == 0x887A0020 ? " (driver internal error)" : reason == 0x887A0001 ? " (invalid call)" : reason == 0 ? " (not removed, or not known)" : "");
+    InterlockedExchange64(&gpu_since, 0); // the message box may stay up as long as the player likes
     // RecompLauncher shows its own message for the exit code; a box would block it.
     if (std::getenv("RECOMPLAUNCHER") == nullptr) {
         ClipCursor(nullptr); // mouse play may hold it
         MessageBoxW(nullptr, L"The graphics driver stopped working or ran out of memory, so the game has to close.\n\n"
             L"Start the game again. If it keeps happening, update your graphics driver.\n"
-            L"What you saved in the game is kept.",
+            L"Your saves are kept, unless the game was saving just then.",
             L"South Park: Recompiled", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
     }
     TerminateProcess(GetCurrentProcess(), (UINT)gpu_lost_exit_code);

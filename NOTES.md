@@ -728,13 +728,14 @@ Iguana / Acclaim, Turok 2 engine.
   checked. That fits a lost device (driver reset, hang or crash); why it was lost is not in the
   report. Not v0.1.1 only: v0.2.1 has it too. Now RT64 calls `renderDeviceLostHandler` when a call
   fails and the device is gone (present, resize, signal, textures, pipelines; on Vulkan VK_ERROR_DEVICE_LOST),
-  and on any failed buffer map or buffer allocation. The game logs `[gpu] graphics device lost:`
+  and on any failed buffer map or buffer allocation. Fence and frame-latency waits check for it too. The game logs `[gpu] graphics device lost:`
   with the call, its code and the removal reason, shows a message (not under RecompLauncher) and
   exits with code 6 (in `recomplauncher.json`). It does not go on playing: that would need RT64 to
   make every GPU object again. Test aid `SP_GPU_LOST=N` (D3D12): removes the device at picture N.
   Checked: N=900 without the handler crashes like the report (C0000005, null mapped buffer); with
   it, message then exit 6, and exit 6 without a box with RECOMPLAUNCHER set; 25 to 30 s runs with
-  the device kept, D3D12 and Vulkan. Not checked: a real driver reset, a lost device on Vulkan.
+  the device kept, D3D12 and Vulkan. Codex points declined: replacement textures (not used here), one pak
+  file replacement per 32-byte block. Not checked: a real driver reset, a lost device on Vulkan.
 
 Scripted path to level 1 (times in ms from start, 640x480 corner window):
 

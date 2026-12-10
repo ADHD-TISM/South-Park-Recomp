@@ -125,7 +125,7 @@ index 5c48a6c..b881b08 100644
      hlslpp::float3x3 matrixRotationX(float rad);
      hlslpp::float3x3 matrixRotationY(float rad);
 diff --git a/src/d3d12/rt64_d3d12.cpp b/src/d3d12/rt64_d3d12.cpp
-index b5f04de..377759a 100644
+index b5f04de..d16cdc6 100644
 --- a/src/d3d12/rt64_d3d12.cpp
 +++ b/src/d3d12/rt64_d3d12.cpp
 @@ -40,6 +40,16 @@ extern "C" {
@@ -145,7 +145,7 @@ index b5f04de..377759a 100644
      static const uint32_t ShaderDescriptorHeapSize = 65536;
      static const uint32_t SamplerDescriptorHeapSize = 1024;
      static const uint32_t TargetDescriptorHeapSize = 16384;
-@@ -1274,6 +1284,16 @@ namespace RT64 {
+@@ -1274,12 +1284,29 @@ namespace RT64 {
      bool D3D12SwapChain::present(uint32_t textureIndex, RenderCommandSemaphore **waitSemaphores, uint32_t waitSemaphoreCount) {
          UINT syncInterval = vsyncEnabled ? 1 : 0;
          HRESULT res = d3d->Present(syncInterval, 0);
@@ -162,7 +162,34 @@ index b5f04de..377759a 100644
          return SUCCEEDED(res);
      }
  
-@@ -1300,6 +1320,7 @@ namespace RT64 {
+     void D3D12SwapChain::wait() {
+         if (waitableObject != NULL) {
+-            while (WaitForSingleObjectEx(waitableObject, 0, FALSE));
++            // South Park port: a lost device may never signal the object, and a failed wait never will.
++            ULONGLONG checkedAt = GetTickCount64();
++            while (WaitForSingleObjectEx(waitableObject, 0, FALSE) == WAIT_TIMEOUT) {
++                if (GetTickCount64() - checkedAt >= 250) {
++                    checkDeviceLost(commandQueue->device, "present wait", commandQueue->device->d3d->GetDeviceRemovedReason());
++                    checkedAt = GetTickCount64();
++                }
++            }
+         }
+     }
+ 
+@@ -1293,13 +1320,18 @@ namespace RT64 {
+ 
+         for (uint32_t i = 0; i < textureCount; i++) {
+             textures[i].releaseTargetHeap();
+-            textures[i].d3d->Release();
+-            textures[i].d3d = nullptr;
++
++            // South Park port: null if an earlier resize failed after this point.
++            if (textures[i].d3d != nullptr) {
++                textures[i].d3d->Release();
++                textures[i].d3d = nullptr;
++            }
+         }
+ 
          HRESULT res = d3d->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
          if (FAILED(res)) {
              fprintf(stderr, "ResizeBuffers failed with error code 0x%lX.\n", res);
@@ -170,7 +197,31 @@ index b5f04de..377759a 100644
              return false;
          }
  
-@@ -2189,13 +2210,13 @@ namespace RT64 {
+@@ -1340,7 +1372,7 @@ namespace RT64 {
+         assert(textureCount == textures.size());
+ 
+         for (uint32_t i = 0; i < textureCount; i++) {
+-            d3d->GetBuffer(i, IID_PPV_ARGS(&textures[i].d3d));
++            checkDeviceLost(commandQueue->device, "GetBuffer", d3d->GetBuffer(i, IID_PPV_ARGS(&textures[i].d3d)));
+ 
+             textures[i].desc.width = width;
+             textures[i].desc.height = height;
+@@ -1454,12 +1486,14 @@ namespace RT64 {
+         HRESULT res = device->d3d->CreateCommandAllocator(commandListType, IID_PPV_ARGS(&commandAllocator));
+         if (FAILED(res)) {
+             fprintf(stderr, "CreateCommandAllocator failed with error code 0x%lX.\n", res);
++            checkDeviceLost(device, "CreateCommandAllocator", res);
+             return;
+         }
+ 
+         res = device->d3d->CreateCommandList(0, commandListType, commandAllocator, nullptr, IID_PPV_ARGS(&d3d));
+         if (FAILED(res)) {
+             fprintf(stderr, "CreateCommandList failed with error code 0x%lX.\n", res);
++            checkDeviceLost(device, "CreateCommandList", res);
+             return;
+         }
+ 
+@@ -2189,13 +2223,13 @@ namespace RT64 {
          for (uint32_t i = 0; i < signalSemaphoreCount; i++) {
              D3D12CommandSemaphore *interfaceSemaphore = static_cast<D3D12CommandSemaphore *>(signalSemaphores[i]);
              interfaceSemaphore->semaphoreValue++;
@@ -187,7 +238,21 @@ index b5f04de..377759a 100644
              interfaceFence->fenceValue++;
          }
      }
-@@ -2252,6 +2273,7 @@ namespace RT64 {
+@@ -2204,7 +2238,12 @@ namespace RT64 {
+         assert(fence != nullptr);
+ 
+         D3D12CommandFence *interfaceFence = static_cast<D3D12CommandFence *>(fence);
+-        WaitForSingleObjectEx(interfaceFence->fenceEvent, INFINITE, FALSE);
++        // South Park port: losing the device completes every fence, so a wait that ends is not proof of finished work.
++        while (WaitForSingleObjectEx(interfaceFence->fenceEvent, 1000, FALSE) == WAIT_TIMEOUT) {
++            checkDeviceLost(device, "fence wait", device->d3d->GetDeviceRemovedReason());
++        }
++
++        checkDeviceLost(device, "fence wait", device->d3d->GetDeviceRemovedReason());
+     }
+ 
+     // D3D12Buffer
+@@ -2252,6 +2291,7 @@ namespace RT64 {
          HRESULT res = device->allocator->CreateResource(&allocationDesc, &resourceDesc, resourceStates, nullptr, &allocation, IID_PPV_ARGS(&d3d));
          if (FAILED(res)) {
              fprintf(stderr, "CreateResource failed with error code 0x%lX.\n", res);
@@ -195,7 +260,7 @@ index b5f04de..377759a 100644
              return;
          }
      }
-@@ -2270,8 +2292,8 @@ namespace RT64 {
+@@ -2270,8 +2310,8 @@ namespace RT64 {
              range.End = readRange->end;
          }
  
@@ -206,7 +271,7 @@ index b5f04de..377759a 100644
          return outputData;
      }
  
-@@ -2363,6 +2385,7 @@ namespace RT64 {
+@@ -2363,6 +2403,7 @@ namespace RT64 {
          HRESULT res = device->allocator->CreateResource(&allocationDesc, &resourceDesc, resourceStates, (desc.optimizedClearValue != nullptr) ? &optimizedClearValue : nullptr, &allocation, IID_PPV_ARGS(&d3d));
          if (FAILED(res)) {
              fprintf(stderr, "CreateResource failed with error code 0x%lX.\n", res);
@@ -214,7 +279,7 @@ index b5f04de..377759a 100644
              return;
          }
  
-@@ -2634,7 +2657,7 @@ namespace RT64 {
+@@ -2634,7 +2675,7 @@ namespace RT64 {
          psoDesc.pRootSignature = rootSignature->rootSignature;
          psoDesc.CS.pShaderBytecode = computeShader->d3d.data();
          psoDesc.CS.BytecodeLength = computeShader->d3d.size();
@@ -223,7 +288,7 @@ index b5f04de..377759a 100644
      }
  
      D3D12ComputePipeline::~D3D12ComputePipeline() {
-@@ -2748,7 +2771,7 @@ namespace RT64 {
+@@ -2748,7 +2789,7 @@ namespace RT64 {
  
          psoDesc.InputLayout = { inputElements.data(), UINT(inputElements.size()) };
  
@@ -232,7 +297,7 @@ index b5f04de..377759a 100644
      }
  
      D3D12GraphicsPipeline::~D3D12GraphicsPipeline() {
-@@ -3162,6 +3185,7 @@ namespace RT64 {
+@@ -3162,6 +3203,7 @@ namespace RT64 {
          HRESULT res;
          UINT adapterIndex = 0;
          IDXGIAdapter1 *adapterOption = nullptr;
@@ -240,7 +305,7 @@ index b5f04de..377759a 100644
          while (renderInterface->dxgiFactory->EnumAdapters1(adapterIndex++, &adapterOption) != DXGI_ERROR_NOT_FOUND) {
              DXGI_ADAPTER_DESC1 adapterDesc;
              adapterOption->GetDesc1(&adapterDesc);
-@@ -3221,8 +3245,12 @@ namespace RT64 {
+@@ -3221,8 +3263,12 @@ namespace RT64 {
              // Pick this adapter and device if it has better feature support than the current one.
              bool preferOverNothing = (adapter == nullptr) || (d3d == nullptr);
              bool preferVideoMemory = adapterDesc.DedicatedVideoMemory > description.dedicatedVideoMemory;
@@ -255,7 +320,7 @@ index b5f04de..377759a 100644
              if (preferOption) {
                  if (d3d != nullptr) {
                      d3d->Release();
-@@ -3248,9 +3276,7 @@ namespace RT64 {
+@@ -3248,9 +3294,7 @@ namespace RT64 {
                      description.driverVersion = adapterVersion.QuadPart;
                  }
  
@@ -266,7 +331,7 @@ index b5f04de..377759a 100644
              }
              else {
                  deviceOption->Release();
-@@ -3263,6 +3289,8 @@ namespace RT64 {
+@@ -3263,6 +3307,8 @@ namespace RT64 {
              return;
          }
  
@@ -784,7 +849,7 @@ index a470113..6edeb3a 100644
  
      struct RenderBufferFormattedView {
 diff --git a/src/vulkan/rt64_vulkan.cpp b/src/vulkan/rt64_vulkan.cpp
-index c814269..92192a2 100644
+index c814269..f54aba0 100644
 --- a/src/vulkan/rt64_vulkan.cpp
 +++ b/src/vulkan/rt64_vulkan.cpp
 @@ -813,6 +813,7 @@ namespace RT64 {
@@ -814,7 +879,30 @@ index c814269..92192a2 100644
          // Handle the error silently.
  #if defined(__APPLE__)
          // Under MoltenVK, VK_SUBOPTIMAL_KHR does not result in a valid state for rendering. We intentionally
-@@ -2318,6 +2324,10 @@ namespace RT64 {
+@@ -2147,7 +2153,10 @@ namespace RT64 {
+         constexpr uint64_t MaxFrameDelay = 1;
+         if (commandQueue->device->capabilities.presentWait && (currentPresentId > MaxFrameDelay)) {
+             constexpr uint64_t waitTimeout = 100000000;
+-            vkWaitForPresentKHR(commandQueue->device->vk, vk, currentPresentId - MaxFrameDelay, waitTimeout);
++            VkResult res = vkWaitForPresentKHR(commandQueue->device->vk, vk, currentPresentId - MaxFrameDelay, waitTimeout);
++            if (res == VK_ERROR_DEVICE_LOST) {
++                RenderDeviceLost("vkWaitForPresentKHR", uint32_t(res), 0);
++            }
+         }
+     }
+ 
+@@ -2185,6 +2194,10 @@ namespace RT64 {
+         VkResult res = vkCreateSwapchainKHR(commandQueue->device->vk, &createInfo, nullptr, &vk);
+         if (res != VK_SUCCESS) {
+             fprintf(stderr, "vkCreateSwapchainKHR failed with error code 0x%X.\n", res);
++            if (res == VK_ERROR_DEVICE_LOST) {
++                RenderDeviceLost("vkCreateSwapchainKHR", uint32_t(res), 0);
++            }
++
+             return false;
+         }
+ 
+@@ -2318,6 +2331,10 @@ namespace RT64 {
  
          VulkanCommandSemaphore *interfaceSemaphore = static_cast<VulkanCommandSemaphore *>(signalSemaphore);
          VkResult res = vkAcquireNextImageKHR(commandQueue->device->vk, vk, UINT64_MAX, interfaceSemaphore->vk, VK_NULL_HANDLE, textureIndex);
@@ -825,7 +913,7 @@ index c814269..92192a2 100644
          if ((res != VK_SUCCESS) && (res != VK_SUBOPTIMAL_KHR)) {
              return false;
          }
-@@ -3319,6 +3329,10 @@ namespace RT64 {
+@@ -3319,6 +3336,10 @@ namespace RT64 {
  
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkQueueSubmit failed with error code 0x%X.\n", res);
@@ -836,7 +924,7 @@ index c814269..92192a2 100644
              return;
          }
      }
-@@ -3330,6 +3344,10 @@ namespace RT64 {
+@@ -3330,6 +3351,10 @@ namespace RT64 {
          VkResult res = vkWaitForFences(device->vk, 1, &interfaceFence->vk, VK_TRUE, UINT64_MAX);
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkWaitForFences failed with error code 0x%X.\n", res);
@@ -847,7 +935,7 @@ index c814269..92192a2 100644
              return;
          }
  
-@@ -3460,6 +3478,14 @@ namespace RT64 {
+@@ -3460,6 +3485,14 @@ namespace RT64 {
              }
  
              uint32_t deviceTypeScore = deviceTypeScoreTable[deviceTypeIndex];
@@ -862,7 +950,7 @@ index c814269..92192a2 100644
              bool preferDeviceTypeScore = (deviceTypeScore > currentDeviceTypeScore);
              bool preferOption = preferDeviceTypeScore;
              if (preferOption) {
-@@ -3471,6 +3497,10 @@ namespace RT64 {
+@@ -3471,6 +3504,10 @@ namespace RT64 {
              }
          }
  
