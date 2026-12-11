@@ -2249,15 +2249,15 @@ namespace {
 
     // <data>/setup.done (prepare.done in recomplauncher.json) also says which game was set up:
     // Play gets no ROM from the launcher, and one data folder can hold both games' copies. v0.2.2
-    // wrote no game: that is the USA one. Read again for about 2 s while another program holds it.
-    enum class Game { None, Usa, Brazil };
+    // wrote no game: that is the USA one. Damaged: anything else. Unreadable: another program
+    // held it for the whole 2 s it was tried.
+    enum class Game { None, Usa, Brazil, Damaged, Unreadable };
 #ifdef SP_REGION_BR
     constexpr Game this_game = Game::Brazil;
 #else
     constexpr Game this_game = Game::Usa;
 #endif
-    Game marker_game(const std::filesystem::path& data_dir) {
-        const std::filesystem::path marker = data_dir / "setup.done";
+    Game marker_game(const std::filesystem::path& marker) {
         for (int attempt = 0; attempt < 9; attempt++) {
             std::error_code ec;
             if (!std::filesystem::exists(marker, ec) && !ec) {
@@ -2266,11 +2266,24 @@ namespace {
             std::vector<uint8_t> bytes;
             if (read_bounded(marker, 256, bytes)) {
                 const std::string text(bytes.begin(), bytes.end());
-                return text.empty() ? Game::None : text.find("southpark.n64.br") != std::string::npos ? Game::Brazil : Game::Usa;
+                if (text.find("\ngame southpark.n64.br.") != std::string::npos) {
+                    return Game::Brazil;
+                }
+                if (text.find("\ngame southpark.n64.us.") != std::string::npos || text == "South Park: Recompiled 0.2.2\n") {
+                    return Game::Usa;
+                }
+                return Game::Damaged;
             }
             Sleep(250);
         }
-        return Game::None;
+        return Game::Unreadable;
+    }
+
+    // Takes a setup.done that is no longer true away, so the launcher asks for the setup again.
+    // It stays as setup.last: which game it was is needed when the setup runs without a ROM.
+    // False = it could not be moved.
+    bool retire_setup_marker(const std::filesystem::path& data_dir) {
+        return MoveFileExW((data_dir / "setup.done").c_str(), (data_dir / "setup.last").c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
     }
 
     // Written to a temporary name and renamed once closed, so a run cut short never leaves an
@@ -2285,6 +2298,7 @@ namespace {
         if (!out.fail()) {
             std::filesystem::rename(temp, marker, ec);
             if (!ec) {
+                std::filesystem::remove(data_dir / "setup.last", ec); // an older choice, now wrong
                 return true;
             }
         }
@@ -2320,7 +2334,7 @@ namespace {
         auto finish = [&](const char* text) {
             // This game's marker already there is kept as it is (it may be read-only or held
             // open; it is only ever there beside a good copy, see below). The other game's is replaced.
-            if (marker_game(data_dir) == this_game) {
+            if (marker_game(data_dir / "setup.done") == this_game) {
                 progress(1.0, text);
                 return EXIT_SUCCESS;
             }
@@ -2358,11 +2372,13 @@ namespace {
         // Without a good copy the marker is wrong already, and goes before anything is written.
         // The other game's marker stays until this game's copy is ready (finish replaces it): a
         // wrong pick must not undo a finished setup of the other game.
-        if (kept != KeptCopy::Good && marker_game(data_dir) == this_game) {
-            std::filesystem::remove(data_dir / "setup.done", ec);
-            if (ec) {
+        if (kept != KeptCopy::Good) {
+            const Game marker = marker_game(data_dir / "setup.done");
+            if ((marker == this_game && !retire_setup_marker(data_dir))
+                || (marker == Game::Damaged && (!std::filesystem::remove(data_dir / "setup.done", ec) || ec))) {
                 return fail("Could not remove " + path_text(data_dir / "setup.done") + ".");
             }
+            ec.clear();
         }
         // A good copy is already kept: the game is set up, whatever file comes with this run.
         // The launcher runs the step again after every update with the ROM it was first given,
@@ -2543,15 +2559,24 @@ int main(int argc, char** argv) {
 #ifndef SP_REGION_BR
     // Which game: the ROM says it. Without one (Play from RecompLauncher, or its setup step run
     // again) the last setup does, and so it does for a setup step whose ROM cannot be identified.
+    // Started by hand with no ROM, this program plays its own game, whatever was set up last.
     {
         const std::string code = rom_path.empty() ? std::string() : rom_file_code(rom_path);
         Game wanted = code == "NDTB" ? Game::Brazil : Game::Usa;
-        if (code != "NDTB" && code != sp::rom_code && (prepare_mode || rom_path.empty())) {
-            wanted = marker_game(data_dir);
+        const bool play = !prepare_mode && rom_path.empty() && std::getenv("RECOMPLAUNCHER") != nullptr;
+        if (code != "NDTB" && code != sp::rom_code && (prepare_mode || play)) {
+            wanted = marker_game(data_dir / "setup.done");
+            if (wanted == Game::None || wanted == Game::Damaged) {
+                wanted = marker_game(data_dir / "setup.last");
+            }
+            if (wanted == Game::Unreadable) {
+                exit_error("Could not read the setup files in " + path_text(data_dir) + ". Is another program using them? Try again.",
+                    prepare_mode ? EXIT_FAILURE : exit_code_rom_busy);
+            }
             std::error_code ec;
-            if (wanted == Game::None && prepare_mode && !std::filesystem::exists(kept_copy_path(data_dir), ec)
+            if ((wanted == Game::None || wanted == Game::Damaged) && prepare_mode && !std::filesystem::exists(kept_copy_path(data_dir), ec)
                 && std::filesystem::exists(data_dir / "southpark.n64.br.1.0.z64", ec)) {
-                wanted = Game::Brazil; // no marker left, and only the Brazilian game's copy is there
+                wanted = Game::Brazil; // no record left, and only the Brazilian game's copy is there
             }
         }
         if (wanted == Game::Brazil) {
@@ -2691,9 +2716,11 @@ int main(int argc, char** argv) {
             if (check_kept_copy(data_dir) == KeptCopy::Damaged) {
                 std::filesystem::remove(kept_copy_path(data_dir), ec);
             }
-            if (marker_game(data_dir) == this_game) { // the other game's setup is not touched
-                marker_removed = std::filesystem::remove(data_dir / "setup.done", ec);
-                if (!marker_removed) {
+            const Game marker = marker_game(data_dir / "setup.done"); // the other game's setup is not touched
+            if (marker == this_game || marker == Game::Damaged) {
+                // Only this game's own marker comes back after a repair.
+                marker_removed = marker == this_game && retire_setup_marker(data_dir);
+                if (!marker_removed && !(marker == Game::Damaged && std::filesystem::remove(data_dir / "setup.done", ec))) {
                     fprintf(stderr, "[sp] could not remove %s: the launcher may still count the game as set up\n", path_text(data_dir / "setup.done").c_str());
                 }
             }

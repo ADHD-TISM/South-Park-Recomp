@@ -821,6 +821,9 @@ XXH3-64 `0x9BEF8AC4D8B4B0DB` (No-Intro CRC32 235caec6 for .z64, 40ac4211 for .v6
   USA program hands Play on to the Brazilian one when it says so. `--prepare` goes by the ROM's game code; a
   ROM that cannot be identified, or none, goes by the marker, else by the only copy there. A setup of one game
   that fails leaves the other game's marker alone, and a start only removes its own game's marker.
+  A marker that is no longer true is renamed `setup.last`, so a later setup without a ROM still knows the
+  game. Play goes by the marker only under RecompLauncher (started by hand, the USA program plays the USA game).
+  Codex, 2 rounds. Declined: `SouthParkBrazilRecompiled.exe --prepare` by hand with a USA ROM.
   `prepare.done` in `recomplauncher.json` is now `setup.done` alone (the two copies have different names and
   the launcher wants every file listed), so a kept copy that goes missing is noticed at the next Play
   (exit 3, marker removed), not before it. A zip with several ROMs: the one this program plays is found.

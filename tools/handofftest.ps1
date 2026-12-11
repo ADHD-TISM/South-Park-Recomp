@@ -118,6 +118,31 @@ Check 'the Brazilian copy gone: Play exits 3' (Play 's3') 'exit 3'
 Check 'and the marker is gone' (Marker 's3') 'none'
 Check 'setup with nothing kept and no ROM' (Setup 's5' '') 1
 
+# Both games set up, Brazil last; its copy and its ROM go: never the USA game by itself.
+$null = Setup 's6' $us; $null = Setup 's6' $br
+Remove-Item (Join-Path $dir "s6\$brCopy")
+Check 'Brazilian copy gone, USA copy there: Play exits 3' (Play 's6') 'exit 3'
+Check 'then setup with no ROM asks for it' "$(Setup 's6' '') $(Marker 's6')" '1 none'
+Check 'and the Brazilian ROM sets it up again' "$(Setup 's6' $br) $(Marker 's6') $(Play 's6')" '0 br br'
+# An empty marker and no copy: Play takes the marker away, so the launcher asks for the setup.
+New-Item -ItemType Directory (Join-Path $dir 's7') | Out-Null
+[IO.File]::WriteAllText((Join-Path $dir 's7\setup.done'), '')
+Check 'empty marker, nothing kept: Play' "$(Play 's7') $(Marker 's7')" 'exit 3 none'
+# Only the first line of a marker left: not taken for the USA game.
+$null = Setup 's6' $us; $null = Setup 's6' $br
+[IO.File]::WriteAllText((Join-Path $dir 's6\setup.done'), "South Park: Recompiled 9.9.9`n")
+$null = Play 's6'
+Check 'setup puts a cut-short marker right' "$(Setup 's6' $br) $(Marker 's6') $(Test-Path (Join-Path $dir 's6\setup.last'))" '0 br False'
+# By hand (no launcher), the USA program plays the USA game whatever was set up last.
+$env:RECOMPLAUNCHER = $null
+Check 'started by hand: the USA game' (Play 's6') 'us'
+$env:RECOMPLAUNCHER = '1'
+# A marker another program holds: code 5, not the other game.
+$hold = [IO.File]::Open((Join-Path $dir 's6\setup.done'), 'Open', 'ReadWrite', 'None')
+Check 'marker held by another program: Play' (Play 's6') 'exit 5'
+$hold.Dispose()
+Check 'and after that' (Play 's6') 'br'
+
 # v0.2.2 wrote no game in the marker: the USA one.
 [IO.File]::WriteAllText((Join-Path $dir 's2\setup.done'), "South Park: Recompiled 0.2.2`n")
 Check 'a v0.2.2 setup plays the USA game' (Play 's2') 'us'
