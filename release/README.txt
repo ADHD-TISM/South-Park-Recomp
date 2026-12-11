@@ -16,7 +16,8 @@ How to play
    copy of the ROM in the data folder.
 
 With RecompLauncher (https://recomplauncher.com): add this folder, pick your ROM on the
-setup screen, press Play. Settings show on the game's page.
+setup screen, press Play. Settings show on the game's page. Setup checks the ROM and keeps
+a copy, so Play does not need your ROM file after that.
 
 Controls
 --------

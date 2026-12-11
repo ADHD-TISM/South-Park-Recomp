@@ -425,6 +425,11 @@ Iguana / Acclaim, Turok 2 engine.
 - v0.2.1 (released 2026-12-11, tag at 19220e7; VirusTotal zip 0/67, exe 0/61): the 11 fixes from the v0.2.0 Codex review and the lost graphics
   device fix (issue 1), both below. `version_string` 0.2.1; READMEs: exit codes 4 and 6 added, zipped ROMs work. Zips from `tools/release.sh`
   (hashes in `dist/notes_v0.2.1.md`), `tools/pkgtest.ps1` 13 of 13.
+- v0.2.2 (packed 2026-12-11): the RecompLauncher setup step (below). `tools/pkgtest.ps1` runs the step, then
+  Play without the ROM. A data folder named outside the ANSI code page crashed v0.2.1 at start (path::string());
+  v0.2.2 runs. Before packing, delete `build/SouthParkRecompiled.exe` and `.ilk` and build: the incremental
+  link leaves old pieces in the program. Free Up Space cannot be tested on a local build (RecompLauncher
+  never offers it there): check it on the released build.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
