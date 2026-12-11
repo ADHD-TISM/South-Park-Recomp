@@ -13,4 +13,4 @@ set REGION=br
 shift
 :configure
 if not exist %BUILD_DIR%\build.ninja cmake -S . -B %BUILD_DIR% -G Ninja -DSP_REGION=%REGION% -DCMAKE_BUILD_TYPE=RelWithDebInfo "-DCMAKE_C_COMPILER=%CC%" "-DCMAKE_CXX_COMPILER=%CC%" || exit /b 1
-if "%~1"=="" (cmake --build %BUILD_DIR%) else (cmake --build %BUILD_DIR% --target %1 %2 %3 %4)
+if "%~1"=="" (cmake --build %BUILD_DIR%) else (cmake --build %BUILD_DIR% --target %1 %2 %3 %4 %5 %6 %7 %8 %9)

@@ -39,6 +39,7 @@ def main():
         if not os.path.exists(program):
             fail(program + ' is missing: build first')
     sources = [os.path.join('src', n) for n in os.listdir('src')] + [os.path.join('patches', n) for n in os.listdir('patches')]
+    sources += ['names.txt', 'southpark.us.toml.in', 'aspMain.us.toml', 'names.br.txt', 'southpark.br.toml.in', 'aspMain.br.toml']
     newest = max(os.path.getmtime(f) for f in sources)
     for program in (exe, exe_br):
         if os.path.getmtime(program) < newest:

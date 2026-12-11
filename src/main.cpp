@@ -1966,6 +1966,19 @@ namespace {
         recomp::overlays::register_overlays(sections, overlays);
     }
 
+    // The four-letter game code in an N64 ROM's header, in any of the three byte orders.
+    std::string rom_game_code(const char* rom, size_t size) {
+        if (size < 0x40) {
+            return {};
+        }
+        const size_t flip = (unsigned char)rom[0] == 0x37 ? 1 : (unsigned char)rom[0] == 0x40 ? 3 : 0; // .v64, .n64, .z64
+        std::string code;
+        for (size_t i = 0x3B; i < 0x3F; i++) {
+            code += rom[i ^ flip];
+        }
+        return code;
+    }
+
     // Hand the first N64 ROM inside a zip archive that `use` accepts (returns true) to `use`.
     // False, with `error` set, when the archive cannot be read or holds no such ROM.
     bool read_rom_from_zip(const std::filesystem::path& zip_path, std::string& error, const std::function<bool(const std::vector<char>&)>& use) {
@@ -2005,7 +2018,7 @@ namespace {
         }
         mz_zip_reader_end(&zip);
         if (!found) {
-            error = "The zip file holds no .z64, .n64 or .v64 ROM: " + zip_path.string();
+            error = "The zip file holds no .z64, .n64 or .v64 ROM of this game: " + zip_path.string();
         }
         return found;
     }
@@ -2015,6 +2028,9 @@ namespace {
     std::filesystem::path extract_rom_from_zip(const std::filesystem::path& zip_path, const std::filesystem::path& data_dir, std::string& error) {
         std::filesystem::path out;
         read_rom_from_zip(zip_path, error, [&](const std::vector<char>& rom) {
+            if (rom_game_code(rom.data(), rom.size()) != sp::rom_code) {
+                return false; // another game: look at the next file in the zip
+            }
             // One name per process, so two games started at once do not share the file.
             std::filesystem::path target = data_dir / ("rom_from_zip." + std::to_string(GetCurrentProcessId()) + ".tmp");
             std::ofstream file{ target, std::ios::binary | std::ios::trunc };
@@ -2038,26 +2054,13 @@ namespace {
     }
 
 #ifndef SP_REGION_BR
-    // The four-letter game code in an N64 ROM's header, in any of the three byte orders.
-    std::string rom_game_code(const char* rom, size_t size) {
-        if (size < 0x40) {
-            return {};
-        }
-        const size_t flip = (unsigned char)rom[0] == 0x37 ? 1 : (unsigned char)rom[0] == 0x40 ? 3 : 0; // .v64, .n64, .z64
-        std::string code;
-        for (size_t i = 0x3B; i < 0x3F; i++) {
-            code += rom[i ^ flip];
-        }
-        return code;
-    }
-
     bool is_brazilian_rom(const std::filesystem::path& path) {
         std::string code;
         if (has_zip_extension(path)) {
             std::string error; // reported later, when the ROM is loaded
             read_rom_from_zip(path, error, [&](const std::vector<char>& rom) {
                 code = rom_game_code(rom.data(), rom.size());
-                return true;
+                return code == "NDTB" || code == sp::rom_code;
             });
         }
         else {
@@ -2072,44 +2075,62 @@ namespace {
 
     // RecompLauncher starts this program for either ROM. The Brazilian game's code differs, so it
     // has a program of its own beside this one: run it with the same arguments, wait, and return
-    // its exit code. The job ends it if this program is ended. -1 = it could not be started.
-    int run_brazilian_program(const std::filesystem::path& exe_dir) {
+    // its exit code. False = it could not be started, with the reason in `error`. It starts inside
+    // a job that ends it when this process ends for any reason.
+    bool run_brazilian_program(const std::filesystem::path& exe_dir, int& code, std::string& error) {
         const std::filesystem::path program = exe_dir / L"SouthParkBrazilRecompiled.exe";
-        std::wstring command = GetCommandLineW(); // the first word is not used by the other program
-        HANDLE job = CreateJobObjectW(nullptr, nullptr);
+        auto fail = [&](const char* step) {
+            error = std::string("This ROM is the Brazilian release. SouthParkBrazilRecompiled.exe, which plays it and must be beside this program, could not be started (")
+                + step + ", Windows error " + std::to_string(GetLastError()) + ").";
+            return false;
+        };
+        HANDLE job = CreateJobObjectW(nullptr, nullptr); // not closed on success: it must last as long as this process
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if (job != nullptr) {
-            SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+        if (job == nullptr || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
+            return fail("job");
         }
-        STARTUPINFOW startup{};
-        GetStartupInfoW(&startup);
-        startup.lpReserved = nullptr;
-        startup.cbReserved2 = 0;
-        startup.lpReserved2 = nullptr;
-        // Handles are inherited so that a redirected log also holds the other program's lines.
-        PROCESS_INFORMATION process{};
-        if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &startup, &process)) {
-            fprintf(stderr, "[sp] could not start SouthParkBrazilRecompiled.exe (error %lu)\n", GetLastError());
-            if (job != nullptr) {
-                CloseHandle(job);
+        // The current standard handles (a redirected log), as inheritable copies; nothing else is inherited.
+        STARTUPINFOEXW startup{};
+        startup.StartupInfo.cb = sizeof(startup);
+        HANDLE inherited[3];
+        DWORD inherited_count = 0;
+        auto copy_handle = [&](DWORD which) {
+            HANDLE from = GetStdHandle(which), copy = nullptr;
+            if (from == nullptr || from == INVALID_HANDLE_VALUE
+                || !DuplicateHandle(GetCurrentProcess(), from, GetCurrentProcess(), &copy, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
+                return (HANDLE)nullptr;
             }
-            return -1;
+            inherited[inherited_count++] = copy;
+            return copy;
+        };
+        startup.StartupInfo.hStdInput = copy_handle(STD_INPUT_HANDLE);
+        startup.StartupInfo.hStdOutput = copy_handle(STD_OUTPUT_HANDLE);
+        startup.StartupInfo.hStdError = copy_handle(STD_ERROR_HANDLE);
+        if (inherited_count > 0) {
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         }
-        if (job != nullptr) {
-            AssignProcessToJobObject(job, process.hProcess);
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 2, 0, &size);
+        std::vector<char> storage(size);
+        startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 2, 0, &size)
+            || !UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job), nullptr, nullptr)
+            || (inherited_count > 0 && !UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, inherited_count * sizeof(HANDLE), nullptr, nullptr))) {
+            return fail("attributes");
         }
-        AllowSetForegroundWindow(process.dwProcessId);
-        ResumeThread(process.hThread);
-        WaitForSingleObject(process.hProcess, INFINITE);
-        DWORD code = EXIT_FAILURE;
-        GetExitCodeProcess(process.hProcess, &code);
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-        if (job != nullptr) {
-            CloseHandle(job);
+        std::wstring command = GetCommandLineW(); // the program name in it is not used by the other program
+        PROCESS_INFORMATION process{};
+        if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, inherited_count > 0, EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &startup.StartupInfo, &process)) {
+            return fail("start");
         }
-        return (int)code;
+        AllowSetForegroundWindow(process.dwProcessId); // best effort: its window should come to the front
+        DWORD result = EXIT_FAILURE;
+        if (WaitForSingleObject(process.hProcess, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process.hProcess, &result)) {
+            result = EXIT_FAILURE;
+        }
+        code = (int)result;
+        return true;
     }
 #endif
 
@@ -2168,9 +2189,10 @@ int main(int argc, char** argv) {
     }
 #ifndef SP_REGION_BR
     if (!rom_path.empty() && is_brazilian_rom(rom_path)) {
-        const int code = run_brazilian_program(exe_dir);
-        if (code == -1) {
-            exit_error("This ROM is the Brazilian release. SouthParkBrazilRecompiled.exe, which plays it, could not be started: it must be beside this program.", exit_code_rom);
+        int code = EXIT_FAILURE;
+        std::string error;
+        if (!run_brazilian_program(exe_dir, code, error)) {
+            exit_error(error);
         }
         return code;
     }

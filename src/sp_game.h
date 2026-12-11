@@ -24,6 +24,7 @@ namespace sp {
     constexpr uint64_t rom_hash = 0x9BEF8AC4D8B4B0DBULL; // XXH3-64 of the big-endian ROM
     inline const char8_t* const game_id = u8"southpark.n64.br.1.0";
     inline const char* const rom_file_name = "South Park (Brazil).z64";
+    inline const char* const rom_code = "NDTB"; // game code in the ROM header
     inline const char* const rom_description = "South Park (Brazil), SHA-1 26623418F8C6F271BA36B68EAECB18DB19563B2B";
     inline const char* const program_title = "South Park: Recompiled (Brazil)";
     inline const wchar_t* const program_title_wide = L"South Park: Recompiled (Brazil)";
@@ -58,6 +59,7 @@ namespace sp {
     constexpr uint64_t rom_hash = 0x79EF0861E009BE64ULL; // XXH3-64 of the big-endian ROM
     inline const char8_t* const game_id = u8"southpark.n64.us.1.0";
     inline const char* const rom_file_name = "South Park (USA).z64";
+    inline const char* const rom_code = "NDTE"; // game code in the ROM header
     inline const char* const rom_description = "South Park (USA), SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC";
     inline const char* const program_title = "South Park: Recompiled";
     inline const wchar_t* const program_title_wide = L"South Park: Recompiled";
