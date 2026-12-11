@@ -20,10 +20,51 @@ index a4cf7e8..bdf5468 100644
      bool eeprom_allowed();
      bool sram_allowed();
 diff --git a/librecomp/src/recomp.cpp b/librecomp/src/recomp.cpp
-index 850689d..bc70f11 100644
+index 850689d..6415a5e 100644
 --- a/librecomp/src/recomp.cpp
 +++ b/librecomp/src/recomp.cpp
-@@ -491,6 +491,59 @@ void run_thread_function(uint8_t* rdram, uint64_t addr, uint64_t sp, uint64_t ar
+@@ -177,6 +177,11 @@ static std::vector<uint8_t> read_file(const std::filesystem::path& path) {
+         file.seekg(0, std::ios::beg);
+ 
+         file.read(reinterpret_cast<char*>(ret.data()), ret.size());
++        // A failed read is no data, not a file of zeros (callers tell "could not read" from
++        // "read and wrong" by an empty result).
++        if (!file) {
++            ret.clear();
++        }
+     }
+ 
+     return ret;
+@@ -198,8 +203,12 @@ bool check_stored_rom(const recomp::GameEntry& game_entry) {
+     std::vector stored_rom_data = read_file(config_path / game_entry.stored_filename());
+ 
+     if (!check_hash(stored_rom_data, game_entry.rom_hash)) {
+-        // Incorrect hash, remove the stored ROM file if it exists.
+-        std::filesystem::remove(config_path / game_entry.stored_filename());
++        // Incorrect hash, remove the stored ROM file if it exists. Only a copy that was read
++        // and is wrong: one that could not be read (held by another program) may be the only one.
++        if (!stored_rom_data.empty()) {
++            std::error_code ec;
++            std::filesystem::remove(config_path / game_entry.stored_filename(), ec);
++        }
+         return false;
+     }
+ 
+@@ -230,8 +239,11 @@ bool recomp::load_stored_rom(const std::u8string& game_id) {
+     std::vector<uint8_t> stored_rom_data = read_file(config_path / find_it->second.stored_filename());
+ 
+     if (!check_hash(stored_rom_data, find_it->second.rom_hash)) {
+-        // The ROM no longer has the right hash, delete it.
+-        std::filesystem::remove(config_path / find_it->second.stored_filename());
++        // The ROM no longer has the right hash, delete it. Not one that could not be read.
++        if (!stored_rom_data.empty()) {
++            std::error_code ec;
++            std::filesystem::remove(config_path / find_it->second.stored_filename(), ec);
++        }
+         return false;
+     }
+ 
+@@ -491,6 +503,59 @@ void run_thread_function(uint8_t* rdram, uint64_t addr, uint64_t sp, uint64_t ar
      func(rdram, &ctx);
  }
  
@@ -83,11 +124,12 @@ index 850689d..bc70f11 100644
  void init(uint8_t* rdram, recomp_context* ctx, gpr entrypoint) {
      // Initialize the overlays
      recomp::overlays::init_overlays();
-@@ -705,11 +758,21 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
+@@ -705,11 +770,31 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
          // TODO refactor this to allow a project to specify what entrypoint function to run for a give game.
          case GameStatus::Running:
              {
 -                if (!recomp::load_stored_rom(current_game.value())) {
+-                    ultramodern::error_handling::message_box("Error opening stored ROM! Please restart this program.");
 +                // South Park: quit() clears current_game under its mutex. A window closed during
 +                // start-up made value() throw here, outside the entrypoint's try block.
 +                std::u8string game_id;
@@ -99,7 +141,17 @@ index 850689d..bc70f11 100644
 +                    game_id = current_game.value();
 +                }
 +                if (!recomp::load_stored_rom(game_id)) {
-                     ultramodern::error_handling::message_box("Error opening stored ROM! Please restart this program.");
++                    // Going on would boot with no ROM and crash. The copy is kept when it could
++                    // not be read (another program held it), so a restart works. Exit status 5:
++                    // South Park: Recompiled's "ROM copy could not be read" (recomplauncher.json),
++                    // whose message the launcher shows; no box under it, which would block it.
++                    if (std::getenv("RECOMPLAUNCHER") == nullptr) {
++                        ultramodern::error_handling::message_box("Error opening stored ROM! Please restart this program.");
++                    }
++                    else {
++                        fprintf(stderr, "Error opening stored ROM! Please restart this program.\n");
++                    }
++                    ultramodern::error_handling::quick_exit(__FILE__, __LINE__, __func__, 5);
                  }
  
 -                auto find_it = game_roms.find(current_game.value());
@@ -107,7 +159,7 @@ index 850689d..bc70f11 100644
                  const recomp::GameEntry& game_entry = find_it->second;
  
                  init(rdram, context, game_entry.entrypoint_address);
-@@ -751,7 +814,16 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
+@@ -751,7 +836,16 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
                  recomp::init_heap(rdram, recomp::mod_rdram_start + mod_ram_used);
  
                  save_type = game_entry.save_type;
@@ -125,7 +177,7 @@ index 850689d..bc70f11 100644
  
                  try {
                      game_entry.entrypoint(rdram, context);
-@@ -936,16 +1008,26 @@ void recomp::start(const recomp::Configuration& cfg) {
+@@ -936,16 +1030,26 @@ void recomp::start(const recomp::Configuration& cfg) {
      uint8_t* rdram;
      bool alloc_failed;
  #ifdef _WIN32
@@ -159,7 +211,7 @@ index 850689d..bc70f11 100644
  #else
      rdram = (uint8_t*)mmap(NULL, allocation_size, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
      alloc_failed = rdram == reinterpret_cast<uint8_t*>(MAP_FAILED);
-@@ -1000,7 +1082,8 @@ void recomp::start(const recomp::Configuration& cfg) {
+@@ -1000,7 +1104,8 @@ void recomp::start(const recomp::Configuration& cfg) {
      bool free_failed;
  #ifdef _WIN32
      // VirtualFree returns zero on failure.

@@ -98,6 +98,7 @@ If the game fails, send logs\southpark.log with your report.
 
 Exit codes: 0 normal, 1 start-up error, 3 ROM missing or wrong,
 4 a crash report hung and was cut off (the report so far is in logs\southpark.log),
+5 the ROM copy in the data folder could not be read (another program had it open: try again),
 6 the graphics driver stopped working or ran out of memory.
 
 Licences
