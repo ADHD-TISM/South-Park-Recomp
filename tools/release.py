@@ -7,6 +7,7 @@ import sys
 import zipfile
 
 NAME = 'SouthParkRecompiled'
+NAME_BR = 'SouthParkBrazilRecompiled'    # the program for the Brazilian ROM
 
 
 def fail(text):
@@ -30,15 +31,18 @@ def main():
         fail('version_string not found in src/main.cpp')
     version = 'v' + match.group(1)
 
-    json.load(open('recomplauncher.json', encoding='utf-8'))    # must parse
-
     exe = 'build/%s.exe' % NAME
-    if not os.path.exists(exe):
-        fail(exe + ' is missing: build first')
+    exe_br = 'build-br/%s.exe' % NAME_BR
+    for program in (exe, exe_br):
+        if not os.path.exists(program):
+            fail(program + ' is missing: build first')
     sources = [os.path.join('src', n) for n in os.listdir('src')] + [os.path.join('patches', n) for n in os.listdir('patches')]
     newest = max(os.path.getmtime(f) for f in sources)
-    if os.path.getmtime(exe) < newest:
-        fail('the program is older than src/ or patches/: build first')
+    inputs = {exe: ['names.txt', 'southpark.us.toml.in', 'aspMain.us.toml'],
+              exe_br: ['names.br.txt', 'southpark.br.toml.in', 'aspMain.br.toml']}
+    for program in (exe, exe_br):
+        if os.path.getmtime(program) < max([newest] + [os.path.getmtime(f) for f in inputs[program]]):
+            fail(program + ' is older than src/ or patches/: build first')
     # Each patch file must match the library it records, so the program holds what is shipped.
     import subprocess
     for lib in ('N64Recomp', 'N64ModernRuntime', 'rt64'):
@@ -46,18 +50,15 @@ def main():
         saved = open('patches/%s.patch' % lib, 'rb').read().replace(b'\r\n', b'\n')
         if diff != saved:
             fail('patches/%s.patch does not match lib/%s: save the patch first' % (lib, lib))
-    data = open(exe, 'rb').read()
+    data = open(exe, 'rb').read() + open(exe_br, 'rb').read()
     home = os.path.expanduser('~').replace('\\', '/').encode()
     if home in data or home.replace(b'/', b'\\') in data:
         fail('the program holds the path of this PC user folder')
 
-    files = [
-        (exe, NAME + '.exe'),
+    shared = [
         ('build/SDL2.dll', 'SDL2.dll'),
         ('build/dxcompiler.dll', 'dxcompiler.dll'),
         ('build/dxil.dll', 'dxil.dll'),
-        ('recomplauncher.json', 'recomplauncher.json'),
-        ('release/README.txt', 'README.txt'),
         ('lib/N64ModernRuntime/COPYING', 'licenses/GPL-3.0.txt'),
         ('lib/N64Recomp/LICENSE', 'licenses/N64Recomp-MIT.txt'),
         ('lib/rt64/LICENSE', 'licenses/RT64-MIT.txt'),
@@ -69,16 +70,24 @@ def main():
         ('licenses/CC-BY-SA-4.0.txt', 'licenses/CC-BY-SA-4.0.txt'),
         ('licenses/CC-BY-SA-3.0.txt', 'licenses/CC-BY-SA-3.0.txt'),
     ]
+    # One zip per release of the game, each with only its own program: they are separate downloads
+    # (South Park: Recompiled, and South Park: Recompiled (Brazil) in its own GitHub repository).
     os.makedirs('dist', exist_ok=True)
-    out = 'dist/%s-%s-Windows-x64.zip' % (NAME, version)
-    with zipfile.ZipFile(out, 'w') as zf:
-        for source, name in files:
-            add(zf, source, name)
+    outs = []
+    for name, program, manifest, readme in ((NAME, exe, 'recomplauncher.json', 'release/README.txt'),
+                                            (NAME_BR, exe_br, 'recomplauncher.br.json', 'release/README.br.txt')):
+        json.load(open(manifest, encoding='utf-8'))    # must parse
+        out = 'dist/%s-%s-Windows-x64.zip' % (name, version)
+        with zipfile.ZipFile(out, 'w') as zf:
+            for source, inner in [(program, name + '.exe'), (manifest, 'recomplauncher.json'), (readme, 'README.txt')] + shared:
+                add(zf, source, inner)
+        outs.append(out)
 
     # Own source only: no ROM, no generated game code, no libraries (their commits are in NOTES.md).
     source_files = ['CMakeLists.txt', 'build.bat', 'regen.sh', 'run.sh', 'NOTES.md', 'README.md', '.gitignore',
-                    'names.txt', 'southpark.us.toml.in', 'aspMain.us.toml', 'recomplauncher.json',
-                    'release/README.txt']
+                    'names.txt', 'southpark.us.toml.in', 'aspMain.us.toml', 'names.br.txt', 'southpark.br.toml.in',
+                    'aspMain.br.toml', 'recomplauncher.json', 'recomplauncher.br.json',
+                    'release/README.txt', 'release/README.br.txt']
     for folder in ('src', 'tools', 'patches', 'art', 'licenses'):
         for base, dirs, names in os.walk(folder):
             dirs[:] = sorted(d for d in dirs if d not in ('bin', '__pycache__'))
@@ -95,7 +104,7 @@ def main():
             add(zf, source, '%s-%s-source/%s' % (NAME, version, source))
         add(zf, 'lib/N64ModernRuntime/COPYING', '%s-%s-source/LICENSE' % (NAME, version))
 
-    for path in (out, src_out):
+    for path in outs + [src_out]:
         digest = hashlib.sha256(open(path, 'rb').read()).hexdigest()
         print('%s  %d bytes  sha256 %s' % (path, os.path.getsize(path), digest))
 

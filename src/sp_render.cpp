@@ -43,7 +43,7 @@ static int updates_since_list = 0;
 // (recomp::set_recv_watch, runtime patch). The settings menu's hold does not decide this: a
 // retrace let through just before the hold, or a frame done message, still wakes the loop.
 namespace {
-    constexpr int32_t main_loop_queue = (int32_t)0x800CD398;
+    constexpr int32_t main_loop_queue = (int32_t)sp::ram::main_loop_queue;
     std::mutex main_loop_mutex;
     bool main_loop_waiting = false; // under main_loop_mutex
     bool replaying = false;         // under main_loop_mutex

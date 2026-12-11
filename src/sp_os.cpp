@@ -22,9 +22,9 @@
 
 #include "sp_game.h"
 
-extern "C" void func_00209C34(uint8_t* rdram, recomp_context* ctx);
+extern "C" void SP_FUNC_GAME_MAIN(uint8_t* rdram, recomp_context* ctx);
 extern "C" void osInitialize_recomp(uint8_t* rdram, recomp_context* ctx);
-extern "C" void func_004078AC(uint8_t* rdram, recomp_context* ctx);
+extern "C" void SP_FUNC_LEVEL_END(uint8_t* rdram, recomp_context* ctx);
 
 namespace {
     // OS_EVENT_PI queue registered by the game. ultramodern has no PI event.
@@ -60,13 +60,13 @@ extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx) {
 
     // The game's boot function (0x0022BCE8) first re-reads the 1MB boot image from
     // the cartridge through KSEG1, word by word. The runtime has loaded it already,
-    // so do the rest of that function here: clear 0x800C2000..0x8011E000, then
+    // so do the rest of that function here: clear the BSS, then
     // osInitialize, then the game's main (0x00209C34).
-    std::memset(rdram + 0xC2000, 0, 0x11E000 - 0xC2000);
+    std::memset(rdram + sp::bss_start, 0, sp::bss_end - sp::bss_start);
 
     ctx->r29 = (int32_t)0x803FFFC0 - 0x18;
     osInitialize_recomp(rdram, ctx);
-    func_00209C34(rdram, ctx);
+    SP_FUNC_GAME_MAIN(rdram, ctx);
 }
 
 // ---------------------------------------------------------------------------
@@ -417,11 +417,11 @@ extern "C" void osSpTaskStartGo_sp(uint8_t* rdram, recomp_context* ctx) {
     // RSP task: it calls the game's own level end routine (func_004078AC, player struct in
     // a0), which shows LEVEL COMPLETE and then the save question. Use in gameplay only.
     if (sp::level_end_request.exchange(false)) {
-        uint32_t player = (uint32_t)MEM_W(0, (gpr)(int32_t)0x800CBE68);
+        uint32_t player = (uint32_t)MEM_W(0, (gpr)(int32_t)sp::ram::player_pointer);
         if (player != 0) {
             recomp_context saved = *ctx;
             ctx->r4 = (gpr)(int32_t)player;
-            func_004078AC(rdram, ctx);
+            SP_FUNC_LEVEL_END(rdram, ctx);
             *ctx = saved;
         }
     }
@@ -430,12 +430,12 @@ extern "C" void osSpTaskStartGo_sp(uint8_t* rdram, recomp_context* ctx) {
         static const auto first = std::chrono::steady_clock::now();
         static bool done = false;
         long long now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - first).count();
-        uint32_t player = (uint32_t)MEM_W(0, (gpr)(int32_t)0x800CBE68);
+        uint32_t player = (uint32_t)MEM_W(0, (gpr)(int32_t)sp::ram::player_pointer);
         if (!done && now >= level_end_ms && player != 0) {
             done = true;
             recomp_context saved = *ctx;
             ctx->r4 = (gpr)(int32_t)player;
-            func_004078AC(rdram, ctx);
+            SP_FUNC_LEVEL_END(rdram, ctx);
             *ctx = saved;
             fprintf(stderr, "[sp] level end forced at %lld ms, player %08X\n", now, player);
         }

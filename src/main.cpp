@@ -9,6 +9,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -42,9 +43,9 @@
 #include "sp_settings.h"
 #include "sp_menu.h"
 
-#include "../RecompiledFuncs/recomp_overlays.inl"
+#include "recomp_overlays.inl"   // RecompiledFuncs/ or RecompiledFuncs.br/, see CMakeLists.txt
 
-static const std::string version_string = "0.2.2";
+static const std::string version_string = "0.3.0";
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 // Holds back the game's retrace message (events.cpp in ultramodern).
@@ -206,7 +207,7 @@ namespace {
 
     void message_box(const char* msg) {
         fprintf(stderr, "%s\n", msg);
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "South Park: Recompiled", msg, nullptr);
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, sp::program_title, msg, nullptr);
     }
 
     // Exit codes (listed in recomplauncher.json): 1 = start-up error, 3 = ROM missing or wrong,
@@ -325,7 +326,7 @@ namespace {
         if (std::getenv("SP_NOACTIVATE") != nullptr) {
             SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
         }
-        window = SDL_CreateWindow("South Park: Recompiled", pos_x, pos_y, width, height, flags);
+        window = SDL_CreateWindow(sp::program_title, pos_x, pos_y, width, height, flags);
         if (window == nullptr) {
             exit_error(std::string("Failed to create window: ") + SDL_GetError());
         }
@@ -401,9 +402,9 @@ namespace {
                     return v;
                 };
                 fprintf(stderr, "[sp] rumble state: %d motor requests, %d on; mode %u, CD360 %08X, ADA50 %08X\n",
-                    rumble_calls.load(), rumble_on_calls.load(), word(0x800CD344), word(0x800CD360), word(0x800ADA50));
+                    rumble_calls.load(), rumble_on_calls.load(), word(sp::ram::mode), word(sp::ram::paused), word(sp::ram::rumble_float));
                 for (int n = 0; n < 4; n++) {
-                    uint32_t base = 0x800E3EB0 + n * 0x230;
+                    uint32_t base = sp::ram::rumble_blocks + n * 0x230;
                     fprintf(stderr, "[sp]   block %08X: +00 %08X +04 %08X +D4 %08X +D8 %08X +DC %08X +E0 %08X +E4 %08X %08X\n", base,
                         word(base), word(base + 4), word(base + 0xD4), word(base + 0xD8), word(base + 0xDC), word(base + 0xE0),
                         word(base + 0xE4), word(base + 0xE8));
@@ -515,8 +516,8 @@ namespace {
             // The game thread writes these words: read them as relaxed atomics (aligned words).
             uint32_t mode = 0, cutscene = 0;
             if (sp::rdram_base != nullptr) {
-                mode = std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + 0x000CD344)).load(std::memory_order_relaxed);
-                cutscene = std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + 0x000B0D34)).load(std::memory_order_relaxed);
+                mode = std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + sp::ram::mode)).load(std::memory_order_relaxed);
+                cutscene = std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + sp::ram::cutscene)).load(std::memory_order_relaxed);
             }
             bool wide = sp::settings().aspect == "expand" && mode != 14 && mode != 15 && cutscene == 0;
             // Test aid: SP_ASPECT_FLIP=ms flips the shape every ms milliseconds (stress for the
@@ -1074,11 +1075,11 @@ namespace {
         }
         const uint32_t now = SDL_GetTicks();
         uint32_t mode, menu_open, episode, stage, cutscene;
-        std::memcpy(&mode, sp::rdram_base + 0x000CD344, 4);
-        std::memcpy(&menu_open, sp::rdram_base + 0x000CC4C0, 4);
-        std::memcpy(&cutscene, sp::rdram_base + 0x000B0D34, 4);
-        std::memcpy(&episode, sp::rdram_base + 0x000C4200, 4);
-        std::memcpy(&stage, sp::rdram_base + 0x000C4204, 4);
+        std::memcpy(&mode, sp::rdram_base + sp::ram::mode, 4);
+        std::memcpy(&menu_open, sp::rdram_base + sp::ram::menu_depth, 4);
+        std::memcpy(&cutscene, sp::rdram_base + sp::ram::cutscene, 4);
+        std::memcpy(&episode, sp::rdram_base + sp::ram::episode, 4);
+        std::memcpy(&stage, sp::rdram_base + sp::ram::stage, 4);
         auto go = [&](Step next) { step = next; since = now; };
         auto hold = [&](uint16_t bit, uint32_t ms) { if (now - since < ms) buttons |= bit; };
         auto stick_down = [&](uint32_t ms) { if (now - since < ms) y = -1.0f; };
@@ -1323,9 +1324,9 @@ namespace {
             return;
         }
         uint32_t mode, menu_open, menu;
-        std::memcpy(&mode, sp::rdram_base + 0x000CD344, 4);
-        std::memcpy(&menu_open, sp::rdram_base + 0x000CC4C0, 4);
-        std::memcpy(&menu, sp::rdram_base + 0x000CC4B0, 4);
+        std::memcpy(&mode, sp::rdram_base + sp::ram::mode, 4);
+        std::memcpy(&menu_open, sp::rdram_base + sp::ram::menu_depth, 4);
+        std::memcpy(&menu, sp::rdram_base + sp::ram::menu, 4);
         static uint32_t last_mode = ~0u, last_menu = ~0u, last_open = ~0u;
         static int logged = 0;
         if ((mode != last_mode || menu != last_menu || menu_open != last_open) && logged++ < 2000) {
@@ -1408,7 +1409,7 @@ namespace {
             std::memcpy(&cursor, sp::rdram_base + (menu & 0x00FFFFFF), 4);
             cursor >>= 16;
         }
-        if (table == 0x00416A60 || table == 0x00415EA0) {
+        if (table == sp::ram::menu_table_save || table == sp::ram::menu_table_pak) {
             // Answer NO, or leave the pak screen through EXIT: both are row 2.
             uint32_t step = now % 1000;
             if (cursor != 2) {
@@ -1497,7 +1498,7 @@ namespace {
         // gamepad buttons whatever the mapping: A, B, Start, the D-pad and either stick.
         uint32_t in_menu = 0;
         if (sp::rdram_base != nullptr) {
-            in_menu = std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + 0x000CC4C0)).load(std::memory_order_relaxed);
+            in_menu = std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + sp::ram::menu_depth)).load(std::memory_order_relaxed);
         }
 
         if (controller != nullptr) {
@@ -1626,7 +1627,7 @@ namespace {
                     std::memcpy(&value, sp::rdram_base + (watch[k] & 0x00FFFFFC), 4);
                     if (value != last[k] && watch_lines++ < 400) {
                         uint32_t mode;
-                        std::memcpy(&mode, sp::rdram_base + 0x000CD344, 4);
+                        std::memcpy(&mode, sp::rdram_base + sp::ram::mode, 4);
                         fprintf(stderr, "[sp] watch %u ms: %08X = %08X (was %08X), mode %u\n", SDL_GetTicks(), watch[k], value, last[k], mode);
                     }
                     last[k] = value;
@@ -1640,14 +1641,14 @@ namespace {
                 static int lines = 0;
                 uint32_t now_ms = SDL_GetTicks();
                 uint32_t mode;
-                std::memcpy(&mode, sp::rdram_base + 0x000CD344, 4);
+                std::memcpy(&mode, sp::rdram_base + sp::ram::mode, 4);
                 if (mode == 13 && now_ms - last_line >= 10000 && lines < 40) {
                     last_line = now_ms;
                     lines++;
                     uint32_t d4, d8, present;
-                    std::memcpy(&present, sp::rdram_base + 0x000E3EB0, 4);
-                    std::memcpy(&d4, sp::rdram_base + 0x000E3EB0 + 0xD4, 4);
-                    std::memcpy(&d8, sp::rdram_base + 0x000E3EB0 + 0xD8, 4);
+                    std::memcpy(&present, sp::rdram_base + sp::ram::rumble_blocks, 4);
+                    std::memcpy(&d4, sp::rdram_base + sp::ram::rumble_blocks + 0xD4, 4);
+                    std::memcpy(&d8, sp::rdram_base + sp::ram::rumble_blocks + 0xD8, 4);
                     fprintf(stderr, "[sp] rumble state %u ms: %d motor requests, %d on; pad %s; block present %u enabled %u active %u; buttons %04X\n",
                         now_ms, rumble_calls.load(), rumble_on_calls.load(), controller != nullptr ? "open" : "none", present, d4, d8, b);
                 }
@@ -1660,14 +1661,14 @@ namespace {
                 // gameplay (mode 13, no menu open, not paused), switch it on. Each change of the
                 // switch goes to the log (60 lines at most).
                 uint32_t menu_depth, paused;
-                std::memcpy(&menu_depth, sp::rdram_base + 0x000CC4C0, 4);
-                std::memcpy(&paused, sp::rdram_base + 0x000CD360, 4);
+                std::memcpy(&menu_depth, sp::rdram_base + sp::ram::menu_depth, 4);
+                std::memcpy(&paused, sp::rdram_base + sp::ram::paused, 4);
                 bool playing = mode == 13 && menu_depth == 0 && paused == 0;
                 static uint32_t last_active[4] = {}, inactive_since[4] = {};
                 static int changes = 0;
                 // Each port by itself: only a block that is present and enabled is touched.
                 for (int n = 0; n < 4; n++) {
-                    uint32_t block = 0x000E3EB0 + n * 0x230, present, enabled, active;
+                    uint32_t block = sp::ram::rumble_blocks + n * 0x230, present, enabled, active;
                     std::memcpy(&present, sp::rdram_base + block, 4);
                     std::memcpy(&enabled, sp::rdram_base + block + 0xD4, 4);
                     std::memcpy(&active, sp::rdram_base + block + 0xD8, 4);
@@ -1793,9 +1794,9 @@ namespace {
         }();
         if (cheat_bits != 0 && sp::rdram_base != nullptr) {
             uint32_t unlocked;
-            std::memcpy(&unlocked, sp::rdram_base + 0x000CD224, sizeof(unlocked));
+            std::memcpy(&unlocked, sp::rdram_base + sp::ram::cheats_unlocked, sizeof(unlocked));
             unlocked |= cheat_bits;
-            std::memcpy(sp::rdram_base + 0x000CD224, &unlocked, sizeof(unlocked));
+            std::memcpy(sp::rdram_base + sp::ram::cheats_unlocked, &unlocked, sizeof(unlocked));
         }
         // SP_CHEATS_ON=hex: also switch cheats on (word at 0x800CD220, same bits; 80 = level
         // select in the pause menu, 1 = invincibility). Do not set 100: it rolls the credits.
@@ -1805,9 +1806,9 @@ namespace {
         }();
         if (cheat_on_bits != 0 && sp::rdram_base != nullptr) {
             uint32_t active;
-            std::memcpy(&active, sp::rdram_base + 0x000CD220, sizeof(active));
+            std::memcpy(&active, sp::rdram_base + sp::ram::cheats_on, sizeof(active));
             active |= cheat_on_bits;
-            std::memcpy(sp::rdram_base + 0x000CD220, &active, sizeof(active));
+            std::memcpy(sp::rdram_base + sp::ram::cheats_on, &active, sizeof(active));
         }
 
         // Test aid. SP_POKE="ms:addr:size:value;..." writes game memory once at the given
@@ -1987,6 +1988,19 @@ namespace {
         recomp::overlays::register_overlays(sections, overlays);
     }
 
+    // The four-letter game code in an N64 ROM's header, in any of the three byte orders.
+    std::string rom_game_code(const char* rom, size_t size) {
+        if (size < 0x40) {
+            return {};
+        }
+        const size_t flip = (unsigned char)rom[0] == 0x37 ? 1 : (unsigned char)rom[0] == 0x40 ? 3 : 0; // .v64, .n64, .z64
+        std::string code;
+        for (size_t i = 0x3B; i < 0x3F; i++) {
+            code += rom[i ^ flip];
+        }
+        return code;
+    }
+
     // True for a path ending in ".zip" in any case. Compared as wide text: extension().string()
     // throws on names outside the ANSI code page.
     bool is_zip(const std::filesystem::path& path) {
@@ -1999,27 +2013,26 @@ namespace {
         return extension == L".zip";
     }
 
-    // Write the N64 ROM inside a zip archive to <data_dir>/spzip.<pid>.tmp and return that
-    // path. Empty, with `error` set, when the archive cannot be read or holds no ROM. If the
-    // temporary file could not be written, `write_failed` (when given) is set: not the zip's fault.
-    std::filesystem::path extract_rom_from_zip(const std::filesystem::path& zip_path, const std::filesystem::path& data_dir, std::string& error, bool* write_failed = nullptr) {
+    // Hand the first N64 ROM inside a zip archive that `use` accepts (returns true) to `use`.
+    // False, with `error` set, when the archive cannot be read or holds no such ROM.
+    bool read_rom_from_zip(const std::filesystem::path& zip_path, std::string& error, const std::function<bool(const std::vector<char>&)>& use) {
         // An N64 ROM is 64 MB at most, so a far larger archive is not one: do not load it.
         std::error_code size_error;
         std::uintmax_t archive_size = std::filesystem::file_size(zip_path, size_error);
         if (size_error || archive_size > 0x8000000) {
             error = "Could not read the zip file (missing, or over 128 MB): " + path_text(zip_path);
-            return {};
+            return false;
         }
         std::ifstream in{ zip_path, std::ios::binary };
         std::vector<char> archive{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
         mz_zip_archive zip{};
         if (archive.empty() || !mz_zip_reader_init_mem(&zip, archive.data(), archive.size(), 0)) {
             error = "Could not read the zip file: " + path_text(zip_path);
-            return {};
+            return false;
         }
-        std::filesystem::path out;
+        bool found = false;
         mz_uint count = mz_zip_reader_get_num_files(&zip);
-        for (mz_uint i = 0; i < count && out.empty(); i++) {
+        for (mz_uint i = 0; i < count && !found; i++) {
             mz_zip_archive_file_stat stat{};
             if (!mz_zip_reader_file_stat(&zip, i, &stat) || stat.m_is_directory) {
                 continue;
@@ -2035,33 +2048,71 @@ namespace {
             if (!mz_zip_reader_extract_to_mem(&zip, i, rom.data(), rom.size(), 0)) {
                 continue;
             }
-            // One name per process, so two games started at once do not share the file.
-            std::filesystem::path target = data_dir / ("spzip." + std::to_string(GetCurrentProcessId()) + ".tmp"); // shorter than the kept copy's name
+            found = use(rom);
+        }
+        mz_zip_reader_end(&zip);
+        if (!found) {
+            error = "The zip file holds no .z64, .n64 or .v64 ROM of this game: " + path_text(zip_path);
+        }
+        return found;
+    }
+
+    // Write this game's ROM inside a zip archive to <data_dir>/spzip.<pid>.tmp and return that
+    // path. Empty, with `error` set, when the archive cannot be read or holds no such ROM. If the
+    // temporary file could not be written, `write_failed` (when given) is set: not the zip's fault.
+    std::filesystem::path extract_rom_from_zip(const std::filesystem::path& zip_path, const std::filesystem::path& data_dir, std::string& error, bool* write_failed = nullptr) {
+        std::filesystem::path out;
+        bool write_error = false;
+        read_rom_from_zip(zip_path, error, [&](const std::vector<char>& rom) {
+            if (rom_game_code(rom.data(), rom.size()) != sp::rom_code) {
+                return false; // another game: look at the next file in the zip
+            }
+            // One name per process, so two games started at once do not share the file. Shorter
+            // than the kept copy's name.
+            std::filesystem::path target = data_dir / ("spzip." + std::to_string(GetCurrentProcessId()) + ".tmp");
             std::ofstream file{ target, std::ios::binary | std::ios::trunc };
             file.write(rom.data(), (std::streamsize)rom.size());
             file.close();
             if (!file.fail()) {
                 out = target;
+                return true;
             }
-            else {
-                std::error_code remove_error;
-                std::filesystem::remove(target, remove_error);
-                if (write_failed != nullptr) {
-                    *write_failed = true;
-                    error = "Could not write a temporary copy of the ROM in " + path_text(data_dir) + ". Is the disk full?";
-                    break;
-                }
+            std::error_code remove_error;
+            std::filesystem::remove(target, remove_error);
+            write_error = true;
+            return true; // this is the ROM: no use looking further
+        });
+        if (write_error) {
+            error = "Could not write a temporary copy of the ROM in " + path_text(data_dir) + ". Is the disk full?";
+            if (write_failed != nullptr) {
+                *write_failed = true;
             }
-        }
-        mz_zip_reader_end(&zip);
-        if (out.empty() && (write_failed == nullptr || !*write_failed)) {
-            error = "The zip file holds no .z64, .n64 or .v64 ROM: " + path_text(zip_path);
         }
         return out;
     }
 
+    // The game code of a ROM file, or of the first South Park ROM in a zip. Empty: not known.
+    std::string rom_file_code(const std::filesystem::path& path) {
+        std::string code;
+        if (is_zip(path)) {
+            std::string error; // reported later, when the ROM is loaded
+            read_rom_from_zip(path, error, [&](const std::vector<char>& rom) {
+                code = rom_game_code(rom.data(), rom.size());
+                return code == sp::rom_code || code == sp::other_rom_code;
+            });
+        }
+        else {
+            char header[0x40];
+            std::ifstream in{ path, std::ios::binary };
+            if (in.read(header, sizeof(header))) {
+                code = rom_game_code(header, sizeof(header));
+            }
+        }
+        return code;
+    }
+
     std::filesystem::path find_rom(const std::filesystem::path& exe_dir) {
-        const char* name = "South Park (USA).z64";
+        const char* name = sp::rom_file_name;
         std::error_code ec;
         std::vector<std::filesystem::path> dirs{ std::filesystem::current_path(ec), exe_dir, exe_dir.parent_path(), exe_dir.parent_path().parent_path() };
         for (const auto& dir : dirs) {
@@ -2073,7 +2124,7 @@ namespace {
     }
 
     // ---- RecompLauncher's setup step (prepare in recomplauncher.json)
-    constexpr size_t rom_size = 0x1000000; // South Park (USA) is exactly 16 MB
+    constexpr size_t rom_size = 0x1000000; // both releases are exactly 16 MB
 
     // The runtime's checked copy of the ROM in the data folder (GameEntry::stored_filename).
     std::filesystem::path kept_copy_path(const std::filesystem::path& data_dir) {
@@ -2134,18 +2185,58 @@ namespace {
         }
     }
 
-    // <data>/setup.done (listed in prepare.done): written to a temporary name and renamed once
-    // closed, so a run cut short never leaves an empty one.
+    // <data>/setup.done (prepare.done in recomplauncher.json) also says which game was set up:
+    // Play gets no ROM from the launcher, and one data folder can hold both games' copies. v0.2.2
+    // wrote no game: that is the USA one. Damaged: anything else. Unreadable: another program
+    // held it for the whole 2 s it was tried.
+    enum class Game { None, Usa, Brazil, Damaged, Unreadable };
+#ifdef SP_REGION_BR
+    constexpr Game this_game = Game::Brazil;
+#else
+    constexpr Game this_game = Game::Usa;
+#endif
+    Game marker_game(const std::filesystem::path& marker) {
+        for (int attempt = 0; attempt < 9; attempt++) {
+            std::error_code ec;
+            if (!std::filesystem::exists(marker, ec) && !ec) {
+                return Game::None;
+            }
+            std::vector<uint8_t> bytes;
+            if (read_bounded(marker, 256, bytes)) {
+                const std::string text(bytes.begin(), bytes.end());
+                if (text.find("\ngame southpark.n64.br.") != std::string::npos) {
+                    return Game::Brazil;
+                }
+                if (text.find("\ngame southpark.n64.us.") != std::string::npos || text == "South Park: Recompiled 0.2.2\n") {
+                    return Game::Usa;
+                }
+                return Game::Damaged;
+            }
+            Sleep(250);
+        }
+        return Game::Unreadable;
+    }
+
+    // Takes a setup.done that is no longer true away, so the launcher asks for the setup again.
+    // It stays as setup.last: which game it was is needed when the setup runs without a ROM.
+    // False = it could not be moved.
+    bool retire_setup_marker(const std::filesystem::path& data_dir) {
+        return MoveFileExW((data_dir / "setup.done").c_str(), (data_dir / "setup.last").c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+    }
+
+    // Written to a temporary name and renamed once closed, so a run cut short never leaves an
+    // empty one.
     bool write_setup_marker(const std::filesystem::path& data_dir) {
         const std::filesystem::path marker = data_dir / "setup.done";
         const std::filesystem::path temp = data_dir / ("setup.done." + std::to_string(GetCurrentProcessId()) + ".tmp");
         std::ofstream out{ temp, std::ios::binary | std::ios::trunc };
-        out << "South Park: Recompiled " << version_string << "\n";
+        out << "South Park: Recompiled " << version_string << "\ngame " << reinterpret_cast<const char*>(sp::game_id) << "\n";
         out.close();
         std::error_code ec;
         if (!out.fail()) {
             std::filesystem::rename(temp, marker, ec);
             if (!ec) {
+                std::filesystem::remove(data_dir / "setup.last", ec); // an older choice, now wrong
                 return true;
             }
         }
@@ -2179,10 +2270,9 @@ namespace {
             return EXIT_FAILURE;
         };
         auto finish = [&](const char* text) {
-            // A marker already there is kept as it is (it may be read-only or held open; it is
-            // only ever there beside a good copy, see below).
-            std::error_code exists_error;
-            if (std::filesystem::exists(data_dir / "setup.done", exists_error)) {
+            // This game's marker already there is kept as it is (it may be read-only or held
+            // open; it is only ever there beside a good copy, see below). The other game's is replaced.
+            if (marker_game(data_dir / "setup.done") == this_game) {
                 progress(1.0, text);
                 return EXIT_SUCCESS;
             }
@@ -2218,11 +2308,15 @@ namespace {
         // A good copy keeps its marker whatever this run does: the copy is never rewritten then
         // (a valid pick has the same bytes), so the setup stays complete even if this run fails.
         // Without a good copy the marker is wrong already, and goes before anything is written.
+        // The other game's marker stays until this game's copy is ready (finish replaces it): a
+        // wrong pick must not undo a finished setup of the other game.
         if (kept != KeptCopy::Good) {
-            std::filesystem::remove(data_dir / "setup.done", ec);
-            if (ec) {
+            const Game marker = marker_game(data_dir / "setup.done");
+            if ((marker == this_game && !retire_setup_marker(data_dir))
+                || (marker == Game::Damaged && (!std::filesystem::remove(data_dir / "setup.done", ec) || ec))) {
                 return fail("Could not remove " + path_text(data_dir / "setup.done") + ".");
             }
+            ec.clear();
         }
         // A good copy is already kept: the game is set up, whatever file comes with this run.
         // The launcher runs the step again after every update with the ROM it was first given,
@@ -2232,7 +2326,7 @@ namespace {
         }
         if (rom_path.empty()) {
             // Not wrong-input: run without the player's copy, the launcher has no row to reopen.
-            return fail("The ROM copy kept from the last setup is gone or damaged. Set up again with your South Park (USA) ROM.");
+            return fail("The ROM copy kept from the last setup is gone or damaged. Set up again with your South Park ROM.");
         }
 
         // A zipped ROM: unpacked into the step's own temp folder, which the launcher empties.
@@ -2267,8 +2361,8 @@ namespace {
         }
         if (rom.size() != rom_size) {
             return wrong_input(rom.size() > rom_size
-                ? std::string("That file is bigger than 16 MB. South Park (USA) is 16 MB (16777216 bytes): pick a full, unmodified ROM.")
-                : "That file is " + std::to_string(rom.size()) + " bytes. South Park (USA) is 16 MB (16777216 bytes): pick a full, unmodified ROM.");
+                ? std::string("That file is bigger than 16 MB. South Park is 16 MB (16777216 bytes): pick a full, unmodified ROM.")
+                : "That file is " + std::to_string(rom.size()) + " bytes. South Park is 16 MB (16777216 bytes): pick a full, unmodified ROM.");
         }
         // Into the .z64 byte order, from .v64 (16-bit swapped) or .n64 (32-bit swapped).
         if (rom[0] == 0x37 && rom[1] == 0x80 && rom[2] == 0x40 && rom[3] == 0x12) {
@@ -2286,13 +2380,15 @@ namespace {
             return wrong_input("That file is not a Nintendo 64 ROM.");
         }
         if (!check_hash(rom, sp::rom_hash)) {
-            // The header's name (0x20) tells another release or a damaged dump from another game.
-            if (std::memcmp(rom.data() + 0x20, "South Park", 10) == 0) {
-                return wrong_input("That is South Park, but not the USA release this needs (game code NDTE), or the file is damaged.");
+            // The header tells a damaged dump, another release and another game apart.
+            if (rom_game_code(reinterpret_cast<const char*>(rom.data()), rom.size()) == sp::rom_code) {
+                return wrong_input(std::string("That is ") + sp::rom_title + ", but the file is damaged or modified.");
             }
-            return wrong_input("That is not South Park (USA). This needs the ROM with SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC.");
+            if (std::memcmp(rom.data() + 0x20, "South Park", 10) == 0) {
+                return wrong_input(std::string("That is South Park, but not the release this needs: ") + sp::rom_title + ", game code " + sp::rom_code + ".");
+            }
+            return wrong_input(std::string("That is not South Park. This needs ") + sp::rom_title + ", game code " + sp::rom_code + ".");
         }
-
 
         progress(0.6, "Keeping a copy");
         const std::filesystem::path copy = kept_copy_path(data_dir);
@@ -2380,24 +2476,6 @@ int main(int argc, char** argv) {
     if (const char* env = std::getenv("SP_STICKS")) {
         setting_overrides.push_back(std::string("sticks=") + env);
     }
-    // The setup step uses only the ROM it is given: none means "check the stored copy".
-    if (rom_path.empty() && !prepare_mode) {
-        rom_path = find_rom(exe_dir);
-    }
-
-#ifdef _WIN32
-    SetConsoleOutputCP(CP_UTF8);
-#endif
-    if (!prepare_mode) {
-#ifdef _WIN32
-        timeBeginPeriod(1);
-        // Force wasapi, as Zelda64Recomp does: directsound has sample queueing trouble.
-        SDL_setenv("SDL_AUDIODRIVER", "wasapi", true);
-#endif
-        SDL_InitSubSystem(SDL_INIT_AUDIO);
-        reset_audio(48000);
-    }
-
     // Settings, saves, logs and the runtime's copy of the ROM live in one data folder:
     // --data <dir>, else RECOMPLAUNCHER_DATA (set by RecompLauncher), else userdata beside the program.
     std::filesystem::path data_dir = exe_dir / "userdata";
@@ -2416,11 +2494,41 @@ int main(int argc, char** argv) {
             exit_error("Could not create the data folder: " + path_text(data_dir));
         }
     }
+    // The other release's ROM: that game has a download of its own (its own program and, in
+    // RecompLauncher, its own entry). Said plainly instead of "wrong ROM".
+    if (!rom_path.empty() && rom_file_code(rom_path) == sp::other_rom_code) {
+        const std::string reason = std::string("That is the ROM of ") + sp::other_rom_title + ". It plays in "
+            + sp::other_download + ", a separate download. This program plays " + sp::rom_title + ".";
+        if (prepare_mode) {
+            printf("wrong-input game %s\n", reason.c_str());
+            fflush(stdout);
+            _exit(exit_code_rom);
+        }
+        exit_error(reason, exit_code_rom);
+    }
+    // The setup step uses only the ROM it is given: none means "check the stored copy".
+    if (rom_path.empty() && !prepare_mode) {
+        rom_path = find_rom(exe_dir);
+    }
+
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+#endif
+    if (!prepare_mode) {
+#ifdef _WIN32
+        timeBeginPeriod(1);
+        // Force wasapi, as Zelda64Recomp does: directsound has sample queueing trouble.
+        SDL_setenv("SDL_AUDIODRIVER", "wasapi", true);
+#endif
+        SDL_InitSubSystem(SDL_INIT_AUDIO);
+        reset_audio(48000);
+    }
+
     // The setup step keeps the game's log as it is: its output goes to the launcher.
     // Nor this line: the launcher shows the step's last lines to the player on a failure.
     if (!prepare_mode) {
         open_log_file(data_dir);
-        fprintf(stderr, "[sp] South Park: Recompiled %s, data folder %s\n", version_string.c_str(), path_text(data_dir).c_str());
+        fprintf(stderr, "[sp] %s %s, data folder %s\n", sp::program_title, version_string.c_str(), path_text(data_dir).c_str());
     }
     recomp::register_config_path(data_dir);
 
@@ -2520,15 +2628,17 @@ int main(int argc, char** argv) {
             if (check_kept_copy(data_dir) == KeptCopy::Damaged) {
                 std::filesystem::remove(kept_copy_path(data_dir), ec);
             }
-            if (std::filesystem::exists(data_dir / "setup.done", ec)) {
-                marker_removed = std::filesystem::remove(data_dir / "setup.done", ec);
-                if (!marker_removed) {
+            const Game marker = marker_game(data_dir / "setup.done"); // the other game's setup is not touched
+            if (marker == this_game || marker == Game::Damaged) {
+                // Only this game's own marker comes back after a repair.
+                marker_removed = marker == this_game && retire_setup_marker(data_dir);
+                if (!marker_removed && !(marker == Game::Damaged && std::filesystem::remove(data_dir / "setup.done", ec))) {
                     fprintf(stderr, "[sp] could not remove %s: the launcher may still count the game as set up\n", path_text(data_dir / "setup.done").c_str());
                 }
             }
         }
         if (rom_path.empty()) {
-            exit_error("ROM not found. Put \"South Park (USA).z64\" beside the program or pass --rom <path>.", exit_code_rom);
+            exit_error(std::string("ROM not found. Put \"") + sp::rom_file_name + "\" beside the program or pass --rom <path>.", exit_code_rom);
         }
         // A zipped ROM: take the one .z64 / .n64 / .v64 file out to a temporary file.
         std::filesystem::path unzipped;
@@ -2566,7 +2676,7 @@ int main(int argc, char** argv) {
         case recomp::RomValidationError::FailedToOpen:
             exit_error("Could not open the ROM file: " + path_text(rom_path), exit_code_rom);
         default:
-            exit_error("Wrong ROM. This program needs South Park (USA), SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC.", exit_code_rom);
+            exit_error(std::string("Wrong ROM. This program needs ") + sp::rom_description + ".", exit_code_rom);
         }
     }
 

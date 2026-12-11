@@ -1,0 +1,120 @@
+South Park: Recompiled (Brazil)
+===============================
+
+A static recompilation of South Park (Nintendo 64, Brazil: Portuguese text) for Windows 10
+or later, 64-bit. No game data is included. You need your own ROM of the Brazilian release.
+For the USA release, download South Park: Recompiled instead.
+
+How to play
+-----------
+1. Unzip this folder anywhere. No install and no admin rights are needed.
+2. Put your ROM beside SouthParkBrazilRecompiled.exe, named "South Park (Brazil).z64".
+   Or start with:  SouthParkBrazilRecompiled.exe --rom "C:\path\to\your rom.z64"
+   A .z64, .n64 or .v64 file works, also inside a .zip.
+   The ROM must be South Park (Brazil), game code NDTB,
+   SHA-1 26623418F8C6F271BA36B68EAECB18DB19563B2B (as a .z64).
+3. Start SouthParkBrazilRecompiled.exe. After the first start the game keeps its own checked
+   copy of the ROM in the data folder.
+
+With RecompLauncher (https://recomplauncher.com): add this folder, pick your ROM on the
+setup screen, press Play. Settings show on the game's page. Setup checks the ROM and keeps
+a copy, so Play does not need your ROM file after that.
+
+Controls
+--------
+Gamepad (up to 4, ports 1 to 4 in connection order):
+  Left stick   move (the N64 C buttons)      Right stick  aim (the N64 stick)
+  A            A                             X            B
+  Triggers     Z
+  Set "sticks = n64" for left stick = N64 stick, right stick = C buttons.
+  Every gamepad button can be changed: settings menu > Controls (below).
+Keyboard (player 1 only):
+  Arrows or WASD  N64 stick      IJKL   C buttons      TFGH  D-pad
+  X = A    C = B    Z or Space = Z    Enter = Start    Q / E = L / R
+Mouse (player 1): click in the game window to capture the mouse. It then aims like the
+  N64 stick. Left button = Z, right button = R, middle button = A.
+  Escape lets the mouse go (and opens the settings menu); click again to capture it.
+F11 or Alt+Enter switches fullscreen.
+In the game's own menus the gamepad always uses A, B, Start, the D-pad and either stick,
+whatever the mapping.
+
+Settings menu
+-------------
+Escape on the keyboard, or Back (Select) or Guide on a gamepad, opens the settings menu
+at any time. Up / down choose a row, left / right change it, A or Enter selects,
+B or Escape closes. It changes volume, window mode, picture shape, render resolution,
+anti-aliasing, frame rate, gamepad sticks and look direction at once, and saves them to
+settings.cfg when it closes. "Quit game" ends the game.
+The game stands still while the menu is open.
+"Test rumble" shakes every connected gamepad for half a second.
+
+"Controls" opens the Controls page. The switch at its top shows one of two views:
+- Gamepad: a picture of a gamepad with what each button does in the game beside it (fire,
+  jump, next gadget, ...). Choose a button; left / right change what it does; A, then
+  another gamepad button, swaps the two. Each stick can take the other stick's job or none.
+- Keyboard and mouse: each action with its keys. Choose one, press Enter, then the new
+  key. Below them: mouse aim on or off, mouse speed, mouse up and down, mouse buttons.
+"Reset" puts the shown view back to the defaults. B or Backspace goes back a page.
+The actions follow the game's own CONTROL TYPE (game Options): TO-ROCK (the default: the
+stick looks and turns, the C buttons move) or BROWN-EYE (the stick moves and turns, C up
+and C down look). The page names the one in use. With BROWN-EYE, "Look up and down"
+swaps C up and C down, and the mouse's up and down press them.
+
+Saving
+------
+The game saves to a Controller Pak after a finished level. The pak is the file
+controllerpak-br.mpk in the data folder (a standard 32 KB pak image).
+In the "save new note?" box the cursor starts on NO: press up, then A.
+
+Settings
+--------
+settings.cfg in the data folder, made on the first start, one commented line per option:
+volume, fullscreen, msaa, resolution, aspect (original or expand = widescreen),
+framerate, sticks, invert_look, api, gpu (auto, nvidia, amd, intel, or part of the card's
+name, for PCs with more than one graphics card), fps_counter (on shows game frames and shown
+pictures per second in the top-left corner; also in the in-game menu).
+Any option also works on the command line:  --set aspect=expand
+
+Controls can be changed there too: key_a, key_b, key_z, key_start, key_l, key_r, key_c_up,
+key_c_down, key_c_left, key_c_right, key_d_up, key_d_down, key_d_left, key_d_right,
+key_stick_up, key_stick_down, key_stick_left, key_stick_right take up to 4 key names each
+(for example: key_a = x, left shift). pad_a, pad_b, pad_z, pad_start, pad_l, pad_r,
+pad_c_up, pad_c_down, pad_c_left, pad_c_right, pad_d_up, pad_d_down, pad_d_left and
+pad_d_right take gamepad control names (a, b, x, y, start, leftshoulder, rightshoulder,
+leftstick, rightstick, lefttrigger, righttrigger, dpup, dpdown, dpleft, dpright).
+pad_stick (the N64 stick) and pad_c_stick (the C buttons) name a stick: auto (follow
+"sticks"), left, right or none. Mouse: mouse (on or off), mouse_sensitivity (1 to 100),
+mouse_invert_y (yes: mouse up looks down), mouse_left, mouse_middle, mouse_right (one N64
+button each: a, b, z, start, l, r, c_up, ..., d_right, or none).
+turn_sensitivity and look_sensitivity (10 to 200, percent; also "Turn speed" and "Look
+speed" in the in-game menu) scale the gamepad and keyboard stick: below 100 slower, above
+100 a gamepad stick reaches the game's top speed with a smaller push (never faster; keys
+already push fully). Look speed applies to player 1 with the TO-ROCK control type.
+RecompLauncher shows the keyboard keys and the mouse settings on the game's page.
+
+Data folder
+-----------
+"userdata" beside the program. Pass --data <folder> to use another one.
+It holds settings.cfg, controllerpak-br.mpk, the checked ROM copy and logs\southpark.log.
+If the game fails, send logs\southpark.log with your report.
+
+Exit codes: 0 normal, 1 start-up error, 3 ROM missing or wrong,
+4 a crash report hung and was cut off (the report so far is in logs\southpark.log),
+5 the ROM copy in the data folder could not be read (another program had it open: try again),
+6 the graphics driver stopped working or ran out of memory.
+
+Licences
+--------
+This program is built on N64Recomp (MIT), N64ModernRuntime (GPL-3.0), RT64 (MIT),
+SDL2 (zlib), miniz (MIT) and o1heap (MIT). Their licence texts are in the "licenses"
+folder. The program as a whole is under the GNU General Public License version 3. The source for this build is in the
+archive SouthParkRecompiled-<version>-source.zip published with it, and at
+https://github.com/ADHD-TISM/South-Park-Recomp
+
+Controller picture adapted from "360 controller.svg" by Alphathon (Wikimedia Commons,
+https://commons.wikimedia.org/wiki/File:360_controller.svg), CC BY-SA 3.0; labels and logo
+removed. The adapted picture is under CC BY-SA 4.0. Licence texts: licenses/CC-BY-SA-4.0.txt
+and licenses/CC-BY-SA-3.0.txt; details in licenses/controller-picture.txt.
+
+South Park is a trademark of Comedy Central. This project is not affiliated with or
+endorsed by Comedy Central, Acclaim, Iguana Entertainment or Nintendo.

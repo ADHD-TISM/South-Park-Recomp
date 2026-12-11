@@ -14,7 +14,7 @@ public class SpWin {
 }
 "@
 [SpWin]::SetProcessDPIAware() | Out-Null
-$proc = Get-Process SouthParkRecompiled -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+$proc = Get-Process $(if ($env:SP_EXE) { $env:SP_EXE } else { "SouthParkRecompiled" }) -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 $h = if ($proc) { $proc.MainWindowHandle } else { [IntPtr]::Zero }
 if ($h -eq [IntPtr]::Zero) { Write-Output "window not found"; exit 1 }
 $r = New-Object SpWin+RECT

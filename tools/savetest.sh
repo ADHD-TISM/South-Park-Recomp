@@ -8,9 +8,11 @@
 # "save" needs an empty slot 1 (the confirm box is then "save new note?").
 # Screenshots: shots/save<t>.png, shots/load<t>.png.
 cd "$(dirname "$0")/.."
+. tools/region.sh
 notes() {
-python -P - <<'EOF'
-d = open('build/userdata/controllerpak.mpk', 'rb').read()
+python -P - "$DATA/$PAK" <<'EOF'
+import sys
+d = open(sys.argv[1], 'rb').read()
 used = 0
 for i in range(16):
     e = d[0x300 + i * 32:0x300 + i * 32 + 32]

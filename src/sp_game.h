@@ -6,17 +6,93 @@
 
 #include "recomp.h"
 
-// Layout constants. Keep in step with tools/mksyms.py (SECTIONS) and NOTES.md.
+// Layout constants and game addresses of the two releases. SP_REGION_BR is set by CMake for
+// the Brazilian program. Keep in step with tools/mksyms.py (LAYOUTS) and NOTES.md. Addresses
+// in comments and in NOTES.md are the USA ones; tools/mapaddr.py gives the Brazilian ones.
 namespace sp {
     constexpr uint32_t main_rom = 0x1000;
     constexpr uint32_t main_vram = 0x00200400;   // TLB view of KSEG0 0x80000400
-    constexpr uint32_t main_size = 0xC1C00;
     constexpr uint32_t paged_rom = 0xC4000;
     constexpr uint32_t paged_vram = 0x00400000;
+#ifdef SP_REGION_BR
+    #define SP_FUNC_GAME_MAIN func_00209C68
+    #define SP_FUNC_LEVEL_END func_00407AD4
+    constexpr uint32_t main_size = 0xC3000;
+    constexpr uint32_t paged_size = 0x16EA0;
+    constexpr uint32_t bss_start = 0xC4000, bss_end = 0x120000; // physical
+
+    constexpr uint64_t rom_hash = 0x9BEF8AC4D8B4B0DBULL; // XXH3-64 of the big-endian ROM
+    inline const char8_t* const game_id = u8"southpark.n64.br.1.0";
+    inline const char* const rom_file_name = "South Park (Brazil).z64";
+    inline const char* const rom_title = "South Park (Brazil)";
+    inline const char* const rom_code = "NDTB"; // game code in the ROM header
+    inline const char* const other_rom_code = "NDTE"; // the other release, which has its own download
+    inline const char* const other_rom_title = "South Park (USA)";
+    inline const char* const other_download = "South Park: Recompiled";
+    inline const char* const rom_description = "South Park (Brazil), SHA-1 26623418F8C6F271BA36B68EAECB18DB19563B2B";
+    inline const char* const program_title = "South Park: Recompiled (Brazil)";
+    inline const wchar_t* const program_title_wide = L"South Park: Recompiled (Brazil)";
+    inline const char* const pak_file_name = "controllerpak-br.mpk"; // never the USA game's saves
+
+    // Game variables. Physical addresses (offsets from rdram_base), unless noted.
+    namespace ram {
+        constexpr uint32_t mode = 0xCF834;
+        constexpr uint32_t cutscene = 0xB0D54;
+        constexpr uint32_t episode = 0xC6200;
+        constexpr uint32_t stage = 0xC6204;
+        constexpr uint32_t menu_depth = 0xCE9B0;
+        constexpr uint32_t menu = 0xCE9A0;
+        constexpr uint32_t paused = 0xCF850;
+        constexpr uint32_t rumble_float = 0xADA70;
+        constexpr uint32_t rumble_blocks = 0xE63A8;
+        constexpr uint32_t cheats_unlocked = 0xCF714;
+        constexpr uint32_t cheats_on = 0xCF710;
+        constexpr uint32_t control_type = 0xCF730;
+        constexpr uint32_t player_pointer = 0x800CE358;  // KSEG0
+        constexpr uint32_t main_loop_queue = 0x800CF888; // KSEG0
+        constexpr uint32_t menu_table_save = 0x00416A78; // paged segment
+        constexpr uint32_t menu_table_pak = 0x00415EB8;  // paged segment
+    }
+#else
+    #define SP_FUNC_GAME_MAIN func_00209C34
+    #define SP_FUNC_LEVEL_END func_004078AC
+    constexpr uint32_t main_size = 0xC1C00;
     constexpr uint32_t paged_size = 0x16F10;
+    constexpr uint32_t bss_start = 0xC2000, bss_end = 0x11E000; // physical
 
     constexpr uint64_t rom_hash = 0x79EF0861E009BE64ULL; // XXH3-64 of the big-endian ROM
     inline const char8_t* const game_id = u8"southpark.n64.us.1.0";
+    inline const char* const rom_file_name = "South Park (USA).z64";
+    inline const char* const rom_title = "South Park (USA)";
+    inline const char* const rom_code = "NDTE"; // game code in the ROM header
+    inline const char* const other_rom_code = "NDTB"; // the other release, which has its own download
+    inline const char* const other_rom_title = "South Park (Brazil)";
+    inline const char* const other_download = "South Park: Recompiled (Brazil)";
+    inline const char* const rom_description = "South Park (USA), SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC";
+    inline const char* const program_title = "South Park: Recompiled";
+    inline const wchar_t* const program_title_wide = L"South Park: Recompiled";
+    inline const char* const pak_file_name = "controllerpak.mpk";
+
+    // Game variables. Physical addresses (offsets from rdram_base), unless noted.
+    namespace ram {
+        constexpr uint32_t mode = 0xCD344;
+        constexpr uint32_t cutscene = 0xB0D34;
+        constexpr uint32_t episode = 0xC4200;
+        constexpr uint32_t stage = 0xC4204;
+        constexpr uint32_t menu_depth = 0xCC4C0;
+        constexpr uint32_t menu = 0xCC4B0;
+        constexpr uint32_t paused = 0xCD360;
+        constexpr uint32_t rumble_float = 0xADA50;
+        constexpr uint32_t rumble_blocks = 0xE3EB0;      // 4 blocks, 0x230 apart
+        constexpr uint32_t cheats_unlocked = 0xCD224;
+        constexpr uint32_t cheats_on = 0xCD220;
+        constexpr uint32_t control_type = 0xCD240;
+        constexpr uint32_t player_pointer = 0x800CBE68;  // KSEG0
+        constexpr uint32_t main_loop_queue = 0x800CD398; // KSEG0
+        constexpr uint32_t menu_table_save = 0x00416A60; // paged segment
+        constexpr uint32_t menu_table_pak = 0x00415EA0;  // paged segment
+    }
+#endif
 
     // Print a symbolised stack on an unhandled exception (sp_crash.cpp).
     void install_crash_handler();
@@ -65,7 +141,7 @@ namespace sp {
         if (rdram_base == nullptr || port != 0) {
             return 0;
         }
-        const uint8_t value = std::atomic_ref<uint8_t>(rdram_base[0x000CD240u ^ 3]).load(std::memory_order_relaxed);
+        const uint8_t value = std::atomic_ref<uint8_t>(rdram_base[ram::control_type ^ 3]).load(std::memory_order_relaxed);
         return value == 1 ? 1 : 0;
     }
 }

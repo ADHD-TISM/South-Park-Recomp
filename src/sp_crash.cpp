@@ -397,7 +397,7 @@ void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
         MessageBoxW(nullptr, L"The graphics driver stopped working or ran out of memory, so the game has to close.\n\n"
             L"Start the game again. If it keeps happening, update your graphics driver.\n"
             L"Your saves are kept, unless the game was saving just then.",
-            L"South Park: Recompiled", MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+            sp::program_title_wide, MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
     }
     TerminateProcess(GetCurrentProcess(), (UINT)gpu_lost_exit_code);
     Sleep(INFINITE);

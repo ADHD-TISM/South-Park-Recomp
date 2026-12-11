@@ -795,6 +795,52 @@ Scripted path to level 1 (times in ms from start, 640x480 corner window):
 
 Title at about 56 s, main menu 62 s, Select Kid 92 s, in level by 122 s.
 
+## Brazilian ROM (2026-12-11)
+
+ROM: `South Park (Brazil).z64`, ID `NDTB`, SHA-1 `26623418F8C6F271BA36B68EAECB18DB19563B2B`,
+XXH3-64 `0x9BEF8AC4D8B4B0DB` (No-Intro CRC32 235caec6 for .z64, 40ac4211 for .v64). Portuguese text.
+
+- Same source, second program. `./regen.sh br` makes `RecompiledFuncs.br/`, `rsp.br/` and
+  `symbols.br.toml`; `build.bat br SouthParkBrazilRecompiled` builds in `build-br/`. Hand-edited inputs:
+  `names.br.txt`, `southpark.br.toml.in`, `aspMain.br.toml`. The USA generated code is unchanged.
+- `src/sp_game.h` holds the layout and game variable addresses, one set per release
+  (`SP_REGION_BR`). Everywhere else in these notes the addresses are the USA ones.
+  `tools/mapaddr.py` gives the Brazilian one for any USA address, and made `names.br.txt`:
+  `python -P tools/mapaddr.py "South Park (USA).z64" symbols.toml "South Park (Brazil).z64" 0xC4000 800CD344`
+- Differences that mattered: paged section 0x16EA0 bytes (ROM 0xC4000, as USA); BSS
+  0x800C4000..0x80120000; main text ends at 0x002A7320. The stubbed debugger range holds a jump table
+  whose Brazilian words are not valid instructions (mksyms.py now accepts any word in a stub range);
+  the table of func_00408D24 runs on into other tables (two forced starts in `names.br.txt`).
+- Saves: `controllerpak-br.mpk`, settings.cfg shared with the USA game. The note carries game code NDTB.
+- Two downloads (2026-12-11): players download only the release they play. Each zip holds only its own
+  program: `SouthParkRecompiled-v<v>-Windows-x64.zip` (this repository's releases) and
+  `SouthParkBrazilRecompiled-v<v>-Windows-x64.zip` (releases of ADHD-TISM/South-Park-Recomp-Brazil, which holds
+  no code: its README points here, and each release carries this repository's source zip). One version number
+  for both, packed from one commit by `tools/release.sh`. Manifests: `recomplauncher.json` (USA) and
+  `recomplauncher.br.json` (packed as recomplauncher.json); READMEs `release/README.txt`, `release/README.br.txt`.
+  RecompLauncher allows one Windows zip per release, so the two downloads need two repositories (two catalog
+  entries). Each program refuses the other release's ROM (exit 3; in the setup step `wrong-input`) and names
+  the other download: `sp::other_rom_code`, `other_download` in `sp_game.h`. An earlier design with one entry,
+  where the USA program handed a Brazilian ROM on to the other program and `setup.done` named the game, was
+  dropped for this. The setup step is otherwise main's; `setup.done` still names its game and an untrue one
+  becomes `setup.last` (harmless with one game per data folder).
+- Tests: `SP_REGION=br tools/<script>.sh` runs the Brazilian program (`tools/region.sh`: playshots,
+  chain, savetest, tour, soak). `pwsh -File tools/regiontest.ps1 -Work <scratch>`: each program and its setup
+  step refuse the other ROM (10 checks). `tools/pkgtest.ps1 -Program SouthParkBrazilRecompiled -RomName
+  "South Park (Brazil).z64"` tests the Brazilian zip.
+- Results (2026-12-11, scripted, 0 problem lines each): boot, menus, level 1 (`shots/brsheet.png`); save and load of a
+  note (`shots/savesheet.png`); 40-stage level chain, 40 level ends, credits reached (`shots/brchain.png`); 34-stage
+  chain in widescreen with Match display, 34 level ends; the settings menu in widescreen play
+  (`shots/bwsheet.png`), a changed volume saved to settings.cfg; hand-off test 8 of 8 (the hand-off was dropped later: see "Two downloads"). Levels were ended by force, not played.
+  USA: `symbols.toml` unchanged, a 4-stage chain with 4 level ends, `tools/pkgtest.ps1` 13 of 13 on a zip with
+  both programs.
+- Codex, 2 rounds: all addresses confirmed by its own disassembly; hand-off points fixed. Declined: a zip with
+  another game's ROM first, a damaged Brazilian ROM second and a USA ROM third starts the Brazilian program.
+- The ROM's own text faults, not the port's: after a save it says "nota gravada deletada" (the line
+  "successfully." was translated as "deletada." (deleted) and is shared); accented letters are smaller than their neighbours;
+  the credits and "(EMPTY)" stay English.
+- Not checked: a play-through by hand, a real gamepad, RecompLauncher itself, sound by ear.
+
 ## Commands
 
 | Task | Command |

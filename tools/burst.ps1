@@ -49,7 +49,7 @@ public class SpBurst {
 }
 "@
 [SpBurst]::SetProcessDPIAware() | Out-Null
-$proc = Get-Process SouthParkRecompiled -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+$proc = Get-Process $(if ($env:SP_EXE) { $env:SP_EXE } else { "SouthParkRecompiled" }) -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 if (-not $proc) { Write-Output "window not found"; exit 1 }
 $h = $proc.MainWindowHandle
 $frames = @()
