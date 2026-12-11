@@ -39,10 +39,11 @@ def main():
         if not os.path.exists(program):
             fail(program + ' is missing: build first')
     sources = [os.path.join('src', n) for n in os.listdir('src')] + [os.path.join('patches', n) for n in os.listdir('patches')]
-    sources += ['names.txt', 'southpark.us.toml.in', 'aspMain.us.toml', 'names.br.txt', 'southpark.br.toml.in', 'aspMain.br.toml']
     newest = max(os.path.getmtime(f) for f in sources)
+    inputs = {exe: ['names.txt', 'southpark.us.toml.in', 'aspMain.us.toml'],
+              exe_br: ['names.br.txt', 'southpark.br.toml.in', 'aspMain.br.toml']}
     for program in (exe, exe_br):
-        if os.path.getmtime(program) < newest:
+        if os.path.getmtime(program) < max([newest] + [os.path.getmtime(f) for f in inputs[program]]):
             fail(program + ' is older than src/ or patches/: build first')
     # Each patch file must match the library it records, so the program holds what is shipped.
     import subprocess

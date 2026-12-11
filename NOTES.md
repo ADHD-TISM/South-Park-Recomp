@@ -743,6 +743,43 @@ Scripted path to level 1 (times in ms from start, 640x480 corner window):
 
 Title at about 56 s, main menu 62 s, Select Kid 92 s, in level by 122 s.
 
+## Brazilian ROM (branch `brazil-port`, 2026-12-11)
+
+ROM: `South Park (Brazil).z64`, ID `NDTB`, SHA-1 `26623418F8C6F271BA36B68EAECB18DB19563B2B`,
+XXH3-64 `0x9BEF8AC4D8B4B0DB` (No-Intro CRC32 235caec6 for .z64, 40ac4211 for .v64). Portuguese text.
+
+- Same source, second program. `./regen.sh br` makes `RecompiledFuncs.br/`, `rsp.br/` and
+  `symbols.br.toml`; `build.bat br SouthParkBrazilRecompiled` builds in `build-br/`. Hand-edited inputs:
+  `names.br.txt`, `southpark.br.toml.in`, `aspMain.br.toml`. The USA generated code is unchanged.
+- `src/sp_game.h` holds the layout and game variable addresses, one set per release
+  (`SP_REGION_BR`). Everywhere else in these notes the addresses are the USA ones.
+  `tools/mapaddr.py` gives the Brazilian one for any USA address, and made `names.br.txt`:
+  `python -P tools/mapaddr.py "South Park (USA).z64" symbols.toml "South Park (Brazil).z64" 0xC4000 800CD344`
+- Differences that mattered: paged section 0x16EA0 bytes (ROM 0xC4000, as USA); BSS
+  0x800C4000..0x80120000; main text ends at 0x002A7320. The stubbed debugger range holds a jump table
+  whose Brazilian words are not valid instructions (mksyms.py now accepts any word in a stub range);
+  the table of func_00408D24 runs on into other tables (two forced starts in `names.br.txt`).
+- Saves: `controllerpak-br.mpk`, settings.cfg shared with the USA game. The note carries game code NDTB.
+- Hand-off: the USA program, given `--rom` with a Brazilian ROM, runs `SouthParkBrazilRecompiled.exe` beside
+  it with the same command line, in a job that ends it with the first program, and returns its
+  exit code. So one RecompLauncher entry takes both ROMs (`recomplauncher.json`: ids NDTE, NDTB). The
+  release zip must hold both programs (`tools/release.py` does).
+- Tests: `SP_REGION=br tools/<script>.sh` runs the Brazilian program (`tools/region.sh`: playshots,
+  chain, savetest, tour, soak). `pwsh -File tools/handofftest.ps1 -Work <scratch>`.
+- Results (2026-12-11, scripted, 0 problem lines each): boot, menus, level 1 (`shots/brsheet.png`); save and load of a
+  note (`shots/savesheet.png`); 40-stage level chain, 40 level ends, credits reached (`shots/brchain.png`); 34-stage
+  chain in widescreen with Match display, 34 level ends; the settings menu in widescreen play
+  (`shots/bwsheet.png`), a changed volume saved to settings.cfg; hand-off test 8 of 8. Levels were ended by force, not played.
+  USA: `symbols.toml` unchanged, a 4-stage chain with 4 level ends, `tools/pkgtest.ps1` 13 of 13 on a zip with
+  both programs.
+- Codex, 2 rounds: all addresses confirmed by its own disassembly; hand-off points fixed. Declined: a zip with
+  another game's ROM first, a damaged Brazilian ROM second and a USA ROM third starts the Brazilian program.
+- The ROM's own text faults, not the port's: after a save it says "nota gravada deletada" (the line
+  "successfully." was translated as "deletada." (deleted) and is shared); accented letters are smaller than their neighbours;
+  the credits and "(EMPTY)" stay English.
+- Owed before a release: a new version number (the two-program zip must not reuse 0.2.1).
+- Not checked: a play-through by hand, a real gamepad, RecompLauncher itself, sound by ear.
+
 ## Commands
 
 | Task | Command |

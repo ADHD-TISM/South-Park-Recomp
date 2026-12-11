@@ -3,7 +3,7 @@
 param([string]$Work)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$dir = Join-Path $Work 'handoff'
+$dir = Join-Path ([IO.Path]::GetFullPath($Work, (Get-Location).Path)) 'handoff'
 if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
 New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item (Join-Path $root 'build\SouthParkRecompiled.exe'), (Join-Path $root 'build-br\SouthParkBrazilRecompiled.exe'),
