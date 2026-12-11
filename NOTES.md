@@ -422,9 +422,14 @@ Iguana / Acclaim, Turok 2 engine.
   look, Match display intro fix. `version_string` 0.2.0; zips from `tools/release.sh` (hashes in the
   release notes, `dist/notes_v0.2.0.md`), `tools/pkgtest.ps1` 13 of 13. Not VirusTotal-scanned at
   release time.
-- v0.2.1 (packed 2026-12-10): the 11 fixes from the v0.2.0 Codex review and the lost graphics
+- v0.2.1 (released 2026-12-11, tag at 19220e7; VirusTotal zip 0/67, exe 0/61): the 11 fixes from the v0.2.0 Codex review and the lost graphics
   device fix (issue 1), both below. `version_string` 0.2.1; READMEs: exit codes 4 and 6 added, zipped ROMs work. Zips from `tools/release.sh`
   (hashes in `dist/notes_v0.2.1.md`), `tools/pkgtest.ps1` 13 of 13.
+- v0.2.2 (packed 2026-12-11): the RecompLauncher setup step (below). `tools/pkgtest.ps1` runs the step, then
+  Play without the ROM. A data folder named outside the ANSI code page crashed v0.2.1 at start (path::string());
+  v0.2.2 runs. Before packing, delete `build/SouthParkRecompiled.exe` and `.ilk` and build: the incremental
+  link leaves old pieces in the program. Free Up Space cannot be tested on a local build (RecompLauncher
+  never offers it there): check it on the released build.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
 - Lighting may differ from hardware: the Acclaim F3DEX2 build is treated as plain F3DEX2.
@@ -736,6 +741,53 @@ Iguana / Acclaim, Turok 2 engine.
   it, message then exit 6, and exit 6 without a box with RECOMPLAUNCHER set; 25 to 30 s runs with
   the device kept, D3D12 and Vulkan. Codex points declined: replacement textures (not used here), one pak
   file replacement per 32-byte block. Not checked: a real driver reset, a lost device on Vulkan.
+- RecompLauncher setup step (2026-12-08/09, merged into `main` 2026-12-11; for the release after
+  v0.2.1). `recomplauncher.json` gains `prepare`: `SouthParkRecompiled.exe --prepare --data {data}
+  --rom={game}`, `done` = the kept copy `{data}/southpark.n64.us.1.0.z64` and `{data}/setup.done`,
+  `keeps_copy`, `folders.game` = `{data}` (the launcher only reads it to find what was kept);
+  `start` no longer passes the ROM, so Play needs only the kept copy (the player may delete their
+  ROM: Free Up Space). New exit code 5 = the kept copy could not be read (another program holds
+  it); in `exit_codes` and release/README.txt.
+  - `--prepare` (`run_prepare` in `main.cpp`): no window, no audio, no log file, no settings file;
+    prints `progress <0-1> <text>` lines to stdout and ends with `_exit` so the reason is the last
+    line. It does not use the runtime's `check_all_stored_roms`/`select_rom` (they delete a copy
+    they could not read and write the copy in place). `check_kept_copy()` reads the kept copy
+    (`_wfsopen` shared, fread/ferror, at most 16 MB + 1, retried about 2 s) and hashes it with the
+    runtime's `check_hash`: Missing, Good, Damaged or Unreadable. Good: "Already built" whatever
+    `--rom` names (the launcher reruns the step after every update with the first ROM, which may
+    have changed). Unreadable: exit 1, nothing touched. Otherwise the pick is read once (bounded),
+    size 16777216, .v64/.n64 put in .z64 order, hashed; wrong = `wrong-input game <reason>`, exit
+    3. The copy goes to `<data>/sprom.<pid>.tmp`, is read back, `MoveFileExW` replaces the kept
+    copy, then `setup.done` (temp name + rename). A zip is unpacked into the step's TEMP
+    (`spzip.<pid>.tmp`). Old temp files (> 10 min) are removed at the start. `--rom=` and
+    `--data=` one-argument forms added (the launcher drops the whole `{game}` argument with
+    keeps_copy).
+  - Normal start: if the runtime finds no good copy, `check_kept_copy()` decides. Unreadable (or
+    Good on a second look but still refused by the runtime) exits 5 and keeps copy and marker.
+    Damaged is deleted (the runtime keeps an empty file); then setup.done is removed so the
+    launcher asks for setup again; a repair with a good `--rom` writes it back.
+  - Runtime patch (`librecomp/src/recomp.cpp`): `read_file` returns nothing on a failed read; the
+    stored copy is deleted only when it was read and its hash is wrong; a failed late load
+    (`load_stored_rom` in `wait_for_game_started`) exits 5 instead of booting with no ROM (box only
+    outside RecompLauncher).
+  - 9 Codex rounds. Accepted limits: a zip holding several ROMs where an earlier one is another
+    release; two programs changing one data folder at once (a second setup run may fail with "try
+    again"); a restore that leaves an empty or folder-shaped kept copy beside setup.done before the
+    next Play; a ROM path with a character the ANSI code page turns into a quote.
+  - Checked: 26 `--prepare` cases (good .z64/.v64/.n64/.zip, wrong size, wrong game, damaged dump,
+    random 16 MB, missing, no ROM with and without a kept copy, damaged kept copy, same ROM again
+    in every format without a rewrite, wrong pick over a good setup, two runs at once, stale temp
+    files, a data folder named outside the ANSI code page, a read-only setup.done); 6 normal starts
+    (after setup with no ROM near the program, no setup = 3, damaged copy = 3 and marker removed,
+    empty copy, repair with --rom restores the marker, the old --rom start); the copy held by
+    another program (FileShare.Delete only: start 5, setup 1, both keep copy and marker; held for
+    writing with read sharing: works). RecompLauncher 0.90.0-beta.70, developer build: the check
+    lists "Setup step: SouthParkRecompiled.exe"; Easy Setup with the .z64 runs the step ("Ready to
+    Play", copy and setup.done written), Play starts `--data` only and the game runs (log: 2 vm
+    region lines, 0 problem lines); a damaged ROM shows "Setup Didn't Finish" with the reason and
+    "Try Another Copy" (this launcher version shows the `wrong-input` line as text; its current
+    source reopens the row); a zipped ROM sets up. Not checked: Free Up Space and an update rerun
+    in the launcher itself.
 
 Scripted path to level 1 (times in ms from start, 640x480 corner window):
 
@@ -764,12 +816,20 @@ XXH3-64 `0x9BEF8AC4D8B4B0DB` (No-Intro CRC32 235caec6 for .z64, 40ac4211 for .v6
   it with the same command line, in a job that ends it with the first program, and returns its
   exit code. So one RecompLauncher entry takes both ROMs (`recomplauncher.json`: ids NDTE, NDTB). The
   release zip must hold both programs (`tools/release.py` does).
+- RecompLauncher setup step with two games (2026-12-11, merged from `main`): Play passes no ROM, so
+  `setup.done` names the game that was set up ("game southpark.n64.br.1.0"; v0.2.2 wrote none = USA) and the
+  USA program hands Play on to the Brazilian one when it says so. `--prepare` goes by the ROM's game code; a
+  ROM that cannot be identified, or none, goes by the marker, else by the only copy there. A setup of one game
+  that fails leaves the other game's marker alone, and a start only removes its own game's marker.
+  `prepare.done` in `recomplauncher.json` is now `setup.done` alone (the two copies have different names and
+  the launcher wants every file listed), so a kept copy that goes missing is noticed at the next Play
+  (exit 3, marker removed), not before it. A zip with several ROMs: the one this program plays is found.
 - Tests: `SP_REGION=br tools/<script>.sh` runs the Brazilian program (`tools/region.sh`: playshots,
   chain, savetest, tour, soak). `pwsh -File tools/handofftest.ps1 -Work <scratch>`.
 - Results (2026-12-11, scripted, 0 problem lines each): boot, menus, level 1 (`shots/brsheet.png`); save and load of a
   note (`shots/savesheet.png`); 40-stage level chain, 40 level ends, credits reached (`shots/brchain.png`); 34-stage
   chain in widescreen with Match display, 34 level ends; the settings menu in widescreen play
-  (`shots/bwsheet.png`), a changed volume saved to settings.cfg; hand-off test 8 of 8. Levels were ended by force, not played.
+  (`shots/bwsheet.png`), a changed volume saved to settings.cfg; hand-off test 8 of 8 (with the setup step: all of `tools/handofftest.ps1`). Levels were ended by force, not played.
   USA: `symbols.toml` unchanged, a 4-stage chain with 4 level ends, `tools/pkgtest.ps1` 13 of 13 on a zip with
   both programs.
 - Codex, 2 rounds: all addresses confirmed by its own disassembly; hand-off points fixed. Declined: a zip with
@@ -777,7 +837,7 @@ XXH3-64 `0x9BEF8AC4D8B4B0DB` (No-Intro CRC32 235caec6 for .z64, 40ac4211 for .v6
 - The ROM's own text faults, not the port's: after a save it says "nota gravada deletada" (the line
   "successfully." was translated as "deletada." (deleted) and is shared); accented letters are smaller than their neighbours;
   the credits and "(EMPTY)" stay English.
-- Owed before a release: a new version number (the two-program zip must not reuse 0.2.1).
+- Owed before a release: a new version number (the two-program zip must not reuse 0.2.2).
 - Not checked: a play-through by hand, a real gamepad, RecompLauncher itself, sound by ear.
 
 ## Commands

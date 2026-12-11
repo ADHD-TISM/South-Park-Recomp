@@ -51,10 +51,83 @@ $p = Start-Us $zip 'd2'; Start-Sleep 20
 Report 'zip with another file before the Brazilian ROM' ($null -ne (Child)) ''
 $p.Kill(); Start-Sleep 2
 
+# --- RecompLauncher's setup step (prepare) and Play without a ROM -----------------------------
+# Returns the exit code; the step's output is in $script:said.
+function Setup([string]$data, [string]$rom) {
+    $a = @('--prepare', '--data', "`"$(Join-Path $dir $data)`"")
+    if ($rom) { $a += "`"--rom=$rom`"" }
+    $out = Join-Path $dir 'setup.out'; $err = Join-Path $dir 'setup.err'
+    $p = Start-Process -FilePath $exe -ArgumentList $a -PassThru -WorkingDirectory $dir -RedirectStandardOutput $out -RedirectStandardError $err
+    $null = $p.Handle
+    if (-not $p.WaitForExit(40000)) { $p.Kill(); return 'hung' }
+    $script:said = "$(Get-Content $out | Select-Object -Last 1)$(if ((Get-Item $err).Length) { ' | stderr: ' + (Get-Content $err -Raw).Trim() })"
+    return $p.ExitCode
+}
+function Marker([string]$data) {
+    $f = Join-Path $dir "$data\setup.done"
+    if (-not (Test-Path $f)) { return 'none' }
+    if ((Get-Content $f -Raw) -match 'southpark\.n64\.br') { return 'br' } else { return 'us' }
+}
+# Play as the launcher does it: which game runs after 12 s ('us', 'br' or 'exit N').
+function Play([string]$data) {
+    $p = Start-Process -FilePath $exe -ArgumentList @('--data', "`"$(Join-Path $dir $data)`"") -PassThru -WorkingDirectory $dir
+    $null = $p.Handle; Start-Sleep 12
+    if ($p.HasExited) { return "exit $($p.ExitCode)" }
+    $c = Child
+    $game = if ($c) { 'br' } else { 'us' }
+    if ($c) { $null = $c.CloseMainWindow() } else { $null = $p.CloseMainWindow() }
+    if (-not $p.WaitForExit(15000)) { $p.Kill(); return "$game, did not close" }
+    return $game
+}
+function Check([string]$name, $got, $want) { Report $name ("$got" -eq "$want") "got $got, want $want" }
+
+$brCopy = 'southpark.n64.br.1.0.z64'; $usCopy = 'southpark.n64.us.1.0.z64'
+$damaged = Join-Path $dir 'damaged.z64'
+$bytes = [IO.File]::ReadAllBytes($br); $bytes[0x800000] = $bytes[0x800000] -bxor 1; [IO.File]::WriteAllBytes($damaged, $bytes)
+$v64 = Join-Path $dir 'br.v64'
+$bytes = [IO.File]::ReadAllBytes($br); for ($i = 0; $i -lt $bytes.Length; $i += 2) { $t = $bytes[$i]; $bytes[$i] = $bytes[$i + 1]; $bytes[$i + 1] = $t }; [IO.File]::WriteAllBytes($v64, $bytes)
+
+Check 'setup: Brazilian ROM, exit code' (Setup 's1' $br) 0
+Report 'setup: Brazilian ROM, last line' ($said -eq 'progress 1.00 ROM checked and copied') $said
+Check 'setup: marker says Brazil' (Marker 's1') 'br'
+Report 'setup: Brazilian copy kept' (Test-Path (Join-Path $dir "s1\$brCopy")) ''
+Check 'Play with no ROM starts the Brazilian game' (Play 's1') 'br'
+Check 'setup again with no ROM' "$(Setup 's1' '') $said" '0 progress 1.00 Already built'
+Check 'setup again, the ROM gone' "$(Setup 's1' (Join-Path $dir 'gone.z64')) $said" '0 progress 1.00 Already built'
+Check 'marker still Brazil' (Marker 's1') 'br'
+Check 'setup: USA ROM in the same folder' (Setup 's1' $us) 0
+Check 'marker says USA' (Marker 's1') 'us'
+Check 'Play with no ROM starts the USA game' (Play 's1') 'us'
+Check 'back to the Brazilian ROM' "$(Setup 's1' $br) $said" '0 progress 1.00 Already built'
+Check 'marker says Brazil again' (Marker 's1') 'br'
+
+Check 'USA set up' (Setup 's2' $us) 0
+$code = Setup 's2' $damaged
+Report 'then a damaged Brazilian ROM: wrong-input' ($code -eq 3 -and $said -match '^wrong-input game That is South Park \(Brazil\), but the file is damaged') "code $code, $said"
+Check 'the USA setup is kept' (Marker 's2') 'us'
+Check 'and plays' (Play 's2') 'us'
+$p = Start-Us $br 's2'; Start-Sleep 12; $p.Kill(); Start-Sleep 2
+Check 'a direct Brazilian start leaves the USA setup' (Marker 's2') 'us'
+
+Check 'setup: Brazilian .v64' "$(Setup 's3' $v64) $(Marker 's3')" '0 br'
+Check 'setup: Brazilian ROM second in a zip' "$(Setup 's4' $zip) $(Marker 's4')" '0 br'
+[IO.File]::WriteAllText((Join-Path $dir 's4\setup.done'), '')
+Check 'empty marker, no ROM: the copy that is there' "$(Setup 's4' '') $(Marker 's4')" '0 br'
+Remove-Item (Join-Path $dir "s3\$brCopy")
+Check 'the Brazilian copy gone: Play exits 3' (Play 's3') 'exit 3'
+Check 'and the marker is gone' (Marker 's3') 'none'
+Check 'setup with nothing kept and no ROM' (Setup 's5' '') 1
+
+# v0.2.2 wrote no game in the marker: the USA one.
+[IO.File]::WriteAllText((Join-Path $dir 's2\setup.done'), "South Park: Recompiled 0.2.2`n")
+Check 'a v0.2.2 setup plays the USA game' (Play 's2') 'us'
+
 Remove-Item $child
 $p = Start-Us $br 'd3'; $done = $p.WaitForExit(15000)
 Report 'Brazilian program missing: exit code 1' ($done -and $p.ExitCode -eq 1) ''
 if (-not $done) { $p.Kill() }
+$code = Setup 's1' $br
+Report 'setup with the Brazilian program missing: exit code 1' ($code -eq 1) "code $code, $said"
 Remove-Item -Recurse -Force $z, $zip
 Write-Output "handofftest: $fails failures"
 exit $fails

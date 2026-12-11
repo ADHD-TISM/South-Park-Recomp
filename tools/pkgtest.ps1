@@ -46,7 +46,15 @@ Set-Content -Path $cfg -Value "aspect = expand`nvolume = 50" -NoNewline
 $cfgBefore = Get-Content $cfg -Raw
 $env:RECOMPLAUNCHER = '1'; $env:RECOMPLAUNCHER_MODE = 'desktop'; $env:RECOMPLAUNCHER_DATA = $data
 $env:SP_PAD_SCRIPT = '36000:START;36300:-;41000:START;41300:-;47000:START;47300:-;53000:A;53300:-;59000:START;59300:-'
-$p = Start-Game @('--data', (Arg $data), '--rom', (Arg $Rom))
+# The setup step first (prepare in recomplauncher.json), then Play with no ROM.
+$stepOut = Join-Path $Work 'prepare.txt'
+$step = Start-Process -FilePath $exe -ArgumentList @('--prepare', '--data', (Arg $data), (Arg "--rom=$Rom")) -PassThru -WorkingDirectory $test -RedirectStandardOutput $stepOut
+$null = $step.Handle
+$ended = $step.WaitForExit(30000)
+if (-not $ended) { $step.Kill() }
+Report 'A setup step' ($ended -and $step.ExitCode -eq 0 -and (Test-Path (Join-Path $data 'setup.done'))) "$(Get-Content $stepOut | Select-Object -Last 1)"
+Report 'A setup step leaves the settings file' ((Get-Content $cfg -Raw) -eq $cfgBefore) ''
+$p = Start-Game @('--data', (Arg $data))
 Start-Sleep -Seconds 66
 $shot = Join-Path $root 'shots\pkgtestA.png'
 $shotOut = & (Join-Path $PSScriptRoot 'shot.ps1') -Out $shot
