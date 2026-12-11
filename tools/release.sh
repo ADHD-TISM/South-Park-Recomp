@@ -1,8 +1,9 @@
 #!/bin/bash
-# Pack a release from the current build. Build first (build.bat SouthParkRecompiled).
+# Pack a release from the current build. Build both programs first (build.bat SouthParkRecompiled
+# and build.bat br SouthParkBrazilRecompiled).
 # Usage: tools/release.sh            version comes from version_string in src/main.cpp
 # Makes, in dist/:
-#   SouthParkRecompiled-v<version>-Windows-x64.zip   program, DLLs, recomplauncher.json, README, licences
+#   SouthParkRecompiled-v<version>-Windows-x64.zip   both programs, DLLs, recomplauncher.json, README, licences
 #   SouthParkRecompiled-v<version>-source.zip        this project's own source and library patches
 # Never packs the ROM, userdata, the .pdb, or the recompiled game code (RecompiledFuncs).
 cd "$(dirname "$0")/.."

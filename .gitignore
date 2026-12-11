@@ -5,16 +5,23 @@
 *.mpk
 RecompiledFuncs/
 RecompiledFuncs.new/
+RecompiledFuncs.br/
+RecompiledFuncs.br.new/
 rsp/
+rsp.br/
 symbols.toml
+symbols.br.toml
 functions.txt
+functions.br.txt
 southpark.us.toml
+southpark.br.toml
 
 # Libraries (cloned at the commits in NOTES.md, patched from patches/).
 lib/
 
 # Build and test output.
 build/
+build-br/
 dist/
 shots/
 tools/bin/

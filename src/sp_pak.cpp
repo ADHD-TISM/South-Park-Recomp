@@ -7,7 +7,7 @@
 //   osPfsIsPlug                          bit pattern of ports with a pak
 // So the file is a plain 32 KB pak image, the same layout emulators use (.mpk).
 //
-// File: <config dir>/controllerpak.mpk, created formatted on first use.
+// File: <config dir>/controllerpak.mpk (controllerpak-br.mpk in the Brazilian program), created formatted on first use.
 // SP_NOPAK=1 behaves as "no pak inserted". SP_PAK_FAIL=N[:S] (test only) fails block write N.
 #include <cstdio>
 #include <cstdlib>
@@ -37,6 +37,8 @@
 #include "ultramodern/ultra64.h"
 #include "librecomp/game.hpp"
 
+#include "sp_game.h"
+
 extern "C" void sp_debug3(const char* label, uint32_t a, uint32_t b, uint32_t c);
 
 namespace {
@@ -60,7 +62,7 @@ namespace {
     }
 
     std::filesystem::path pak_path() {
-        return recomp::get_config_path() / "controllerpak.mpk";
+        return recomp::get_config_path() / sp::pak_file_name;
     }
 
     long process_id() {
@@ -186,7 +188,7 @@ namespace {
             std::filesystem::remove(temp, ec);
             if (create_only && (std::filesystem::exists(path, ec) || ec) && !pak_write_blocked) {
                 pak_write_blocked = true;
-                fprintf(stderr, "[sp] a controllerpak.mpk this copy did not load appeared; it is left as it is and saving is off\n");
+                fprintf(stderr, "[sp] a Controller Pak file this copy did not load appeared; it is left as it is and saving is off\n");
             }
             return false;
         }
@@ -292,7 +294,7 @@ namespace {
                 if (write_block_in_place(address, restore_inject) != BlockWrite::ok &&
                     !save_pak(inject && test.stage >= 3)) {
                     pak_disk_stale = true;
-                    fprintf(stderr, "[sp] controllerpak.mpk may hold a half-written block; the next save rewrites the whole pak\n");
+                    fprintf(stderr, "[sp] the Controller Pak file may hold a half-written block; the next save rewrites the whole pak\n");
                 }
                 if (inject) {
                     report_disk_vs_image("write failed", address);
@@ -352,16 +354,16 @@ namespace {
             if (!moved) {
                 pak_write_blocked = true;
                 format_pak();
-                fprintf(stderr, "[sp] controllerpak.mpk could not be read or moved aside; it is left as it is and saving is off\n");
+                fprintf(stderr, "[sp] the Controller Pak file could not be read or moved aside; it is left as it is and saving is off\n");
                 return;
             }
-            fprintf(stderr, "[sp] controllerpak.mpk could not be read; kept as %s, a new pak was made\n", bad.filename().string().c_str());
+            fprintf(stderr, "[sp] the Controller Pak file could not be read; kept as %s, a new pak was made\n", bad.filename().string().c_str());
         }
         format_pak();
         pak_needs_create = true;
         if (!save_pak()) {
             // No file is there now, so the next block write tries the whole image again.
-            fprintf(stderr, "[sp] could not write controllerpak.mpk; the next save tries again\n");
+            fprintf(stderr, "[sp] could not write the Controller Pak file; the next save tries again\n");
         }
     }
 }
@@ -421,7 +423,7 @@ extern "C" void __osContRamWrite_sp(uint8_t* rdram, recomp_context* ctx) {
             static bool logged = false;
             if (!logged) {
                 logged = true;
-                fprintf(stderr, "[sp] could not write controllerpak.mpk (disk full or file locked?)\n");
+                fprintf(stderr, "[sp] could not write the Controller Pak file (disk full or file locked?)\n");
             }
             ctx->r2 = PFS_ERR_CONTRFAIL;
             return;

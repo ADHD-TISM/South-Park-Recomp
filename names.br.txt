@@ -1,0 +1,133 @@
+# Brazilian ROM (NDTB). Made from names.txt with: tools/mapaddr.py ... names
+# addr name [flags]   flags: i = ignored (native or never called), s = stub (empty body)
+# Names follow libultra; see NOTES.md for how each was identified.
+00200400 recomp_entrypoint i
+002911E0 osMapTLB_sp i
+00291260 osUnmapTLB_sp i
+0029A748 osAiGetStatus_sp i
+0029A760 osAiSetFrequency
+0029A878 osAiSetNextBuffer_sp i
+0029A908 __osAiDeviceBusy i
+0029A920 osContStartQuery
+0029A9A8 osContGetQuery
+0029A9C8 osContStartReadData
+0029AA5C osContGetReadData
+0029AAF4 __osPackReadData i
+0029ABA8 osContReset
+0029ACB4 __osPackResetData i
+0029ACE8 osContInit
+0029AE88 __osPackRequestData i
+0029AF40 __osContGetInitData i
+0029AFF8 osDpSetNextBuffer
+0029B098 __osDpDeviceBusy i
+0029B0B0 osMotorStop
+0029B274 osMotorStart
+0029B438 osMotorInit
+0029B918 __osContRamRead_sp i
+0029BB48 __osPackRamReadData i
+0029BCD0 __osContRamWrite_sp i
+0029BEF0 __osPackRamWriteData i
+0029C088 __osContAddressCrc
+0029C0D0 __osContDataCrc
+0029C130 osPiRawStartDma_sp i
+0029C208 __osSiCreateAccessQueue_sp i
+0029C25C __osSiGetAccess_sp i
+0029C2C8 __osSiRelAccess_sp i
+0029C2F0 __osSiRawStartDma i
+0029C3A8 __osSiDeviceBusy i
+0029C3C0 _VirtualToPhysicalTask i
+0029C4A8 osSpTaskLoad
+0029C5AC osSpTaskStartGo_sp i
+0029C5D8 __osSpDeviceBusy i
+0029C5F0 __osSpRawStartDma i
+0029C6F0 __osSpSetPc
+0029C720 __osSpSetStatus i
+0029C738 osSpTaskYield
+0029C758 osSpTaskYielded
+0029C7A8 __osSpGetStatus i
+0029C7C0 osViBlack
+0029C820 __osViInit i
+0029C920 osViGetCurrentFramebuffer
+0029C958 osCreateViManager
+0029CAC8 viMgrMain i
+0029CC48 __osViGetCurrentContext i
+0029CC58 osViSetEvent
+0029CCB0 osViSetMode
+0029CD00 osViSetSpecialFeatures
+0029CE68 osViSetYScale
+0029CEB0 osViSwapBuffer
+0029CEF8 __osViSwapContext i
+0029D240 osCreateMesgQueue
+0029D268 osCreateThread
+0029D340 __osGetCurrFaultedThread_sp i
+0029D350 osGetMemSize
+0029D3A0 osGetThreadPri
+0029D3C0 osGetTime
+0029D440 osInitialize
+0029D660 osPiRawReadIo_sp i
+0029D6F8 __osSiRawReadIo i
+0029D788 __osSiRawWriteIo i
+0029D7F8 osJamMesg
+0029D930 osRecvMesg
+0029DA58 osSendMesg
+0029DB88 osSetEventMesg_sp i
+0029DBE8 osSetThreadPri
+0029DCB0 osSetTimer
+0029DD40 osStartThread
+0029DE58 __osDequeueThread i
+0029DE90 __osTimerInterrupt i
+0029DFD8 __osTimerServicesInit i
+0029E02C __osSetTimerIntr i
+0029E08C __osInsertTimer i
+0029E198 osVirtualToPhysical
+0029E1F8 __osExceptionPreamble i
+0029E208 __osException_blob i
+0029F210 sp_exc_page_read i
+0029F2E4 sp_exc_helper i
+0029F3A0 __osEPiRawStartDma i
+0029F578 osLeoDiskInit_sp i
+0029F650 osCreatePiManager
+0029F7C8 osCartRomInit
+0029F888 __osDevMgrMain i
+0029FC20 __osEPiRawReadIo i
+0029FDB8 __osEPiRawWriteIo i
+0029FEF8 __osPiCreateAccessQueue i
+0029FF4C __osPiGetAccess
+0029FFB8 __osPiRelAccess
+0029FFE0 osDestroyThread
+002A00B8 __osResetGlobalIntMask i
+002A0100 __osSetGlobalIntMask i
+002A0140 osYieldThread
+002A0188 osGetCount
+002A0198 __osGetFpcCsr
+002A01A8 __osGetSR_sp i
+002A01B8 __osDisableInt
+002A01D8 __osRestoreInt
+002A01F8 osInvalDCache
+002A0290 osInvalICache
+002A02F8 __osProbeTLB i
+002A03C0 __osSetCompare i
+002A03D0 __osSetFpcCsr
+002A03E0 osSetIntMask
+002A0488 __osSetSR_sp i
+002A0498 osUnmapTLBAll
+002A04E0 osWritebackDCache
+002A0548 osWritebackDCacheAll
+0027D8F4 sp_set_watchlo s
+0029129C sp_dump_tlb s
+# SN-style dev cart debugger stub (0xB1FFxxxx I/O). No caller outside the range.
+range 002A3468 002A5C40 s sn_dbg
+004005C4 qsort_sp
+# Controller Pak code in the paged segment (libultra osPfs*). Only the functions
+# that touch SI directly are replaced; the rest is recompiled.
+00410288 __osPfsGetStatus_sp i
+00410360 __osPfsRequestOneChannel_sp i
+004103EC __osPfsGetOneChannelData_sp i
+00410D20 osPfsIsPlug_sp i
+00410E9C __osPfsRequestData_sp i
+00410F38 __osPfsGetInitData_sp i
+# Hand-written asm: starts in the delay slot of the previous function's jr ra.
+0027D9E0 func_0027D9E0 o
+# The jump table of func_00408D24 is followed by other tables, so the sweep reads past its end.
+00408D84 func_00408D84
+00408E00 func_00408E00

@@ -1,0 +1,13 @@
+# RSPRecomp config for the audio microcode (standard aspMain).
+# Text is at vram 0x002BA580 (ROM 0xBB180), size 0xE20. rspboot loads it at IMEM 0x1080,
+# so text_address is 0x04001080. Command table: ROM 0xBC7C0 (aspMain data + 0x10).
+text_offset = 0xBB180
+text_size = 0xE20
+text_address = 0x04001080
+rom_file_path = "South Park (Brazil).z64"
+output_file_path = "rsp.br/aspMain.cpp"
+output_function_name = "aspMain"
+extra_indirect_branch_targets = [
+    0x1118, 0x1470, 0x11DC, 0x1B38, 0x1214, 0x187C, 0x1254, 0x12D0,
+    0x12EC, 0x1328, 0x140C, 0x1294, 0x1E24, 0x138C, 0x170C, 0x144C
+]

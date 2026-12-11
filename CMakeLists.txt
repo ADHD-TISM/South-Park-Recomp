@@ -30,6 +30,20 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
     add_compile_definitions(__PRFCHWINTRIN_H)
 endif()
 
+# Which release this build tree makes: us (build/) or br (build-br/, tools: build.bat br).
+set(SP_REGION "us" CACHE STRING "Game release: us or br")
+if (SP_REGION STREQUAL "br")
+    set(SP_PROGRAM SouthParkBrazilRecompiled)
+    set(SP_FUNCS_DIR ${CMAKE_SOURCE_DIR}/RecompiledFuncs.br)
+    set(SP_RSP_DIR ${CMAKE_SOURCE_DIR}/rsp.br)
+elseif (SP_REGION STREQUAL "us")
+    set(SP_PROGRAM SouthParkRecompiled)
+    set(SP_FUNCS_DIR ${CMAKE_SOURCE_DIR}/RecompiledFuncs)
+    set(SP_RSP_DIR ${CMAKE_SOURCE_DIR}/rsp)
+else()
+    message(FATAL_ERROR "SP_REGION must be us or br")
+endif()
+
 set(RT64_STATIC TRUE)
 set(RT64_SDL_WINDOW_VULKAN TRUE)
 add_compile_definitions(HLSL_CPU)
@@ -40,7 +54,7 @@ target_compile_options(rt64 PRIVATE -Wno-error)
 add_subdirectory(${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime)
 
 # ---- recompiled game code -------------------------------------------------
-file(GLOB RECOMPILED_FUNCS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/RecompiledFuncs/*.c)
+file(GLOB RECOMPILED_FUNCS CONFIGURE_DEPENDS ${SP_FUNCS_DIR}/*.c)
 add_library(RecompiledFuncs STATIC ${RECOMPILED_FUNCS})
 target_include_directories(RecompiledFuncs PRIVATE
     ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/N64Recomp/include
@@ -54,19 +68,22 @@ endif()
 
 # ---- game executable ------------------------------------------------------
 file(GLOB GAME_SOURCES ${CMAKE_SOURCE_DIR}/src/*.cpp ${CMAKE_SOURCE_DIR}/src/*.c)
-add_executable(SouthParkRecompiled ${GAME_SOURCES} ${CMAKE_SOURCE_DIR}/RecompiledFuncs/lookup.cpp)
-if (EXISTS ${CMAKE_SOURCE_DIR}/rsp/aspMain.cpp)
-    target_sources(SouthParkRecompiled PRIVATE ${CMAKE_SOURCE_DIR}/rsp/aspMain.cpp)
+add_executable(${SP_PROGRAM} ${GAME_SOURCES} ${SP_FUNCS_DIR}/lookup.cpp)
+if (EXISTS ${SP_RSP_DIR}/aspMain.cpp)
+    target_sources(${SP_PROGRAM} PRIVATE ${SP_RSP_DIR}/aspMain.cpp)
 endif()
 
 # The RSP vector unit helpers in librecomp use SSSE3 and SSE4.1 intrinsics.
-target_compile_options(SouthParkRecompiled PRIVATE -mssse3 -msse4.1)
+target_compile_options(${SP_PROGRAM} PRIVATE -mssse3 -msse4.1)
+if (SP_REGION STREQUAL "br")
+    target_compile_definitions(${SP_PROGRAM} PRIVATE SP_REGION_BR)
+endif()
 
 set(SDL2_DIR_WIN ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3)
 
-target_include_directories(SouthParkRecompiled PRIVATE
+target_include_directories(${SP_PROGRAM} PRIVATE
     ${CMAKE_SOURCE_DIR}/src
-    ${CMAKE_SOURCE_DIR}/RecompiledFuncs
+    ${SP_FUNCS_DIR}
     ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/N64Recomp/include
     ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/thirdparty/concurrentqueue
     ${CMAKE_SOURCE_DIR}/lib/rt64/src
@@ -79,21 +96,21 @@ target_include_directories(SouthParkRecompiled PRIVATE
     ${CMAKE_BINARY_DIR}/rt64/src
     ${SDL2_DIR_WIN}/include)
 
-target_link_directories(SouthParkRecompiled PRIVATE ${SDL2_DIR_WIN}/lib/x64)
+target_link_directories(${SP_PROGRAM} PRIVATE ${SDL2_DIR_WIN}/lib/x64)
 # mincore.lib: VirtualAlloc2, MapViewOfFile3, UnmapViewOfFile2 (TLB views of RDRAM).
-target_link_libraries(SouthParkRecompiled PRIVATE RecompiledFuncs librecomp ultramodern rt64 SDL2 SDL2main Winmm.lib mincore.lib DbgHelp.lib)
+target_link_libraries(${SP_PROGRAM} PRIVATE RecompiledFuncs librecomp ultramodern rt64 SDL2 SDL2main Winmm.lib mincore.lib DbgHelp.lib)
 
 if (WIN32)
-    add_custom_command(TARGET SouthParkRecompiled POST_BUILD
+    add_custom_command(TARGET ${SP_PROGRAM} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SDL2_DIR_WIN}/lib/x64/SDL2.dll"
             "${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxil.dll"
             "${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxcompiler.dll"
-            $<TARGET_FILE_DIR:SouthParkRecompiled>)
+            $<TARGET_FILE_DIR:${SP_PROGRAM}>)
 endif()
 
 # No console window. main() stays the entry point (SDL_MAIN_HANDLED). Output still reaches
 # a redirect or pipe; without one the game writes <data>/logs/southpark.log.
 if (WIN32)
-    target_link_options(SouthParkRecompiled PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /PDBALTPATH:SouthParkRecompiled.pdb)
+    target_link_options(${SP_PROGRAM} PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup /PDBALTPATH:${SP_PROGRAM}.pdb)
 endif()

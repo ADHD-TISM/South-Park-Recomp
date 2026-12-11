@@ -7,6 +7,7 @@ import sys
 import zipfile
 
 NAME = 'SouthParkRecompiled'
+NAME_BR = 'SouthParkBrazilRecompiled'    # the program for the Brazilian ROM
 
 
 def fail(text):
@@ -33,12 +34,15 @@ def main():
     json.load(open('recomplauncher.json', encoding='utf-8'))    # must parse
 
     exe = 'build/%s.exe' % NAME
-    if not os.path.exists(exe):
-        fail(exe + ' is missing: build first')
+    exe_br = 'build-br/%s.exe' % NAME_BR
+    for program in (exe, exe_br):
+        if not os.path.exists(program):
+            fail(program + ' is missing: build first')
     sources = [os.path.join('src', n) for n in os.listdir('src')] + [os.path.join('patches', n) for n in os.listdir('patches')]
     newest = max(os.path.getmtime(f) for f in sources)
-    if os.path.getmtime(exe) < newest:
-        fail('the program is older than src/ or patches/: build first')
+    for program in (exe, exe_br):
+        if os.path.getmtime(program) < newest:
+            fail(program + ' is older than src/ or patches/: build first')
     # Each patch file must match the library it records, so the program holds what is shipped.
     import subprocess
     for lib in ('N64Recomp', 'N64ModernRuntime', 'rt64'):
@@ -46,13 +50,14 @@ def main():
         saved = open('patches/%s.patch' % lib, 'rb').read().replace(b'\r\n', b'\n')
         if diff != saved:
             fail('patches/%s.patch does not match lib/%s: save the patch first' % (lib, lib))
-    data = open(exe, 'rb').read()
+    data = open(exe, 'rb').read() + open(exe_br, 'rb').read()
     home = os.path.expanduser('~').replace('\\', '/').encode()
     if home in data or home.replace(b'/', b'\\') in data:
         fail('the program holds the path of this PC user folder')
 
     files = [
         (exe, NAME + '.exe'),
+        (exe_br, NAME_BR + '.exe'),
         ('build/SDL2.dll', 'SDL2.dll'),
         ('build/dxcompiler.dll', 'dxcompiler.dll'),
         ('build/dxil.dll', 'dxil.dll'),
@@ -77,7 +82,8 @@ def main():
 
     # Own source only: no ROM, no generated game code, no libraries (their commits are in NOTES.md).
     source_files = ['CMakeLists.txt', 'build.bat', 'regen.sh', 'run.sh', 'NOTES.md', 'README.md', '.gitignore',
-                    'names.txt', 'southpark.us.toml.in', 'aspMain.us.toml', 'recomplauncher.json',
+                    'names.txt', 'southpark.us.toml.in', 'aspMain.us.toml', 'names.br.txt', 'southpark.br.toml.in',
+                    'aspMain.br.toml', 'recomplauncher.json',
                     'release/README.txt']
     for folder in ('src', 'tools', 'patches', 'art', 'licenses'):
         for base, dirs, names in os.walk(folder):
