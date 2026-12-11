@@ -45,7 +45,7 @@
 
 #include "recomp_overlays.inl"   // RecompiledFuncs/ or RecompiledFuncs.br/, see CMakeLists.txt
 
-static const std::string version_string = "0.2.2";
+static const std::string version_string = "0.3.0";
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 // Holds back the game's retrace message (events.cpp in ultramodern).
@@ -2091,7 +2091,6 @@ namespace {
         return out;
     }
 
-#ifndef SP_REGION_BR
     // The game code of a ROM file, or of the first South Park ROM in a zip. Empty: not known.
     std::string rom_file_code(const std::filesystem::path& path) {
         std::string code;
@@ -2099,7 +2098,7 @@ namespace {
             std::string error; // reported later, when the ROM is loaded
             read_rom_from_zip(path, error, [&](const std::vector<char>& rom) {
                 code = rom_game_code(rom.data(), rom.size());
-                return code == "NDTB" || code == sp::rom_code;
+                return code == sp::rom_code || code == sp::other_rom_code;
             });
         }
         else {
@@ -2111,67 +2110,6 @@ namespace {
         }
         return code;
     }
-
-    // RecompLauncher starts this program for either ROM. The Brazilian game's code differs, so it
-    // has a program of its own beside this one: run it with the same arguments, wait, and return
-    // its exit code. False = it could not be started, with the reason in `error`. It starts inside
-    // a job that ends it when this process ends for any reason.
-    bool run_brazilian_program(const std::filesystem::path& exe_dir, int& code, std::string& error) {
-        const std::filesystem::path program = exe_dir / L"SouthParkBrazilRecompiled.exe";
-        auto fail = [&](const char* step) {
-            error = std::string("The Brazilian game was chosen. SouthParkBrazilRecompiled.exe, which plays it and must be beside this program, could not be started (")
-                + step + ", Windows error " + std::to_string(GetLastError()) + ").";
-            return false;
-        };
-        HANDLE job = CreateJobObjectW(nullptr, nullptr); // not closed on success: it must last as long as this process
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if (job == nullptr || !SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits))) {
-            return fail("job");
-        }
-        // The current standard handles (a redirected log), as inheritable copies; nothing else is inherited.
-        STARTUPINFOEXW startup{};
-        startup.StartupInfo.cb = sizeof(startup);
-        HANDLE inherited[3];
-        DWORD inherited_count = 0;
-        auto copy_handle = [&](DWORD which) {
-            HANDLE from = GetStdHandle(which), copy = nullptr;
-            if (from == nullptr || from == INVALID_HANDLE_VALUE
-                || !DuplicateHandle(GetCurrentProcess(), from, GetCurrentProcess(), &copy, 0, TRUE, DUPLICATE_SAME_ACCESS)) {
-                return (HANDLE)nullptr;
-            }
-            inherited[inherited_count++] = copy;
-            return copy;
-        };
-        startup.StartupInfo.hStdInput = copy_handle(STD_INPUT_HANDLE);
-        startup.StartupInfo.hStdOutput = copy_handle(STD_OUTPUT_HANDLE);
-        startup.StartupInfo.hStdError = copy_handle(STD_ERROR_HANDLE);
-        if (inherited_count > 0) {
-            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        }
-        SIZE_T size = 0;
-        InitializeProcThreadAttributeList(nullptr, 2, 0, &size);
-        std::vector<char> storage(size);
-        startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-        if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 2, 0, &size)
-            || !UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof(job), nullptr, nullptr)
-            || (inherited_count > 0 && !UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, inherited_count * sizeof(HANDLE), nullptr, nullptr))) {
-            return fail("attributes");
-        }
-        std::wstring command = GetCommandLineW(); // the program name in it is not used by the other program
-        PROCESS_INFORMATION process{};
-        if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, inherited_count > 0, EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &startup.StartupInfo, &process)) {
-            return fail("start");
-        }
-        AllowSetForegroundWindow(process.dwProcessId); // best effort: its window should come to the front
-        DWORD result = EXIT_FAILURE;
-        if (WaitForSingleObject(process.hProcess, INFINITE) != WAIT_OBJECT_0 || !GetExitCodeProcess(process.hProcess, &result)) {
-            result = EXIT_FAILURE;
-        }
-        code = (int)result;
-        return true;
-    }
-#endif
 
     std::filesystem::path find_rom(const std::filesystem::path& exe_dir) {
         const char* name = sp::rom_file_name;
@@ -2447,9 +2385,9 @@ namespace {
                 return wrong_input(std::string("That is ") + sp::rom_title + ", but the file is damaged or modified.");
             }
             if (std::memcmp(rom.data() + 0x20, "South Park", 10) == 0) {
-                return wrong_input("That is South Park, but not a release this plays: USA (game code NDTE) or Brazil (NDTB).");
+                return wrong_input(std::string("That is South Park, but not the release this needs: ") + sp::rom_title + ", game code " + sp::rom_code + ".");
             }
-            return wrong_input("That is not South Park. This needs the USA release (game code NDTE) or the Brazilian one (NDTB).");
+            return wrong_input(std::string("That is not South Park. This needs ") + sp::rom_title + ", game code " + sp::rom_code + ".");
         }
 
         progress(0.6, "Keeping a copy");
@@ -2556,44 +2494,18 @@ int main(int argc, char** argv) {
             exit_error("Could not create the data folder: " + path_text(data_dir));
         }
     }
-#ifndef SP_REGION_BR
-    // Which game: the ROM says it. Without one (Play from RecompLauncher, or its setup step run
-    // again) the last setup does, and so it does for a setup step whose ROM cannot be identified.
-    // Started by hand with no ROM, this program plays its own game, whatever was set up last.
-    {
-        const std::string code = rom_path.empty() ? std::string() : rom_file_code(rom_path);
-        Game wanted = code == "NDTB" ? Game::Brazil : Game::Usa;
-        const bool play = !prepare_mode && rom_path.empty() && std::getenv("RECOMPLAUNCHER") != nullptr;
-        if (code != "NDTB" && code != sp::rom_code && (prepare_mode || play)) {
-            wanted = marker_game(data_dir / "setup.done");
-            if (wanted == Game::None || wanted == Game::Damaged) {
-                wanted = marker_game(data_dir / "setup.last");
-            }
-            if (wanted == Game::Unreadable) {
-                exit_error("Could not read the setup files in " + path_text(data_dir) + ". Is another program using them? Try again.",
-                    prepare_mode ? EXIT_FAILURE : exit_code_rom_busy);
-            }
-            std::error_code ec;
-            if ((wanted == Game::None || wanted == Game::Damaged) && prepare_mode && !std::filesystem::exists(kept_copy_path(data_dir), ec)
-                && std::filesystem::exists(data_dir / "southpark.n64.br.1.0.z64", ec)) {
-                wanted = Game::Brazil; // no record left, and only the Brazilian game's copy is there
-            }
+    // The other release's ROM: that game has a download of its own (its own program and, in
+    // RecompLauncher, its own entry). Said plainly instead of "wrong ROM".
+    if (!rom_path.empty() && rom_file_code(rom_path) == sp::other_rom_code) {
+        const std::string reason = std::string("That is the ROM of ") + sp::other_rom_title + ". It plays in "
+            + sp::other_download + ", a separate download. This program plays " + sp::rom_title + ".";
+        if (prepare_mode) {
+            printf("wrong-input game %s\n", reason.c_str());
+            fflush(stdout);
+            _exit(exit_code_rom);
         }
-        if (wanted == Game::Brazil) {
-            int code = EXIT_FAILURE;
-            std::string error;
-            if (!run_brazilian_program(exe_dir, code, error)) {
-                exit_error(error);
-            }
-            if (prepare_mode) {
-                fflush(stdout);
-                fflush(stderr);
-                _exit(code); // the other program's reason stays the last line printed
-            }
-            return code;
-        }
+        exit_error(reason, exit_code_rom);
     }
-#endif
     // The setup step uses only the ROM it is given: none means "check the stored copy".
     if (rom_path.empty() && !prepare_mode) {
         rom_path = find_rom(exe_dir);

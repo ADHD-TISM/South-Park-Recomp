@@ -2,7 +2,9 @@
 
 <a href="https://recomplauncher.com/game/south-park-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-Static recompilation of South Park (Nintendo 64, USA, game code NDTE, and Brazil, NDTB) for Windows 10 or later, 64-bit.
+Static recompilation of South Park (Nintendo 64, USA, game code NDTE) for Windows 10 or later, 64-bit. The Brazilian
+release (Portuguese text, game code NDTB) is built from the same source and has its own download:
+[South Park: Recompiled (Brazil)](https://github.com/ADHD-TISM/South-Park-Recomp-Brazil).
 
 The game's MIPS code is translated to C ahead of time with [N64Recomp](https://github.com/N64Recomp/N64Recomp) and
 linked against [N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime) and the
@@ -20,8 +22,8 @@ saving to and loading from the Controller Pak. Not yet checked: a full play-thro
 
 1. You need your own ROM. USA release: South Park (USA), game code NDTE, as a `.z64`, `.n64` or `.v64` file
    (as a `.z64`: SHA-1 `42D7350D1F9040C5546F481C4D650B99A23AADBC`). A `.zip` that holds one of these files works too.
-   The Brazilian release (Portuguese text, game code NDTB, SHA-1 `26623418F8C6F271BA36B68EAECB18DB19563B2B`) works
-   too: it has its own program, `SouthParkBrazilRecompiled.exe`, and its own save file.
+   For the Brazilian release (game code NDTB, SHA-1 `26623418F8C6F271BA36B68EAECB18DB19563B2B`), use the
+   [Brazilian download](https://github.com/ADHD-TISM/South-Park-Recomp-Brazil/releases) instead.
 2. In RecompLauncher: add the game, pick your ROM on its setup screen, and press Play. Settings show on the game's page.
 3. Without RecompLauncher: unzip a release, put the ROM beside `SouthParkRecompiled.exe` as `South Park (USA).z64`
    (or pass `--rom <path>`), and start the program.
@@ -50,7 +52,7 @@ test command.
    the audio microcode (`rsp/aspMain.cpp`).
 4. `build.bat SouthParkRecompiled` builds the game (clang in cl mode, MSVC Build Tools, Ninja).
    For the Brazilian program: put `South Park (Brazil).z64` in the project folder, run `./regen.sh br`, then
-   `build.bat br SouthParkBrazilRecompiled`. The release zip holds both programs.
+   `build.bat br SouthParkBrazilRecompiled`. `tools/release.sh` packs one zip per program.
 5. `tools/release.sh` packs the release zips into `dist/`; `tools/pkgtest.ps1` tests a zip.
 
 ## Licence

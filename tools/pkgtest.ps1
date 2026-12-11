@@ -1,14 +1,16 @@
 # Test a release zip the way a player and RecompLauncher start it.
 # Usage: pwsh -File tools/pkgtest.ps1 -Zip dist\SouthParkRecompiled-v0.1.0-Windows-x64.zip -Rom "South Park (USA).z64" -Work <scratch folder>
+# The Brazilian zip: add -Program SouthParkBrazilRecompiled -RomName "South Park (Brazil).z64".
 # Unpacks to dist\pkgtest. ROM copies in other byte orders go to -Work and are deleted at the end.
-param([string]$Zip, [string]$Rom, [string]$Work)
+param([string]$Zip, [string]$Rom, [string]$Work, [string]$Program = 'SouthParkRecompiled', [string]$RomName = 'South Park (USA).z64')
+$pakName = if ($Program -eq 'SouthParkBrazilRecompiled') { 'controllerpak-br.mpk' } else { 'controllerpak.mpk' }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $Zip = (Resolve-Path $Zip).Path; $Rom = (Resolve-Path $Rom).Path
 $test = Join-Path $root 'dist\pkgtest'
 if (Test-Path $test) { Remove-Item -Recurse -Force $test }
 Expand-Archive -Path $Zip -DestinationPath $test
-$exe = Join-Path $test 'SouthParkRecompiled.exe'
+$exe = Join-Path $test "$Program.exe"
 New-Item -ItemType Directory -Force $Work | Out-Null
 $fails = 0
 function Report([string]$name, [bool]$ok, [string]$detail) {
@@ -36,6 +38,7 @@ function Problems([string]$log) {
 }
 function Arg([string]$path) { return '"' + $path + '"' }
 
+$env:SP_EXE = $Program  # tools/shot.ps1 finds the window by program name
 $env:SP_VOLUME = '50'; $env:SP_NOPAD = '1'; $env:SP_NOACTIVATE = '1'; $env:SP_WINDOW = '2760,40,640,480'
 
 # --- A: as RecompLauncher starts it, to the main menu --------------------------------------
@@ -64,7 +67,7 @@ $log = Join-Path $data 'logs\southpark.log'
 Report 'A launcher start, runs 66 s' $alive "$shotOut"
 Report 'A window close exit code' ($code -eq 0) "code $code"
 Report 'A log file' ((Problems $log) -eq 0) "problem lines $(Problems $log), $log"
-Report 'A pak file made' (Test-Path (Join-Path $data 'controllerpak.mpk')) ''
+Report 'A pak file made' (Test-Path (Join-Path $data $pakName)) ''
 Report 'A settings file untouched' ((Get-Content $cfg -Raw) -eq $cfgBefore) ''
 Report 'A nothing written beside the program' (-not (Test-Path (Join-Path $test 'userdata'))) ''
 $env:SP_PAD_SCRIPT = $null
@@ -89,7 +92,7 @@ foreach ($kind in 'v64', 'n64') {
     $copy = New-Object byte[] $bytes.Length
     if ($kind -eq 'v64') { for ($i = 0; $i -lt $bytes.Length; $i += 2) { $copy[$i] = $bytes[$i + 1]; $copy[$i + 1] = $bytes[$i] } }
     else { for ($i = 0; $i -lt $bytes.Length; $i += 4) { $copy[$i] = $bytes[$i + 3]; $copy[$i + 1] = $bytes[$i + 2]; $copy[$i + 2] = $bytes[$i + 1]; $copy[$i + 3] = $bytes[$i] } }
-    $swapped = Join-Path $Work "South Park (USA).$kind"
+    $swapped = Join-Path $Work "rom.$kind"
     [IO.File]::WriteAllBytes($swapped, $copy)
     $dataC = Join-Path $test "data_$kind"
     $p = Start-Game @('--data', (Arg $dataC), '--rom', (Arg $swapped))
@@ -105,7 +108,7 @@ Remove-Item $bad
 
 # --- D: plain start, no arguments, no launcher -------------------------------------------------
 $env:RECOMPLAUNCHER = $null; $env:RECOMPLAUNCHER_MODE = $null; $env:RECOMPLAUNCHER_DATA = $null
-$beside = Join-Path $test 'South Park (USA).z64'
+$beside = Join-Path $test $RomName
 Copy-Item $Rom $beside
 $p = Start-Game @()
 Start-Sleep -Seconds 20

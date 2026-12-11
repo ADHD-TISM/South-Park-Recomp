@@ -795,7 +795,7 @@ Scripted path to level 1 (times in ms from start, 640x480 corner window):
 
 Title at about 56 s, main menu 62 s, Select Kid 92 s, in level by 122 s.
 
-## Brazilian ROM (branch `brazil-port`, 2026-12-11)
+## Brazilian ROM (2026-12-11)
 
 ROM: `South Park (Brazil).z64`, ID `NDTB`, SHA-1 `26623418F8C6F271BA36B68EAECB18DB19563B2B`,
 XXH3-64 `0x9BEF8AC4D8B4B0DB` (No-Intro CRC32 235caec6 for .z64, 40ac4211 for .v64). Portuguese text.
@@ -812,27 +812,26 @@ XXH3-64 `0x9BEF8AC4D8B4B0DB` (No-Intro CRC32 235caec6 for .z64, 40ac4211 for .v6
   whose Brazilian words are not valid instructions (mksyms.py now accepts any word in a stub range);
   the table of func_00408D24 runs on into other tables (two forced starts in `names.br.txt`).
 - Saves: `controllerpak-br.mpk`, settings.cfg shared with the USA game. The note carries game code NDTB.
-- Hand-off: the USA program, given `--rom` with a Brazilian ROM, runs `SouthParkBrazilRecompiled.exe` beside
-  it with the same command line, in a job that ends it with the first program, and returns its
-  exit code. So one RecompLauncher entry takes both ROMs (`recomplauncher.json`: ids NDTE, NDTB). The
-  release zip must hold both programs (`tools/release.py` does).
-- RecompLauncher setup step with two games (2026-12-11, merged from `main`): Play passes no ROM, so
-  `setup.done` names the game that was set up ("game southpark.n64.br.1.0"; v0.2.2 wrote none = USA) and the
-  USA program hands Play on to the Brazilian one when it says so. `--prepare` goes by the ROM's game code; a
-  ROM that cannot be identified, or none, goes by the marker, else by the only copy there. A setup of one game
-  that fails leaves the other game's marker alone, and a start only removes its own game's marker.
-  A marker that is no longer true is renamed `setup.last`, so a later setup without a ROM still knows the
-  game. Play goes by the marker only under RecompLauncher (started by hand, the USA program plays the USA game).
-  Codex, 2 rounds. Declined: `SouthParkBrazilRecompiled.exe --prepare` by hand with a USA ROM.
-  `prepare.done` in `recomplauncher.json` is now `setup.done` alone (the two copies have different names and
-  the launcher wants every file listed), so a kept copy that goes missing is noticed at the next Play
-  (exit 3, marker removed), not before it. A zip with several ROMs: the one this program plays is found.
+- Two downloads (2026-12-11): players download only the release they play. Each zip holds only its own
+  program: `SouthParkRecompiled-v<v>-Windows-x64.zip` (this repository's releases) and
+  `SouthParkBrazilRecompiled-v<v>-Windows-x64.zip` (releases of ADHD-TISM/South-Park-Recomp-Brazil, which holds
+  no code: its README points here, and each release carries this repository's source zip). One version number
+  for both, packed from one commit by `tools/release.sh`. Manifests: `recomplauncher.json` (USA) and
+  `recomplauncher.br.json` (packed as recomplauncher.json); READMEs `release/README.txt`, `release/README.br.txt`.
+  RecompLauncher allows one Windows zip per release, so the two downloads need two repositories (two catalog
+  entries). Each program refuses the other release's ROM (exit 3; in the setup step `wrong-input`) and names
+  the other download: `sp::other_rom_code`, `other_download` in `sp_game.h`. An earlier design with one entry,
+  where the USA program handed a Brazilian ROM on to the other program and `setup.done` named the game, was
+  dropped for this. The setup step is otherwise main's; `setup.done` still names its game and an untrue one
+  becomes `setup.last` (harmless with one game per data folder).
 - Tests: `SP_REGION=br tools/<script>.sh` runs the Brazilian program (`tools/region.sh`: playshots,
-  chain, savetest, tour, soak). `pwsh -File tools/handofftest.ps1 -Work <scratch>`.
+  chain, savetest, tour, soak). `pwsh -File tools/regiontest.ps1 -Work <scratch>`: each program and its setup
+  step refuse the other ROM (10 checks). `tools/pkgtest.ps1 -Program SouthParkBrazilRecompiled -RomName
+  "South Park (Brazil).z64"` tests the Brazilian zip.
 - Results (2026-12-11, scripted, 0 problem lines each): boot, menus, level 1 (`shots/brsheet.png`); save and load of a
   note (`shots/savesheet.png`); 40-stage level chain, 40 level ends, credits reached (`shots/brchain.png`); 34-stage
   chain in widescreen with Match display, 34 level ends; the settings menu in widescreen play
-  (`shots/bwsheet.png`), a changed volume saved to settings.cfg; hand-off test 8 of 8 (with the setup step: all of `tools/handofftest.ps1`). Levels were ended by force, not played.
+  (`shots/bwsheet.png`), a changed volume saved to settings.cfg; hand-off test 8 of 8 (the hand-off was dropped later: see "Two downloads"). Levels were ended by force, not played.
   USA: `symbols.toml` unchanged, a 4-stage chain with 4 level ends, `tools/pkgtest.ps1` 13 of 13 on a zip with
   both programs.
 - Codex, 2 rounds: all addresses confirmed by its own disassembly; hand-off points fixed. Declined: a zip with
@@ -840,7 +839,6 @@ XXH3-64 `0x9BEF8AC4D8B4B0DB` (No-Intro CRC32 235caec6 for .z64, 40ac4211 for .v6
 - The ROM's own text faults, not the port's: after a save it says "nota gravada deletada" (the line
   "successfully." was translated as "deletada." (deleted) and is shared); accented letters are smaller than their neighbours;
   the credits and "(EMPTY)" stay English.
-- Owed before a release: a new version number (the two-program zip must not reuse 0.2.2).
 - Not checked: a play-through by hand, a real gamepad, RecompLauncher itself, sound by ear.
 
 ## Commands

@@ -1,8 +1,8 @@
 South Park: Recompiled
 ======================
 
-A static recompilation of South Park (Nintendo 64, USA and Brazil) for Windows 10 or later,
-64-bit. No game data is included. You need your own ROM of the USA or the Brazilian release.
+A static recompilation of South Park (Nintendo 64, USA) for Windows 10 or later, 64-bit.
+No game data is included. You need your own ROM of the USA release.
 
 How to play
 -----------
@@ -12,11 +12,6 @@ How to play
    A .z64, .n64 or .v64 file works, also inside a .zip.
    The ROM must be South Park (USA), game code NDTE,
    SHA-1 42D7350D1F9040C5546F481C4D650B99A23AADBC (as a .z64).
-   Brazilian game (Portuguese text): name the ROM "South Park (Brazil).z64" and start
-   SouthParkBrazilRecompiled.exe instead. It must be South Park (Brazil), game code NDTB,
-   SHA-1 26623418F8C6F271BA36B68EAECB18DB19563B2B. SouthParkRecompiled.exe --rom with that
-   ROM starts it too, as RecompLauncher does. Both games share settings.cfg; each has its own
-   save file.
 3. Start SouthParkRecompiled.exe. After the first start the game keeps its own checked
    copy of the ROM in the data folder.
 
@@ -67,8 +62,7 @@ swaps C up and C down, and the mouse's up and down press them.
 Saving
 ------
 The game saves to a Controller Pak after a finished level. The pak is the file
-controllerpak.mpk in the data folder (a standard 32 KB pak image). The Brazilian game
-uses controllerpak-br.mpk.
+controllerpak.mpk in the data folder (a standard 32 KB pak image).
 In the "save new note?" box the cursor starts on NO: press up, then A.
 
 Settings
