@@ -422,8 +422,8 @@ Iguana / Acclaim, Turok 2 engine.
   look, Match display intro fix. `version_string` 0.2.0; zips from `tools/release.sh` (hashes in the
   release notes, `dist/notes_v0.2.0.md`), `tools/pkgtest.ps1` 13 of 13. Not VirusTotal-scanned at
   release time.
-- v0.2.1 (2026-12-08, packed, not yet published): the 11 fixes from the v0.2.0 Codex review (below).
-  `version_string` 0.2.1; READMEs: exit code 4 added, zipped ROMs work. Zips from `tools/release.sh`
+- v0.2.1 (packed 2026-12-10): the 11 fixes from the v0.2.0 Codex review and the lost graphics
+  device fix (issue 1), both below. `version_string` 0.2.1; READMEs: exit codes 4 and 6 added, zipped ROMs work. Zips from `tools/release.sh`
   (hashes in `dist/notes_v0.2.1.md`), `tools/pkgtest.ps1` 13 of 13.
 - Not verified: gamepad rebinding on a pad, sound during the pause,
   frame pacing by eye, a full play-through by hand.
@@ -726,7 +726,7 @@ Iguana / Acclaim, Turok 2 engine.
   in `src/sp_crash.cpp`). The report's stack (decoded from the v0.1.1 exe) is RT64's "RT64 Buffer"
   thread copying into a mapped upload buffer that is null: D3D12 `Map` failed, which RT64 never
   checked. That fits a lost device (driver reset, hang or crash); why it was lost is not in the
-  report. Not v0.1.1 only: v0.2.1 has it too. Now RT64 calls `renderDeviceLostHandler` when a call
+  report. Not v0.1.1 only: v0.2.0 has it too; fixed in v0.2.1. Now RT64 calls `renderDeviceLostHandler` when a call
   fails and the device is gone (present, resize, signal, textures, pipelines; on Vulkan VK_ERROR_DEVICE_LOST),
   and on any failed buffer map or buffer allocation. Fence and frame-latency waits check for it too. The game logs `[gpu] graphics device lost:`
   with the call, its code and the removal reason, shows a message (not under RecompLauncher) and
