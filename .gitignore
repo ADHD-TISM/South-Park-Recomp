@@ -4,6 +4,7 @@
 *.v64
 *.mpk
 RecompiledFuncs/
+RecompiledFuncs.new/
 rsp/
 symbols.toml
 functions.txt

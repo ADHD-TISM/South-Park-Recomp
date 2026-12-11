@@ -40,7 +40,7 @@ target_compile_options(rt64 PRIVATE -Wno-error)
 add_subdirectory(${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime)
 
 # ---- recompiled game code -------------------------------------------------
-file(GLOB RECOMPILED_FUNCS ${CMAKE_SOURCE_DIR}/RecompiledFuncs/*.c)
+file(GLOB RECOMPILED_FUNCS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/RecompiledFuncs/*.c)
 add_library(RecompiledFuncs STATIC ${RECOMPILED_FUNCS})
 target_include_directories(RecompiledFuncs PRIVATE
     ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/N64Recomp/include

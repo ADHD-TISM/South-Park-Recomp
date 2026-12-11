@@ -3,11 +3,11 @@
 
 [input]
 entrypoint = 0x00200400
-output_func_path = "RecompiledFuncs"
+output_func_path = "RecompiledFuncs.new"   # tools/reshard.py makes RecompiledFuncs/ from it
 symbols_file_path = "symbols.toml"
 rom_file_path = "South Park (USA).z64"
 # sp_natives.h declares the ignored functions that game code still calls.
-# It is generated into RecompiledFuncs/ by tools/mksyms.py.
+# It is generated into RecompiledFuncs.new/ by tools/mksyms.py.
 recomp_include = "#include \"recomp.h\"\n#include \"sp_natives.h\"\n#include \"sp_hooks.h\""
 
 [patches]
