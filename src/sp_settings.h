@@ -15,6 +15,7 @@ namespace sp {
         int volume = 100;                  // 0..100
         bool fullscreen = false;
         int msaa = 2;                      // 0, 2, 4, 8
+        bool fxaa = false;                 // FXAA in the present pass (not with filter = fsr)
         std::string resolution = "auto";   // auto (match window), 1x, 2x, 4x, 8x
         std::string filter = "sharp";      // sharp (sharp bilinear), bilinear, nearest, fsr (FSR 1): scaling to the window
         std::string aspect = "original";   // original (4:3), expand (fill the window)

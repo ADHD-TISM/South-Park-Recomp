@@ -1,12 +1,14 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index fc06930..54b02fa 100644
+index fc06930..67f84e7 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -545,6 +545,7 @@ build_pixel_shader(  rt64 "src/shaders/TextureResolvePS.hlsl" "src/shaders/Textu
+@@ -545,6 +545,9 @@ build_pixel_shader(  rt64 "src/shaders/TextureResolvePS.hlsl" "src/shaders/Textu
  build_pixel_shader(  rt64 "src/shaders/TextureResolvePS.hlsl" "src/shaders/TextureResolveSamples8XPS.hlsl" "-D SAMPLES_8X")
  build_pixel_shader(  rt64 "src/shaders/VideoInterfacePS.hlsl" "src/shaders/VideoInterfacePSRegular.hlsl")
  build_pixel_shader(  rt64 "src/shaders/VideoInterfacePS.hlsl" "src/shaders/VideoInterfacePSPixel.hlsl" "-D PIXEL_ANTIALIASING")
 +build_pixel_shader(  rt64 "src/shaders/VideoInterfacePS.hlsl" "src/shaders/VideoInterfacePSFsr.hlsl" "-D FSR_EASU")
++build_pixel_shader(  rt64 "src/shaders/VideoInterfacePS.hlsl" "src/shaders/VideoInterfacePSRegularFxaa.hlsl" "-D FXAA")
++build_pixel_shader(  rt64 "src/shaders/VideoInterfacePS.hlsl" "src/shaders/VideoInterfacePSPixelFxaa.hlsl" "-D PIXEL_ANTIALIASING" "-D FXAA")
  build_vertex_shader( rt64 "src/shaders/FullScreenVS.hlsl")
  build_vertex_shader( rt64 "src/shaders/Im3DVS.hlsl")
  build_pixel_shader(  rt64 "src/shaders/ComposePS.hlsl")
@@ -136,8 +138,36 @@ index 5c48a6c..b881b08 100644
      hlslpp::float4x4 matrixTranslation(const hlslpp::float3 &t);
      hlslpp::float3x3 matrixRotationX(float rad);
      hlslpp::float3x3 matrixRotationY(float rad);
+diff --git a/src/common/rt64_user_configuration.cpp b/src/common/rt64_user_configuration.cpp
+index cc35442..5f42957 100644
+--- a/src/common/rt64_user_configuration.cpp
++++ b/src/common/rt64_user_configuration.cpp
+@@ -17,6 +17,7 @@ namespace RT64 {
+         j["resolutionMultiplier"] = cfg.resolutionMultiplier;
+         j["downsampleMultiplier"] = cfg.downsampleMultiplier;
+         j["filtering"] = cfg.filtering;
++        j["fxaa"] = cfg.fxaa;
+         j["aspectRatio"] = cfg.aspectRatio;
+         j["aspectTarget"] = cfg.aspectTarget;
+         j["extAspectRatio"] = cfg.extAspectRatio;
+@@ -40,6 +41,7 @@ namespace RT64 {
+         cfg.resolutionMultiplier = j.value("resolutionMultiplier", defaultCfg.resolutionMultiplier);
+         cfg.downsampleMultiplier = j.value("downsampleMultiplier", defaultCfg.downsampleMultiplier);
+         cfg.filtering = j.value("filtering", defaultCfg.filtering);
++        cfg.fxaa = j.value("fxaa", defaultCfg.fxaa);
+         cfg.aspectRatio = j.value("aspectRatio", defaultCfg.aspectRatio);
+         cfg.aspectTarget = j.value("aspectTarget", defaultCfg.aspectTarget);
+         cfg.extAspectRatio = j.value("extAspectRatio", defaultCfg.extAspectRatio);
+@@ -71,6 +73,7 @@ namespace RT64 {
+         resolutionMultiplier = 2.0f;
+         downsampleMultiplier = 1;
+         filtering = Filtering::AntiAliasedPixelScaling;
++        fxaa = false;
+         aspectRatio = AspectRatio::Original;
+         aspectTarget = 16.0f / 9.0f;
+         extAspectRatio = AspectRatio::Original;
 diff --git a/src/common/rt64_user_configuration.h b/src/common/rt64_user_configuration.h
-index 4857f22..2795aad 100644
+index 4857f22..24f2154 100644
 --- a/src/common/rt64_user_configuration.h
 +++ b/src/common/rt64_user_configuration.h
 @@ -45,6 +45,7 @@ namespace RT64 {
@@ -148,7 +178,15 @@ index 4857f22..2795aad 100644
              OptionCount
          };
  
-@@ -143,7 +144,8 @@ namespace RT64 {
+@@ -90,6 +91,7 @@ namespace RT64 {
+         double resolutionMultiplier;
+         int downsampleMultiplier;
+         Filtering filtering;
++        bool fxaa; // South Park port: FXAA in the present pass (not with FsrEasu)
+         AspectRatio aspectRatio;
+         double aspectTarget;
+         AspectRatio extAspectRatio;
+@@ -143,7 +145,8 @@ namespace RT64 {
      NLOHMANN_JSON_SERIALIZE_ENUM(UserConfiguration::Filtering, {
          { UserConfiguration::Filtering::Nearest, "Nearest" },
          { UserConfiguration::Filtering::Linear, "Linear" },
@@ -389,7 +427,7 @@ index 7006549..f9900f0 100644
      const GBIInstance   F3DEX2_NON_FIFO_2_07      = { "F3DEX2.NoN.fifo 2.07",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
      const GBIInstance   F3DEX2_NON_FIFO_2_08      = { "F3DEX2.NoN.fifo 2.08",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } };
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
-index 8579695..12a8952 100644
+index 8579695..9cbeeaf 100644
 --- a/src/hle/rt64_present_queue.cpp
 +++ b/src/hle/rt64_present_queue.cpp
 @@ -26,6 +26,11 @@ namespace RT64 {
@@ -444,7 +482,23 @@ index 8579695..12a8952 100644
      void PresentQueue::waitForPresentId(uint64_t waitId) {
          std::unique_lock<std::mutex> presentLock(presentIdMutex);
          presentIdCondition.wait(presentLock, [&]() {
-@@ -255,7 +286,7 @@ namespace RT64 {
+@@ -100,6 +131,7 @@ namespace RT64 {
+         EnhancementConfiguration::Presentation::Mode presentationMode;
+         UserConfiguration::RefreshRate refreshRate;
+         UserConfiguration::Filtering filtering;
++        bool fxaa;
+         uint32_t viOriginalRate;
+         uint32_t targetRate;
+         {
+@@ -108,6 +140,7 @@ namespace RT64 {
+             presentationMode = ext.sharedResources->enhancementConfig.presentation.mode;
+             refreshRate = ext.sharedResources->userConfig.refreshRate;
+             filtering = ext.sharedResources->userConfig.filtering;
++            fxaa = ext.sharedResources->userConfig.fxaa;
+             viOriginalRate = ext.sharedResources->viOriginalRate;
+             targetRate = ext.sharedResources->targetRate;
+         }
+@@ -255,7 +288,7 @@ namespace RT64 {
          }
  
          // Create the framebuffers if necessary.
@@ -453,7 +507,15 @@ index 8579695..12a8952 100644
              uint32_t textureCount = ext.swapChain->getTextureCount();
              swapChainFramebuffers.resize(textureCount);
              for (uint32_t i = 0; i < textureCount; i++) {
-@@ -398,6 +429,9 @@ namespace RT64 {
+@@ -319,6 +352,7 @@ namespace RT64 {
+                     renderParams.resolutionScale = colorTarget->resolutionScale;
+                     renderParams.downsamplingScale = 1;
+                     renderParams.filtering = filtering;
++                    renderParams.fxaa = fxaa;
+                     renderParams.vi = &present.screenVI;
+ 
+                     const bool useDownsampling = (colorTarget->downsampleMultiplier > 1);
+@@ -398,6 +432,9 @@ namespace RT64 {
                  RenderCommandSemaphore *waitSemaphore = drawSemaphore.get();
                  presentTimestamp = Timer::current();
                  swapChainValid = ext.swapChain->present(swapChainIndex, &waitSemaphore, 1);
@@ -463,7 +525,7 @@ index 8579695..12a8952 100644
                  presentProfiler.logAndRestart();
              }
          }
-@@ -527,6 +561,8 @@ namespace RT64 {
+@@ -527,6 +564,8 @@ namespace RT64 {
                      threadPresent(present, swapChainValid);
                  }
  
@@ -839,34 +901,40 @@ index 10a01cd..49417c4 100644
                      prevProjMatrix = &prevWorkload.drawData.projTransforms[viewProjMap.prevTransformIndex];
                      rigidBody = &viewProjMap.rigidBody;
 diff --git a/src/render/rt64_shader_library.cpp b/src/render/rt64_shader_library.cpp
-index d1c5273..cb4e8ba 100644
+index d1c5273..75594f6 100644
 --- a/src/render/rt64_shader_library.cpp
 +++ b/src/render/rt64_shader_library.cpp
-@@ -46,6 +46,7 @@
+@@ -46,6 +46,9 @@
  #include "shaders/TextureResolveSamples8XPS.hlsl.spirv.h"
  #include "shaders/VideoInterfacePSRegular.hlsl.spirv.h"
  #include "shaders/VideoInterfacePSPixel.hlsl.spirv.h"
 +#include "shaders/VideoInterfacePSFsr.hlsl.spirv.h"
++#include "shaders/VideoInterfacePSRegularFxaa.hlsl.spirv.h"
++#include "shaders/VideoInterfacePSPixelFxaa.hlsl.spirv.h"
  #include "shaders/FullScreenVS.hlsl.spirv.h"
  #include "shaders/Im3DVS.hlsl.spirv.h"
  #include "shaders/ComposePS.hlsl.spirv.h"
-@@ -92,6 +93,7 @@
+@@ -92,6 +95,9 @@
  #   include "shaders/TextureResolveSamples8XPS.hlsl.dxil.h"
  #   include "shaders/VideoInterfacePSRegular.hlsl.dxil.h"
  #   include "shaders/VideoInterfacePSPixel.hlsl.dxil.h"
 +#   include "shaders/VideoInterfacePSFsr.hlsl.dxil.h"
++#   include "shaders/VideoInterfacePSRegularFxaa.hlsl.dxil.h"
++#   include "shaders/VideoInterfacePSPixelFxaa.hlsl.dxil.h"
  #   include "shaders/FullScreenVS.hlsl.dxil.h"
  #   include "shaders/Im3DVS.hlsl.dxil.h"
  #   include "shaders/ComposePS.hlsl.dxil.h"
-@@ -137,6 +139,7 @@
+@@ -137,6 +143,9 @@
  #   include "shaders/TextureResolveSamples8XPS.hlsl.metal.h"
  #   include "shaders/VideoInterfacePSRegular.hlsl.metal.h"
  #   include "shaders/VideoInterfacePSPixel.hlsl.metal.h"
 +#   include "shaders/VideoInterfacePSFsr.hlsl.metal.h"
++#   include "shaders/VideoInterfacePSRegularFxaa.hlsl.metal.h"
++#   include "shaders/VideoInterfacePSPixelFxaa.hlsl.metal.h"
  #   include "shaders/FullScreenVS.hlsl.metal.h"
  #   include "shaders/Im3DVS.hlsl.metal.h"
  #   include "shaders/ComposePS.hlsl.metal.h"
-@@ -587,6 +590,7 @@ namespace RT64 {
+@@ -587,6 +596,7 @@ namespace RT64 {
          {
              std::unique_ptr<RenderShader> regularShader = device->createShader(CREATE_SHADER_INPUTS(VideoInterfacePSRegularBlobDXIL, VideoInterfacePSRegularBlobSPIRV, VideoInterfacePSRegularBlobMSL, "PSMain", shaderFormat));
              std::unique_ptr<RenderShader> pixelShader = device->createShader(CREATE_SHADER_INPUTS(VideoInterfacePSPixelBlobDXIL, VideoInterfacePSPixelBlobSPIRV, VideoInterfacePSPixelBlobMSL, "PSMain", shaderFormat));
@@ -874,7 +942,7 @@ index d1c5273..cb4e8ba 100644
  
              VideoInterfaceDescriptorSet nearestDescriptorSet(samplerLibrary.nearest.borderBorder.get());
              VideoInterfaceDescriptorSet linearDescriptorSet(samplerLibrary.linear.borderBorder.get());
-@@ -611,6 +615,7 @@ namespace RT64 {
+@@ -611,6 +621,7 @@ namespace RT64 {
              layoutBuilder.end();
              videoInterfaceLinear.pipelineLayout = layoutBuilder.create(device);
              videoInterfacePixel.pipelineLayout = layoutBuilder.create(device);
@@ -882,7 +950,7 @@ index d1c5273..cb4e8ba 100644
  
              pipelineDesc.pipelineLayout = videoInterfaceLinear.pipelineLayout.get();
              videoInterfaceLinear.pipeline = device->createGraphicsPipeline(pipelineDesc);
-@@ -618,6 +623,10 @@ namespace RT64 {
+@@ -618,6 +629,24 @@ namespace RT64 {
              pipelineDesc.pixelShader = pixelShader.get();
              pipelineDesc.pipelineLayout = videoInterfacePixel.pipelineLayout.get();
              videoInterfacePixel.pipeline = device->createGraphicsPipeline(pipelineDesc);
@@ -890,23 +958,39 @@ index d1c5273..cb4e8ba 100644
 +            pipelineDesc.pixelShader = fsrShader.get();
 +            pipelineDesc.pipelineLayout = videoInterfaceFsr.pipelineLayout.get();
 +            videoInterfaceFsr.pipeline = device->createGraphicsPipeline(pipelineDesc);
++
++            // South Park port: FXAA versions of the bilinear and pixel-scaling shaders (linear sampler).
++            std::unique_ptr<RenderShader> regularFxaaShader = device->createShader(CREATE_SHADER_INPUTS(VideoInterfacePSRegularFxaaBlobDXIL, VideoInterfacePSRegularFxaaBlobSPIRV, VideoInterfacePSRegularFxaaBlobMSL, "PSMain", shaderFormat));
++            std::unique_ptr<RenderShader> pixelFxaaShader = device->createShader(CREATE_SHADER_INPUTS(VideoInterfacePSPixelFxaaBlobDXIL, VideoInterfacePSPixelFxaaBlobSPIRV, VideoInterfacePSPixelFxaaBlobMSL, "PSMain", shaderFormat));
++            videoInterfaceLinearFxaa.pipelineLayout = layoutBuilder.create(device);
++            videoInterfacePixelFxaa.pipelineLayout = layoutBuilder.create(device);
++
++            pipelineDesc.pixelShader = regularFxaaShader.get();
++            pipelineDesc.pipelineLayout = videoInterfaceLinearFxaa.pipelineLayout.get();
++            videoInterfaceLinearFxaa.pipeline = device->createGraphicsPipeline(pipelineDesc);
++
++            pipelineDesc.pixelShader = pixelFxaaShader.get();
++            pipelineDesc.pipelineLayout = videoInterfacePixelFxaa.pipelineLayout.get();
++            videoInterfacePixelFxaa.pipeline = device->createGraphicsPipeline(pipelineDesc);
          }
      }
  
 diff --git a/src/render/rt64_shader_library.h b/src/render/rt64_shader_library.h
-index 9b27c6c..23a5f68 100644
+index 9b27c6c..5baa499 100644
 --- a/src/render/rt64_shader_library.h
 +++ b/src/render/rt64_shader_library.h
-@@ -59,6 +59,7 @@ namespace RT64 {
+@@ -59,6 +59,9 @@ namespace RT64 {
          ShaderRecord videoInterfaceLinear;
          ShaderRecord videoInterfaceNearest;
          ShaderRecord videoInterfacePixel;
 +        ShaderRecord videoInterfaceFsr;
++        ShaderRecord videoInterfaceLinearFxaa;
++        ShaderRecord videoInterfacePixelFxaa;
  
          ShaderLibrary(bool usesHDR, bool usesHardwareResolve);
          ~ShaderLibrary();
 diff --git a/src/render/rt64_vi_renderer.cpp b/src/render/rt64_vi_renderer.cpp
-index d597d75..63d1d07 100644
+index d597d75..fa7f656 100644
 --- a/src/render/rt64_vi_renderer.cpp
 +++ b/src/render/rt64_vi_renderer.cpp
 @@ -53,6 +53,10 @@ namespace RT64 {
@@ -920,6 +1004,43 @@ index d597d75..63d1d07 100644
          case UserConfiguration::Filtering::Linear:
          default:
              shader = &p.shaderLibrary->videoInterfaceLinear;
+@@ -60,6 +64,24 @@ namespace RT64 {
+             break;
+         }
+ 
++        // South Park port: FXAA needs the linear sampler for its taps. Nearest takes the pixel-scaling
++        // version, which keeps texel edges hard; FSR 1 has no FXAA version.
++        if (p.fxaa) {
++            switch (p.filtering) {
++            case UserConfiguration::Filtering::Linear:
++                shader = &p.shaderLibrary->videoInterfaceLinearFxaa;
++                sampler = p.shaderLibrary->samplerLibrary.linear.borderBorder.get();
++                break;
++            case UserConfiguration::Filtering::Nearest:
++            case UserConfiguration::Filtering::AntiAliasedPixelScaling:
++                shader = &p.shaderLibrary->videoInterfacePixelFxaa;
++                sampler = p.shaderLibrary->samplerLibrary.linear.borderBorder.get();
++                break;
++            default:
++                break;
++            }
++        }
++
+         if ((descriptorSet == nullptr) || (descriptorSetSampler != sampler)) {
+             descriptorSet = std::make_unique<VideoInterfaceDescriptorSet>(sampler, p.device);
+             descriptorSetSampler = sampler;
+diff --git a/src/render/rt64_vi_renderer.h b/src/render/rt64_vi_renderer.h
+index 9e83151..310e377 100644
+--- a/src/render/rt64_vi_renderer.h
++++ b/src/render/rt64_vi_renderer.h
+@@ -27,6 +27,7 @@ namespace RT64 {
+             uint32_t textureWidth = 0;
+             uint32_t textureHeight = 0;
+             UserConfiguration::Filtering filtering = UserConfiguration::Filtering::Linear;
++            bool fxaa = false; // South Park port
+             const VI *vi = nullptr;
+         };
+ 
 diff --git a/src/rhi/rt64_render_interface.h b/src/rhi/rt64_render_interface.h
 index a470113..6edeb3a 100644
 --- a/src/rhi/rt64_render_interface.h
@@ -987,13 +1108,72 @@ index a470113..6edeb3a 100644
  
      struct RenderBufferFormattedView {
 diff --git a/src/shaders/VideoInterfacePS.hlsl b/src/shaders/VideoInterfacePS.hlsl
-index 065a701..000bbfb 100644
+index 065a701..48ac29a 100644
 --- a/src/shaders/VideoInterfacePS.hlsl
 +++ b/src/shaders/VideoInterfacePS.hlsl
-@@ -32,8 +32,131 @@ float4 PixelAntialiasing(float2 uv) {
-     return SampleInput(uvTexspace / gConstants.textureResolution);
+@@ -21,6 +21,54 @@ float4 SampleInput(float2 uv) {
+     return gammaCorrectedColor;
  }
  
++#ifdef FXAA
++// South Park port: FXAA after Timothy Lottes' FXAA, the same algorithm as the Dave Mirra recomp's fxaa.frag,
++// run on the framebuffer's own texels at the position each output pixel samples. The edge's direction comes
++// from the four diagonal neighbours' brightness; two or four samples along it are blended, and the wider
++// blend is kept only if it stays inside the neighbours' range. It needs the linear sampler.
++
++// One tap, clamped into the video region and gamma corrected. It does not go through SampleInput: its
++// border cut blacks out a uv on the clamp's own limit. The cut is applied once, to the output uv, in SampleFinal.
++float3 FxaaTap(float2 uv) {
++    const float2 LowerRight = gConstants.videoResolution / gConstants.textureResolution;
++    const float2 HalfPixel = float2(0.5f, 0.5f) / gConstants.textureResolution;
++    return pow(gInput.SampleLevel(gSampler, clamp(uv, HalfPixel, LowerRight - HalfPixel), 0), gConstants.gamma).rgb;
++}
++
++float FxaaLuma(float3 c) {
++    return dot(c, float3(0.299f, 0.587f, 0.114f));
++}
++
++float4 SampleFinal(float2 uv) {
++    // Outside the video region: SampleInput's own border cut.
++    const float2 LowerRight = gConstants.videoResolution / gConstants.textureResolution;
++    const float2 HalfPixel = float2(0.5f, 0.5f) / gConstants.textureResolution;
++    if (any(step(LowerRight - HalfPixel, uv) > 0.0f)) {
++        return SampleInput(uv);
++    }
++
++    float2 px = 1.0f / gConstants.textureResolution;
++    float3 cNW = FxaaTap(uv + float2(-1.0f, -1.0f) * px), cNE = FxaaTap(uv + float2(1.0f, -1.0f) * px);
++    float3 cSW = FxaaTap(uv + float2(-1.0f, 1.0f) * px), cSE = FxaaTap(uv + float2(1.0f, 1.0f) * px);
++    float3 cM = FxaaTap(uv);
++    float lNW = FxaaLuma(cNW), lNE = FxaaLuma(cNE), lSW = FxaaLuma(cSW), lSE = FxaaLuma(cSE), lM = FxaaLuma(cM);
++    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
++    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
++    float2 dir = float2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
++    float reduce = max((lNW + lNE + lSW + lSE) * (0.25f / 8.0f), 1.0f / 128.0f);
++    float rcpMin = 1.0f / (min(abs(dir.x), abs(dir.y)) + reduce);
++    dir = clamp(dir * rcpMin, -8.0f, 8.0f) * px;
++    float3 a = 0.5f * (FxaaTap(uv + dir * (1.0f / 3.0f - 0.5f)) + FxaaTap(uv + dir * (2.0f / 3.0f - 0.5f)));
++    float3 b = a * 0.5f + 0.25f * (FxaaTap(uv - dir * 0.5f) + FxaaTap(uv + dir * 0.5f));
++    float lB = FxaaLuma(b);
++    return float4(((lB < lMin) || (lB > lMax)) ? a : b, 1.0f);
++}
++#else
++float4 SampleFinal(float2 uv) {
++    return SampleInput(uv);
++}
++#endif
++
+ //
+ // Sourced from https://www.shadertoy.com/view/csX3RH
+ //
+@@ -29,13 +77,136 @@ float4 PixelAntialiasing(float2 uv) {
+     float2 seam = floor(uvTexspace + 0.5f);
+     uvTexspace = (uvTexspace - seam) / fwidth(uvTexspace) + seam;
+     uvTexspace = clamp(uvTexspace, seam - 0.5f, seam + 0.5f);
+-    return SampleInput(uvTexspace / gConstants.textureResolution);
++    return SampleFinal(uvTexspace / gConstants.textureResolution);
++}
++
 +#ifdef FSR_EASU
 +// South Park port: FSR 1 EASU (edge-adaptive upscaling), ported from AMD FidelityFX Super Resolution 1.0
 +// (ffx_fsr1.h) by way of the Dave Mirra recomp's fsr_easu.frag:
@@ -1112,9 +1292,9 @@ index 065a701..000bbfb 100644
 +    float2 outsideBorder = step(gConstants.videoResolution - 0.5f, inPos);
 +    float3 result = min(max4, max(min4, aC / aW)) * max(1.0f - outsideBorder.x - outsideBorder.y, 0.0f);
 +    return float4(result, 1.0f);
-+}
+ }
 +#endif
-+
+ 
  float4 PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) : SV_TARGET {
 -#ifdef PIXEL_ANTIALIASING
 +#if defined(FSR_EASU)
@@ -1122,7 +1302,11 @@ index 065a701..000bbfb 100644
 +#elif defined(PIXEL_ANTIALIASING)
      return PixelAntialiasing(uv);
  #else
-     return SampleInput((uv / gConstants.textureResolution) * gConstants.videoResolution);
+-    return SampleInput((uv / gConstants.textureResolution) * gConstants.videoResolution);
++    return SampleFinal((uv / gConstants.textureResolution) * gConstants.videoResolution);
+ #endif
+ }
+\ No newline at end of file
 diff --git a/src/vulkan/rt64_vulkan.cpp b/src/vulkan/rt64_vulkan.cpp
 index c814269..f54aba0 100644
 --- a/src/vulkan/rt64_vulkan.cpp

@@ -33,7 +33,7 @@ recomps build by hand. Items marked "(unreleased)" are on `main` but in no relea
 
 | # | Section | Status | Have | Missing |
 |---|---------|--------|------|---------|
-| 6 | Anti-aliasing | Partial | MSAA 2x to 8x; a level the GPU rejects turns MSAA off, at start and in the menu | FXAA or SMAA |
+| 6 | Anti-aliasing | Partial | MSAA 2x to 8x; a level the GPU rejects turns MSAA off, at start and in the menu; FXAA (`fxaa`, and in the Anti-aliasing row with or without MSAA) in RT64's present shader, 30/30 at 1x D3D12 and Vulkan and 4x D3D12 (unreleased) | FXAA also softens the HUD (RT64 draws it in the same picture); no FXAA with FSR 1; SMAA; the edge fix after review not yet run |
 | 12 | Audio | Partial | Master volume; catch-up after a stall keeps left and right in order | Music and effects volumes, device picker |
 | 13 | Quality-of-life | Partial | Quit game in the menu | `skip_intro = after_first` (P0 in the checklist; scripted runs press Start at 36, 41 and 47 s to get past the logos); a screenshot key |
 | 19 | Packaging and updates | Partial | RecompLauncher catalog entry (USA), two Windows zips from one commit (USA here, Brazil in ADHD-TISM/South-Park-Recomp-Brazil), `tools/pkgtest.ps1` (15/15 for each v0.3.0 zip), VirusTotal 0 for v0.3.0 | Catalog entry for the Brazil download; VirusTotal scan of v0.2.0 |

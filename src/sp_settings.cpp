@@ -55,6 +55,9 @@ namespace {
         "# Anti-aliasing samples: 0, 2, 4 or 8.\n"
         "msaa = 2\n"
         "\n"
+        "# FXAA edge smoothing on the finished picture: off or on. Works with msaa; not with filter = fsr.\n"
+        "fxaa = off\n"
+        "\n"
         "# Render resolution: auto (match the window), or 1x, 2x, 4x or 8x the original.\n"
         "resolution = auto\n"
         "\n"
@@ -224,6 +227,12 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
             return bad_value();
         }
         current.fps_counter = one_of(value, { "on", "yes", "1" });
+    }
+    else if (key == "fxaa") {
+        if (!one_of(value, { "off", "on", "no", "yes", "0", "1" })) {
+            return bad_value();
+        }
+        current.fxaa = one_of(value, { "on", "yes", "1" });
     }
     else if (key == "start") {
         // off, or episode-stage (1-1 .. 5-4): go to that level through the level select cheat.
@@ -499,6 +508,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         if (key == "gpu") return current.gpu;
         if (key == "start") return current.start;
         if (key == "fps_counter") return current.fps_counter ? "on" : "off";
+        if (key == "fxaa") return current.fxaa ? "on" : "off";
         if (key == "pad_stick") return current.pad_stick;
         if (key == "pad_c_stick") return current.pad_c_stick;
         if (key == "mouse") return current.mouse ? "on" : "off";

@@ -267,16 +267,18 @@ index e0d367e..79e87c6 100644
  
  extern "C" void osSendMesg_recomp(uint8_t* rdram, recomp_context* ctx) {
 diff --git a/ultramodern/include/ultramodern/config.hpp b/ultramodern/include/ultramodern/config.hpp
-index 2f22456..ed6919a 100644
+index 2f22456..547e086 100644
 --- a/ultramodern/include/ultramodern/config.hpp
 +++ b/ultramodern/include/ultramodern/config.hpp
-@@ -76,13 +76,16 @@ namespace ultramodern {
+@@ -76,13 +76,18 @@ namespace ultramodern {
              HighPrecisionFramebuffer hpfb_option;
              int rr_manual_value;
              int ds_option;
 +            // South Park port: output filter for scaling the picture to the window
 +            // (0 nearest, 1 bilinear, 2 sharp bilinear = RT64's pixel scaling, 3 FSR 1).
 +            int filter_option;
++            // South Park port: FXAA in the present pass (0 off, 1 on).
++            int fxaa_option;
  
              virtual ~GraphicsConfig() = default;
  

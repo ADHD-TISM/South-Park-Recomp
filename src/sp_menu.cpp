@@ -39,7 +39,13 @@ namespace {
         case RowAspect: return set.aspect == "expand" ? "Widescreen" : "Original 4:3";
         case RowResolution: return set.resolution == "auto" ? "Match window" : set.resolution;
         case RowFilter: return set.filter == "nearest" ? "Nearest" : set.filter == "bilinear" ? "Bilinear" : set.filter == "fsr" ? "FSR 1" : "Sharp";
-        case RowMsaa: return set.msaa == 0 ? "Off" : std::to_string(set.msaa) + "x";
+        case RowMsaa: {
+            const std::string msaa = set.msaa == 0 ? "Off" : std::to_string(set.msaa) + "x";
+            if (!set.fxaa) return msaa;
+            // The FSR 1 filter has no FXAA version (see rt64_vi_renderer.cpp): say so instead of "+ FXAA".
+            if (set.filter == "fsr") return msaa + " (FSR: no FXAA)";
+            return set.msaa == 0 ? std::string("FXAA") : msaa + " + FXAA";
+        }
         case RowFramerate: return set.framerate == "display" ? "Match display" : "Original 30";
         case RowSticks:
             if (set.pad_stick != "auto" || set.pad_c_stick != "auto") return "Custom";
@@ -99,10 +105,18 @@ namespace {
             return true;
         }
         case RowMsaa: {
+            // MSAA samples, each without and with FXAA.
             const int order[4] = { 0, 2, 4, 8 };
-            int at = set.msaa == 2 ? 1 : set.msaa == 4 ? 2 : set.msaa == 8 ? 3 : 0;
-            set.msaa = order[(at + dir + 4) % 4];
-            note_change("msaa");
+            int at = (set.msaa == 2 ? 1 : set.msaa == 4 ? 2 : set.msaa == 8 ? 3 : 0) * 2 + (set.fxaa ? 1 : 0);
+            at = (at + dir + 8) % 8;
+            if (set.msaa != order[at / 2]) {
+                set.msaa = order[at / 2];
+                note_change("msaa");
+            }
+            if (set.fxaa != (at % 2 == 1)) {
+                set.fxaa = at % 2 == 1;
+                note_change("fxaa");
+            }
             return true;
         }
         case RowFramerate:

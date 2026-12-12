@@ -1975,6 +1975,7 @@ namespace {
         config.hpfb_option = HighPrecisionFramebuffer::Auto;
         config.rr_manual_value = 60;
         config.filter_option = set.filter == "nearest" ? 0 : set.filter == "bilinear" ? 1 : set.filter == "fsr" ? 3 : 2;
+        config.fxaa_option = set.fxaa ? 1 : 0;
         return config;
     }
 

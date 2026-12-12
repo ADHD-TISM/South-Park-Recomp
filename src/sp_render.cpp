@@ -205,6 +205,7 @@ void set_application_user_config(RT64::Application* application, const ultramode
     }
 
     application->userConfig.filtering = to_rt64_filtering(config.filter_option);
+    application->userConfig.fxaa = config.fxaa_option != 0;
     application->userConfig.aspectRatio = to_rt64(config.ar_option);
     application->userConfig.antialiasing = to_rt64(config.msaa_option);
     application->userConfig.refreshRate = to_rt64(config.rr_option);
@@ -909,14 +910,17 @@ bool sp::renderer::RT64Context::update_config(const ultramodern::renderer::Graph
         return false;
     }
 
-    // Only the output filter changed: the present reads it each picture, so hand it over without
-    // updateUserConfig, which would discard the framebuffers and the interpolation state.
+    // Only the output filter or FXAA changed: the present reads them each picture, so hand them over
+    // without updateUserConfig, which would discard the framebuffers and the interpolation state.
     ultramodern::renderer::GraphicsConfig same_filter = new_config;
     same_filter.filter_option = old_config.filter_option;
+    same_filter.fxaa_option = old_config.fxaa_option;
     if (same_filter == old_config) {
         app->userConfig.filtering = to_rt64_filtering(new_config.filter_option);
+        app->userConfig.fxaa = new_config.fxaa_option != 0;
         std::scoped_lock<std::mutex> configuration_lock(app->sharedQueueResources->configurationMutex);
         app->sharedQueueResources->userConfig.filtering = app->userConfig.filtering;
+        app->sharedQueueResources->userConfig.fxaa = app->userConfig.fxaa;
         return true;
     }
 

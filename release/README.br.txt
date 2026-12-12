@@ -69,7 +69,7 @@ In the "save new note?" box the cursor starts on NO: press up, then A.
 Settings
 --------
 settings.cfg in the data folder, made on the first start, one commented line per option:
-volume, fullscreen, msaa, resolution, filter (sharp, fsr, bilinear or nearest), aspect (original or expand = widescreen),
+volume, fullscreen, msaa, fxaa (off or on; not with filter fsr, and nearest turns sharp with it), resolution, filter (sharp, fsr, bilinear or nearest), aspect (original or expand = widescreen),
 framerate, sticks, invert_look, api, gpu (auto, nvidia, amd, intel, or part of the card's
 name, for PCs with more than one graphics card), fps_counter (on shows game frames and shown
 pictures per second in the top-left corner; also in the in-game menu).
