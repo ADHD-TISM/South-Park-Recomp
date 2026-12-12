@@ -24,9 +24,9 @@ namespace {
     int cursor = 0;
     std::vector<std::string> changed_keys;
 
-    enum Row { RowResume, RowControls, RowVolume, RowWindow, RowAspect, RowResolution, RowMsaa, RowFramerate, RowSticks, RowLook, RowTurnSpeed, RowLookSpeed, RowFps, RowRumbleTest, RowQuit, RowCount };
+    enum Row { RowResume, RowControls, RowVolume, RowWindow, RowAspect, RowResolution, RowFilter, RowMsaa, RowFramerate, RowSticks, RowLook, RowTurnSpeed, RowLookSpeed, RowFps, RowRumbleTest, RowQuit, RowCount };
     const char* const labels[RowCount] = {
-        "Resume", "Controls", "Volume", "Window mode", "Picture shape", "Render resolution", "Anti-aliasing",
+        "Resume", "Controls", "Volume", "Window mode", "Picture shape", "Render resolution", "Picture filter", "Anti-aliasing",
         "Frame rate", "Gamepad sticks", "Look up and down", "Turn speed", "Look speed", "FPS counter", "Test rumble", "Quit game",
     };
     int page = 0;   // 0 the settings rows, 1 the CONTROLS page
@@ -38,6 +38,7 @@ namespace {
         case RowWindow: return set.fullscreen ? "Fullscreen" : "Window";
         case RowAspect: return set.aspect == "expand" ? "Widescreen" : "Original 4:3";
         case RowResolution: return set.resolution == "auto" ? "Match window" : set.resolution;
+        case RowFilter: return set.filter == "nearest" ? "Nearest" : set.filter == "bilinear" ? "Bilinear" : "Sharp";
         case RowMsaa: return set.msaa == 0 ? "Off" : std::to_string(set.msaa) + "x";
         case RowFramerate: return set.framerate == "display" ? "Match display" : "Original 30";
         case RowSticks:
@@ -88,6 +89,13 @@ namespace {
             }
             set.resolution = order[(at + dir + 5) % 5];
             note_change("resolution");
+            return true;
+        }
+        case RowFilter: {
+            const char* const order[3] = { "sharp", "bilinear", "nearest" };
+            int at = set.filter == "bilinear" ? 1 : set.filter == "nearest" ? 2 : 0;
+            set.filter = order[(at + dir + 3) % 3];
+            note_change("filter");
             return true;
         }
         case RowMsaa: {
@@ -1501,7 +1509,7 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     }
 
     const float left = 70.0f, right = 410.0f, top = 22.0f, bottom = 338.0f;
-    const float row_top = 59.0f, row_pitch = 16.4f;   // 15 rows above the footer at 308
+    const float row_top = 56.0f, row_pitch = 15.6f;   // 16 rows above the footer at 308
     draw_panel(w, left, top, right, bottom);
     draw_focus(w, left + 8, row_top + cursor * row_pitch - 2.2f, right - 8, row_top + cursor * row_pitch + 14.2f);
 

@@ -43,7 +43,7 @@ Settings menu
 Escape on the keyboard, or Back (Select) or Guide on a gamepad, opens the settings menu
 at any time. Up / down choose a row, left / right change it, A or Enter selects,
 B or Escape closes. It changes volume, window mode, picture shape, render resolution,
-anti-aliasing, frame rate, gamepad sticks and look direction at once, and saves them to
+picture filter, anti-aliasing, frame rate, gamepad sticks and look direction at once, and saves them to
 settings.cfg when it closes. "Quit game" ends the game.
 The game stands still while the menu is open.
 "Test rumble" shakes every connected gamepad for half a second.
@@ -69,7 +69,7 @@ In the "save new note?" box the cursor starts on NO: press up, then A.
 Settings
 --------
 settings.cfg in the data folder, made on the first start, one commented line per option:
-volume, fullscreen, msaa, resolution, aspect (original or expand = widescreen),
+volume, fullscreen, msaa, resolution, filter (sharp, bilinear or nearest), aspect (original or expand = widescreen),
 framerate, sticks, invert_look, api, gpu (auto, nvidia, amd, intel, or part of the card's
 name, for PCs with more than one graphics card), fps_counter (on shows game frames and shown
 pictures per second in the top-left corner; also in the in-game menu).

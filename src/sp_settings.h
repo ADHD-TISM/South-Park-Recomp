@@ -16,6 +16,7 @@ namespace sp {
         bool fullscreen = false;
         int msaa = 2;                      // 0, 2, 4, 8
         std::string resolution = "auto";   // auto (match window), 1x, 2x, 4x, 8x
+        std::string filter = "sharp";      // sharp (sharp bilinear), bilinear, nearest: scaling to the window
         std::string aspect = "original";   // original (4:3), expand (fill the window)
         std::string framerate = "original"; // original (30), display (interpolate to the monitor)
         std::string sticks = "twin";       // twin (left = move, right = aim), n64 (left = analog)

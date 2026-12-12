@@ -162,6 +162,12 @@ RT64::UserConfiguration::InternalColorFormat to_rt64(ultramodern::renderer::High
     }
 }
 
+// GraphicsConfig::filter_option: 0 nearest, 1 bilinear, anything else sharp (RT64's pixel scaling).
+RT64::UserConfiguration::Filtering to_rt64_filtering(int filter_option) {
+    return filter_option == 0 ? RT64::UserConfiguration::Filtering::Nearest :
+        filter_option == 1 ? RT64::UserConfiguration::Filtering::Linear : RT64::UserConfiguration::Filtering::AntiAliasedPixelScaling;
+}
+
 void set_application_user_config(RT64::Application* application, const ultramodern::renderer::GraphicsConfig& config) {
     switch (config.res_option) {
         default:
@@ -197,6 +203,7 @@ void set_application_user_config(RT64::Application* application, const ultramode
             break;
     }
 
+    application->userConfig.filtering = to_rt64_filtering(config.filter_option);
     application->userConfig.aspectRatio = to_rt64(config.ar_option);
     application->userConfig.antialiasing = to_rt64(config.msaa_option);
     application->userConfig.refreshRate = to_rt64(config.rr_option);
@@ -899,6 +906,17 @@ void sp::renderer::RT64Context::shutdown() {
 bool sp::renderer::RT64Context::update_config(const ultramodern::renderer::GraphicsConfig& old_config, const ultramodern::renderer::GraphicsConfig& new_config) {
     if (old_config == new_config) {
         return false;
+    }
+
+    // Only the output filter changed: the present reads it each picture, so hand it over without
+    // updateUserConfig, which would discard the framebuffers and the interpolation state.
+    ultramodern::renderer::GraphicsConfig same_filter = new_config;
+    same_filter.filter_option = old_config.filter_option;
+    if (same_filter == old_config) {
+        app->userConfig.filtering = to_rt64_filtering(new_config.filter_option);
+        std::scoped_lock<std::mutex> configuration_lock(app->sharedQueueResources->configurationMutex);
+        app->sharedQueueResources->userConfig.filtering = app->userConfig.filtering;
+        return true;
     }
 
     if (new_config.wm_option != old_config.wm_option) {

@@ -58,6 +58,9 @@ namespace {
         "# Render resolution: auto (match the window), or 1x, 2x, 4x or 8x the original.\n"
         "resolution = auto\n"
         "\n"
+        "# Filter that scales the picture to the window: sharp (sharp bilinear), bilinear or nearest.\n"
+        "filter = sharp\n"
+        "\n"
         "# Picture shape: original (4:3) or expand (fill a wide window; the HUD stays in the centre).\n"
         "aspect = original\n"
         "\n"
@@ -179,6 +182,12 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
             return bad_value();
         }
         current.resolution = value;
+    }
+    else if (key == "filter") {
+        if (!one_of(value, { "sharp", "bilinear", "nearest" })) {
+            return bad_value();
+        }
+        current.filter = value;
     }
     else if (key == "aspect") {
         if (!one_of(value, { "original", "expand" })) {
@@ -481,6 +490,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         if (key == "fullscreen") return current.fullscreen ? "yes" : "no";
         if (key == "msaa") return std::to_string(current.msaa);
         if (key == "resolution") return current.resolution;
+        if (key == "filter") return current.filter;
         if (key == "aspect") return current.aspect;
         if (key == "framerate") return current.framerate;
         if (key == "sticks") return current.sticks;
