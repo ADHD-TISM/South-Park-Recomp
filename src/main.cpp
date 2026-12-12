@@ -1961,7 +1961,10 @@ namespace {
         const sp::Settings& set = sp::settings();
         GraphicsConfig config{};
         config.developer_mode = std::getenv("SP_RT64_DEV") != nullptr;
-        config.res_option = set.resolution == "1x" ? Resolution::Original : set.resolution == "2x" ? Resolution::Original2x : Resolution::Auto;
+        // A fixed scale goes through Resolution::Original with its multiplier in ds_option.
+        // This port never downsamples; set_application_user_config reads ds_option that way.
+        config.res_option = set.resolution == "auto" ? Resolution::Auto : Resolution::Original;
+        config.ds_option = set.resolution == "8x" ? 8 : set.resolution == "4x" ? 4 : set.resolution == "2x" ? 2 : 1;
         config.wm_option = fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
         const bool wide = wide_now.load(std::memory_order_relaxed);
         config.hr_option = wide ? HUDRatioMode::Full : HUDRatioMode::Original;
@@ -1971,7 +1974,6 @@ namespace {
         config.rr_option = set.framerate == "display" ? RefreshRate::Display : RefreshRate::Original;
         config.hpfb_option = HighPrecisionFramebuffer::Auto;
         config.rr_manual_value = 60;
-        config.ds_option = 1;
         return config;
     }
 

@@ -37,7 +37,7 @@ namespace {
         case RowVolume: return std::to_string(set.volume);
         case RowWindow: return set.fullscreen ? "Fullscreen" : "Window";
         case RowAspect: return set.aspect == "expand" ? "Widescreen" : "Original 4:3";
-        case RowResolution: return set.resolution == "1x" ? "1x" : set.resolution == "2x" ? "2x" : "Match window";
+        case RowResolution: return set.resolution == "auto" ? "Match window" : set.resolution;
         case RowMsaa: return set.msaa == 0 ? "Off" : std::to_string(set.msaa) + "x";
         case RowFramerate: return set.framerate == "display" ? "Match display" : "Original 30";
         case RowSticks:
@@ -79,9 +79,14 @@ namespace {
             note_change("aspect");
             return true;
         case RowResolution: {
-            const char* const order[3] = { "auto", "1x", "2x" };
-            int at = set.resolution == "1x" ? 1 : set.resolution == "2x" ? 2 : 0;
-            set.resolution = order[(at + dir + 3) % 3];
+            const char* const order[5] = { "auto", "1x", "2x", "4x", "8x" };
+            int at = 0;
+            for (int i = 0; i < 5; i++) {
+                if (set.resolution == order[i]) {
+                    at = i;
+                }
+            }
+            set.resolution = order[(at + dir + 5) % 5];
             note_change("resolution");
             return true;
         }

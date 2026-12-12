@@ -169,15 +169,17 @@ void set_application_user_config(RT64::Application* application, const ultramode
             application->userConfig.resolution = RT64::UserConfiguration::Resolution::WindowIntegerScale;
             application->userConfig.downsampleMultiplier = 1;
             break;
+        // In this port ds_option is the fixed render scale (1, 2, 4 or 8; see make_graphics_config),
+        // not a downsample factor: the picture is drawn at that scale and never downsampled.
         case ultramodern::renderer::Resolution::Original:
             application->userConfig.resolution = RT64::UserConfiguration::Resolution::Manual;
-            application->userConfig.resolutionMultiplier = std::max(config.ds_option, 1);
-            application->userConfig.downsampleMultiplier = std::max(config.ds_option, 1);
+            application->userConfig.resolutionMultiplier = std::clamp(config.ds_option, 1, 8);
+            application->userConfig.downsampleMultiplier = 1;
             break;
         case ultramodern::renderer::Resolution::Original2x:
             application->userConfig.resolution = RT64::UserConfiguration::Resolution::Manual;
-            application->userConfig.resolutionMultiplier = 2.0 * std::max(config.ds_option, 1);
-            application->userConfig.downsampleMultiplier = std::max(config.ds_option, 1);
+            application->userConfig.resolutionMultiplier = 2.0;
+            application->userConfig.downsampleMultiplier = 1;
             break;
     }
 

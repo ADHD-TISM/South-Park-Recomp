@@ -55,7 +55,7 @@ namespace {
         "# Anti-aliasing samples: 0, 2, 4 or 8.\n"
         "msaa = 2\n"
         "\n"
-        "# Render resolution: auto (match the window), 1x or 2x the original.\n"
+        "# Render resolution: auto (match the window), or 1x, 2x, 4x or 8x the original.\n"
         "resolution = auto\n"
         "\n"
         "# Picture shape: original (4:3) or expand (fill a wide window; the HUD stays in the centre).\n"
@@ -175,7 +175,7 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         current.msaa = std::atoi(value.c_str());
     }
     else if (key == "resolution") {
-        if (!one_of(value, { "auto", "1x", "2x" })) {
+        if (!one_of(value, { "auto", "1x", "2x", "4x", "8x" })) {
             return bad_value();
         }
         current.resolution = value;
