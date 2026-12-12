@@ -38,7 +38,7 @@ namespace {
         case RowWindow: return set.fullscreen ? "Fullscreen" : "Window";
         case RowAspect: return set.aspect == "expand" ? "Widescreen" : "Original 4:3";
         case RowResolution: return set.resolution == "auto" ? "Match window" : set.resolution;
-        case RowFilter: return set.filter == "nearest" ? "Nearest" : set.filter == "bilinear" ? "Bilinear" : "Sharp";
+        case RowFilter: return set.filter == "nearest" ? "Nearest" : set.filter == "bilinear" ? "Bilinear" : set.filter == "fsr" ? "FSR 1" : "Sharp";
         case RowMsaa: return set.msaa == 0 ? "Off" : std::to_string(set.msaa) + "x";
         case RowFramerate: return set.framerate == "display" ? "Match display" : "Original 30";
         case RowSticks:
@@ -92,9 +92,9 @@ namespace {
             return true;
         }
         case RowFilter: {
-            const char* const order[3] = { "sharp", "bilinear", "nearest" };
-            int at = set.filter == "bilinear" ? 1 : set.filter == "nearest" ? 2 : 0;
-            set.filter = order[(at + dir + 3) % 3];
+            const char* const order[4] = { "sharp", "fsr", "bilinear", "nearest" };
+            int at = set.filter == "fsr" ? 1 : set.filter == "bilinear" ? 2 : set.filter == "nearest" ? 3 : 0;
+            set.filter = order[(at + dir + 4) % 4];
             note_change("filter");
             return true;
         }

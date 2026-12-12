@@ -162,10 +162,11 @@ RT64::UserConfiguration::InternalColorFormat to_rt64(ultramodern::renderer::High
     }
 }
 
-// GraphicsConfig::filter_option: 0 nearest, 1 bilinear, anything else sharp (RT64's pixel scaling).
+// GraphicsConfig::filter_option: 0 nearest, 1 bilinear, 3 FSR 1, anything else sharp (RT64's pixel scaling).
 RT64::UserConfiguration::Filtering to_rt64_filtering(int filter_option) {
     return filter_option == 0 ? RT64::UserConfiguration::Filtering::Nearest :
-        filter_option == 1 ? RT64::UserConfiguration::Filtering::Linear : RT64::UserConfiguration::Filtering::AntiAliasedPixelScaling;
+        filter_option == 1 ? RT64::UserConfiguration::Filtering::Linear :
+        filter_option == 3 ? RT64::UserConfiguration::Filtering::FsrEasu : RT64::UserConfiguration::Filtering::AntiAliasedPixelScaling;
 }
 
 void set_application_user_config(RT64::Application* application, const ultramodern::renderer::GraphicsConfig& config) {

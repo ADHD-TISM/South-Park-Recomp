@@ -1,3 +1,15 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index fc06930..54b02fa 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -545,6 +545,7 @@ build_pixel_shader(  rt64 "src/shaders/TextureResolvePS.hlsl" "src/shaders/Textu
+ build_pixel_shader(  rt64 "src/shaders/TextureResolvePS.hlsl" "src/shaders/TextureResolveSamples8XPS.hlsl" "-D SAMPLES_8X")
+ build_pixel_shader(  rt64 "src/shaders/VideoInterfacePS.hlsl" "src/shaders/VideoInterfacePSRegular.hlsl")
+ build_pixel_shader(  rt64 "src/shaders/VideoInterfacePS.hlsl" "src/shaders/VideoInterfacePSPixel.hlsl" "-D PIXEL_ANTIALIASING")
++build_pixel_shader(  rt64 "src/shaders/VideoInterfacePS.hlsl" "src/shaders/VideoInterfacePSFsr.hlsl" "-D FSR_EASU")
+ build_vertex_shader( rt64 "src/shaders/FullScreenVS.hlsl")
+ build_vertex_shader( rt64 "src/shaders/Im3DVS.hlsl")
+ build_pixel_shader(  rt64 "src/shaders/ComposePS.hlsl")
 diff --git a/src/common/rt64_math.cpp b/src/common/rt64_math.cpp
 index b35f824..f70a047 100644
 --- a/src/common/rt64_math.cpp
@@ -124,6 +136,28 @@ index 5c48a6c..b881b08 100644
      hlslpp::float4x4 matrixTranslation(const hlslpp::float3 &t);
      hlslpp::float3x3 matrixRotationX(float rad);
      hlslpp::float3x3 matrixRotationY(float rad);
+diff --git a/src/common/rt64_user_configuration.h b/src/common/rt64_user_configuration.h
+index 4857f22..2795aad 100644
+--- a/src/common/rt64_user_configuration.h
++++ b/src/common/rt64_user_configuration.h
+@@ -45,6 +45,7 @@ namespace RT64 {
+             Nearest,
+             Linear,
+             AntiAliasedPixelScaling,
++            FsrEasu, // South Park port: FSR 1 upscaling (EASU)
+             OptionCount
+         };
+ 
+@@ -143,7 +144,8 @@ namespace RT64 {
+     NLOHMANN_JSON_SERIALIZE_ENUM(UserConfiguration::Filtering, {
+         { UserConfiguration::Filtering::Nearest, "Nearest" },
+         { UserConfiguration::Filtering::Linear, "Linear" },
+-        { UserConfiguration::Filtering::AntiAliasedPixelScaling, "AntiAliasedPixelScaling" }
++        { UserConfiguration::Filtering::AntiAliasedPixelScaling, "AntiAliasedPixelScaling" },
++        { UserConfiguration::Filtering::FsrEasu, "FsrEasu" }
+     });
+ 
+     NLOHMANN_JSON_SERIALIZE_ENUM(UserConfiguration::Upscale2D, {
 diff --git a/src/d3d12/rt64_d3d12.cpp b/src/d3d12/rt64_d3d12.cpp
 index b5f04de..b170140 100644
 --- a/src/d3d12/rt64_d3d12.cpp
@@ -570,6 +604,19 @@ index 8858dac..15adbc0 100644
              newConfigValidated = false;
          }
  
+diff --git a/src/hle/rt64_state.cpp b/src/hle/rt64_state.cpp
+index 6b0bb31..a29be50 100644
+--- a/src/hle/rt64_state.cpp
++++ b/src/hle/rt64_state.cpp
+@@ -2083,7 +2083,7 @@ namespace RT64 {
+ 
+                     ImGui::EndDisabled();
+ 
+-                    genConfigChanged = ImGui::Combo("Filtering", reinterpret_cast<int *>(&userConfig.filtering), "Nearest\0Linear\0Pixel Scaling\0") || genConfigChanged;
++                    genConfigChanged = ImGui::Combo("Filtering", reinterpret_cast<int *>(&userConfig.filtering), "Nearest\0Linear\0Pixel Scaling\0FSR 1\0") || genConfigChanged;
+ 
+                     resConfigChanged = ImGui::Combo("Aspect Ratio Mode", reinterpret_cast<int *>(&userConfig.aspectRatio), "Original\0Expand\0Manual\0") || resConfigChanged;
+                     const bool manualAspectRatio = (userConfig.aspectRatio == UserConfiguration::AspectRatio::Manual);
 diff --git a/src/hle/rt64_workload.cpp b/src/hle/rt64_workload.cpp
 index 0233311..0b1b910 100644
 --- a/src/hle/rt64_workload.cpp
@@ -791,6 +838,88 @@ index 10a01cd..49417c4 100644
                      prevViewMatrix = &prevWorkload.drawData.viewTransforms[viewProjMap.prevTransformIndex];
                      prevProjMatrix = &prevWorkload.drawData.projTransforms[viewProjMap.prevTransformIndex];
                      rigidBody = &viewProjMap.rigidBody;
+diff --git a/src/render/rt64_shader_library.cpp b/src/render/rt64_shader_library.cpp
+index d1c5273..cb4e8ba 100644
+--- a/src/render/rt64_shader_library.cpp
++++ b/src/render/rt64_shader_library.cpp
+@@ -46,6 +46,7 @@
+ #include "shaders/TextureResolveSamples8XPS.hlsl.spirv.h"
+ #include "shaders/VideoInterfacePSRegular.hlsl.spirv.h"
+ #include "shaders/VideoInterfacePSPixel.hlsl.spirv.h"
++#include "shaders/VideoInterfacePSFsr.hlsl.spirv.h"
+ #include "shaders/FullScreenVS.hlsl.spirv.h"
+ #include "shaders/Im3DVS.hlsl.spirv.h"
+ #include "shaders/ComposePS.hlsl.spirv.h"
+@@ -92,6 +93,7 @@
+ #   include "shaders/TextureResolveSamples8XPS.hlsl.dxil.h"
+ #   include "shaders/VideoInterfacePSRegular.hlsl.dxil.h"
+ #   include "shaders/VideoInterfacePSPixel.hlsl.dxil.h"
++#   include "shaders/VideoInterfacePSFsr.hlsl.dxil.h"
+ #   include "shaders/FullScreenVS.hlsl.dxil.h"
+ #   include "shaders/Im3DVS.hlsl.dxil.h"
+ #   include "shaders/ComposePS.hlsl.dxil.h"
+@@ -137,6 +139,7 @@
+ #   include "shaders/TextureResolveSamples8XPS.hlsl.metal.h"
+ #   include "shaders/VideoInterfacePSRegular.hlsl.metal.h"
+ #   include "shaders/VideoInterfacePSPixel.hlsl.metal.h"
++#   include "shaders/VideoInterfacePSFsr.hlsl.metal.h"
+ #   include "shaders/FullScreenVS.hlsl.metal.h"
+ #   include "shaders/Im3DVS.hlsl.metal.h"
+ #   include "shaders/ComposePS.hlsl.metal.h"
+@@ -587,6 +590,7 @@ namespace RT64 {
+         {
+             std::unique_ptr<RenderShader> regularShader = device->createShader(CREATE_SHADER_INPUTS(VideoInterfacePSRegularBlobDXIL, VideoInterfacePSRegularBlobSPIRV, VideoInterfacePSRegularBlobMSL, "PSMain", shaderFormat));
+             std::unique_ptr<RenderShader> pixelShader = device->createShader(CREATE_SHADER_INPUTS(VideoInterfacePSPixelBlobDXIL, VideoInterfacePSPixelBlobSPIRV, VideoInterfacePSPixelBlobMSL, "PSMain", shaderFormat));
++            std::unique_ptr<RenderShader> fsrShader = device->createShader(CREATE_SHADER_INPUTS(VideoInterfacePSFsrBlobDXIL, VideoInterfacePSFsrBlobSPIRV, VideoInterfacePSFsrBlobMSL, "PSMain", shaderFormat));
+ 
+             VideoInterfaceDescriptorSet nearestDescriptorSet(samplerLibrary.nearest.borderBorder.get());
+             VideoInterfaceDescriptorSet linearDescriptorSet(samplerLibrary.linear.borderBorder.get());
+@@ -611,6 +615,7 @@ namespace RT64 {
+             layoutBuilder.end();
+             videoInterfaceLinear.pipelineLayout = layoutBuilder.create(device);
+             videoInterfacePixel.pipelineLayout = layoutBuilder.create(device);
++            videoInterfaceFsr.pipelineLayout = layoutBuilder.create(device);
+ 
+             pipelineDesc.pipelineLayout = videoInterfaceLinear.pipelineLayout.get();
+             videoInterfaceLinear.pipeline = device->createGraphicsPipeline(pipelineDesc);
+@@ -618,6 +623,10 @@ namespace RT64 {
+             pipelineDesc.pixelShader = pixelShader.get();
+             pipelineDesc.pipelineLayout = videoInterfacePixel.pipelineLayout.get();
+             videoInterfacePixel.pipeline = device->createGraphicsPipeline(pipelineDesc);
++
++            pipelineDesc.pixelShader = fsrShader.get();
++            pipelineDesc.pipelineLayout = videoInterfaceFsr.pipelineLayout.get();
++            videoInterfaceFsr.pipeline = device->createGraphicsPipeline(pipelineDesc);
+         }
+     }
+ 
+diff --git a/src/render/rt64_shader_library.h b/src/render/rt64_shader_library.h
+index 9b27c6c..23a5f68 100644
+--- a/src/render/rt64_shader_library.h
++++ b/src/render/rt64_shader_library.h
+@@ -59,6 +59,7 @@ namespace RT64 {
+         ShaderRecord videoInterfaceLinear;
+         ShaderRecord videoInterfaceNearest;
+         ShaderRecord videoInterfacePixel;
++        ShaderRecord videoInterfaceFsr;
+ 
+         ShaderLibrary(bool usesHDR, bool usesHardwareResolve);
+         ~ShaderLibrary();
+diff --git a/src/render/rt64_vi_renderer.cpp b/src/render/rt64_vi_renderer.cpp
+index d597d75..63d1d07 100644
+--- a/src/render/rt64_vi_renderer.cpp
++++ b/src/render/rt64_vi_renderer.cpp
+@@ -53,6 +53,10 @@ namespace RT64 {
+             shader = &p.shaderLibrary->videoInterfacePixel;
+             sampler = p.shaderLibrary->samplerLibrary.linear.borderBorder.get();
+             break;
++        case UserConfiguration::Filtering::FsrEasu:
++            shader = &p.shaderLibrary->videoInterfaceFsr;
++            sampler = p.shaderLibrary->samplerLibrary.linear.borderBorder.get();
++            break;
+         case UserConfiguration::Filtering::Linear:
+         default:
+             shader = &p.shaderLibrary->videoInterfaceLinear;
 diff --git a/src/rhi/rt64_render_interface.h b/src/rhi/rt64_render_interface.h
 index a470113..6edeb3a 100644
 --- a/src/rhi/rt64_render_interface.h
@@ -857,6 +986,143 @@ index a470113..6edeb3a 100644
      // Interfaces.
  
      struct RenderBufferFormattedView {
+diff --git a/src/shaders/VideoInterfacePS.hlsl b/src/shaders/VideoInterfacePS.hlsl
+index 065a701..000bbfb 100644
+--- a/src/shaders/VideoInterfacePS.hlsl
++++ b/src/shaders/VideoInterfacePS.hlsl
+@@ -32,8 +32,131 @@ float4 PixelAntialiasing(float2 uv) {
+     return SampleInput(uvTexspace / gConstants.textureResolution);
+ }
+ 
++#ifdef FSR_EASU
++// South Park port: FSR 1 EASU (edge-adaptive upscaling), ported from AMD FidelityFX Super Resolution 1.0
++// (ffx_fsr1.h) by way of the Dave Mirra recomp's fsr_easu.frag:
++//
++//    Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
++//    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
++//    associated documentation files (the "Software"), to deal in the Software without restriction, including
++//    without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++//    copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the
++//    following conditions: The above copyright notice and this permission notice shall be included in all
++//    copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
++//    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
++//    FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
++//    LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
++//    ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++
++// One input texel (t = texel index), clamped to the video region and gamma corrected. The VI's border
++// cut is applied once to the output position in FsrEasu, not per tap: per tap it would black out the
++// last texel column and row and pull their neighbours dark.
++float3 EasuFetch(float2 t) {
++    t = clamp(t, 0.0f, ceil(gConstants.videoResolution) - 1.0f);
++    return pow(gInput.SampleLevel(gSampler, (t + 0.5f) / gConstants.textureResolution, 0), gConstants.gamma).rgb;
++}
++
++float EasuLuma(float3 c) {
++    return c.b * 0.5f + (c.r * 0.5f + c.g);
++}
++
++void EasuSet(inout float2 dir, inout float len, float w, float lA, float lB, float lC, float lD, float lE) {
++    float dc = lD - lC, cb = lC - lB;
++    float lenX = 1.0f / max(max(abs(dc), abs(cb)), 1e-6f);
++    float dirX = lD - lB;
++    dir.x += dirX * w;
++    lenX = saturate(abs(dirX) * lenX);
++    lenX *= lenX;
++    len += lenX * w;
++    float ec = lE - lC, ca = lC - lA;
++    float lenY = 1.0f / max(max(abs(ec), abs(ca)), 1e-6f);
++    float dirY = lE - lA;
++    dir.y += dirY * w;
++    lenY = saturate(abs(dirY) * lenY);
++    lenY *= lenY;
++    len += lenY * w;
++}
++
++void EasuTap(inout float3 aC, inout float aW, float2 off, float2 dir, float2 len, float lob, float clp, float3 c) {
++    float2 v = float2(off.x * dir.x + off.y * dir.y, off.x * -dir.y + off.y * dir.x);
++    v *= len;
++    float d2 = min(v.x * v.x + v.y * v.y, clp);
++    float wB = 2.0f / 5.0f * d2 - 1.0f, wA = lob * d2 - 1.0f;
++    wB *= wB;
++    wA *= wA;
++    wB = 25.0f / 16.0f * wB - (25.0f / 16.0f - 1.0f);
++    float w = wB * wA;
++    aC += c * w;
++    aW += w;
++}
++
++float4 FsrEasu(float2 uv) {
++    // Position of this output pixel's centre in input texels, minus half a texel (EASU's convention).
++    float2 inPos = uv * gConstants.videoResolution;
++    // EASU only upscales. When the picture is drawn at the window size or larger, use plain bilinear.
++    // The margin keeps exact 1:1 (fwidth 1 plus or minus float noise) on one path for the whole picture.
++    float2 inPerOut = fwidth(inPos);
++    if (max(inPerOut.x, inPerOut.y) >= 0.999f) {
++        return SampleInput(inPos / gConstants.textureResolution);
++    }
++
++    float2 pp = inPos - 0.5f;
++    float2 fp = floor(pp);
++    pp -= fp;
++    float3 b = EasuFetch(fp + float2(0.0f, -1.0f)), c = EasuFetch(fp + float2(1.0f, -1.0f));
++    float3 e = EasuFetch(fp + float2(-1.0f, 0.0f)), f = EasuFetch(fp), g = EasuFetch(fp + float2(1.0f, 0.0f)), h = EasuFetch(fp + float2(2.0f, 0.0f));
++    float3 i = EasuFetch(fp + float2(-1.0f, 1.0f)), j = EasuFetch(fp + float2(0.0f, 1.0f)), k = EasuFetch(fp + float2(1.0f, 1.0f)), l = EasuFetch(fp + float2(2.0f, 1.0f));
++    float3 n = EasuFetch(fp + float2(0.0f, 2.0f)), o = EasuFetch(fp + float2(1.0f, 2.0f));
++    float bL = EasuLuma(b), cL = EasuLuma(c), eL = EasuLuma(e), fL = EasuLuma(f), gL = EasuLuma(g), hL = EasuLuma(h);
++    float iL = EasuLuma(i), jL = EasuLuma(j), kL = EasuLuma(k), lL = EasuLuma(l), nL = EasuLuma(n), oL = EasuLuma(o);
++
++    float2 dir = float2(0.0f, 0.0f);
++    float len = 0.0f;
++    EasuSet(dir, len, (1.0f - pp.x) * (1.0f - pp.y), bL, eL, fL, gL, jL);
++    EasuSet(dir, len, pp.x * (1.0f - pp.y), cL, fL, gL, hL, kL);
++    EasuSet(dir, len, (1.0f - pp.x) * pp.y, fL, iL, jL, kL, nL);
++    EasuSet(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);
++
++    float2 dir2 = dir * dir;
++    float dirR = dir2.x + dir2.y;
++    bool zro = dirR < 1.0f / 32768.0f;
++    dirR = rsqrt(max(dirR, 1e-9f));
++    dirR = zro ? 1.0f : dirR;
++    dir.x = zro ? 1.0f : dir.x;
++    dir *= dirR;
++    len = len * 0.5f;
++    len *= len;
++    float stretch = (dir.x * dir.x + dir.y * dir.y) / max(abs(dir.x), abs(dir.y));
++    float2 len2 = float2(1.0f + (stretch - 1.0f) * len, 1.0f - 0.5f * len);
++    float lob = 0.5f + ((1.0f / 4.0f - 0.04f) - 0.5f) * len;
++    float clp = 1.0f / lob;
++
++    float3 min4 = min(min(f, g), min(j, k)), max4 = max(max(f, g), max(j, k));
++    float3 aC = float3(0.0f, 0.0f, 0.0f);
++    float aW = 0.0f;
++    EasuTap(aC, aW, float2( 0.0f, -1.0f) - pp, dir, len2, lob, clp, b);
++    EasuTap(aC, aW, float2( 1.0f, -1.0f) - pp, dir, len2, lob, clp, c);
++    EasuTap(aC, aW, float2(-1.0f,  1.0f) - pp, dir, len2, lob, clp, i);
++    EasuTap(aC, aW, float2( 0.0f,  1.0f) - pp, dir, len2, lob, clp, j);
++    EasuTap(aC, aW, float2( 0.0f,  0.0f) - pp, dir, len2, lob, clp, f);
++    EasuTap(aC, aW, float2(-1.0f,  0.0f) - pp, dir, len2, lob, clp, e);
++    EasuTap(aC, aW, float2( 1.0f,  1.0f) - pp, dir, len2, lob, clp, k);
++    EasuTap(aC, aW, float2( 2.0f,  1.0f) - pp, dir, len2, lob, clp, l);
++    EasuTap(aC, aW, float2( 2.0f,  0.0f) - pp, dir, len2, lob, clp, h);
++    EasuTap(aC, aW, float2( 1.0f,  0.0f) - pp, dir, len2, lob, clp, g);
++    EasuTap(aC, aW, float2( 1.0f,  2.0f) - pp, dir, len2, lob, clp, o);
++    EasuTap(aC, aW, float2( 0.0f,  2.0f) - pp, dir, len2, lob, clp, n);
++    // The same border cut as SampleInput, on this output pixel's position.
++    float2 outsideBorder = step(gConstants.videoResolution - 0.5f, inPos);
++    float3 result = min(max4, max(min4, aC / aW)) * max(1.0f - outsideBorder.x - outsideBorder.y, 0.0f);
++    return float4(result, 1.0f);
++}
++#endif
++
+ float4 PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) : SV_TARGET {
+-#ifdef PIXEL_ANTIALIASING
++#if defined(FSR_EASU)
++    return FsrEasu(uv);
++#elif defined(PIXEL_ANTIALIASING)
+     return PixelAntialiasing(uv);
+ #else
+     return SampleInput((uv / gConstants.textureResolution) * gConstants.videoResolution);
 diff --git a/src/vulkan/rt64_vulkan.cpp b/src/vulkan/rt64_vulkan.cpp
 index c814269..f54aba0 100644
 --- a/src/vulkan/rt64_vulkan.cpp

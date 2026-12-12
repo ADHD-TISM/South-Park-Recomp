@@ -1974,7 +1974,7 @@ namespace {
         config.rr_option = set.framerate == "display" ? RefreshRate::Display : RefreshRate::Original;
         config.hpfb_option = HighPrecisionFramebuffer::Auto;
         config.rr_manual_value = 60;
-        config.filter_option = set.filter == "nearest" ? 0 : set.filter == "bilinear" ? 1 : 2;
+        config.filter_option = set.filter == "nearest" ? 0 : set.filter == "bilinear" ? 1 : set.filter == "fsr" ? 3 : 2;
         return config;
     }
 

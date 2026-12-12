@@ -58,7 +58,7 @@ namespace {
         "# Render resolution: auto (match the window), or 1x, 2x, 4x or 8x the original.\n"
         "resolution = auto\n"
         "\n"
-        "# Filter that scales the picture to the window: sharp (sharp bilinear), bilinear or nearest.\n"
+        "# Filter that scales the picture to the window: sharp (sharp bilinear), bilinear, nearest or fsr (AMD FSR 1).\n"
         "filter = sharp\n"
         "\n"
         "# Picture shape: original (4:3) or expand (fill a wide window; the HUD stays in the centre).\n"
@@ -184,7 +184,7 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         current.resolution = value;
     }
     else if (key == "filter") {
-        if (!one_of(value, { "sharp", "bilinear", "nearest" })) {
+        if (!one_of(value, { "sharp", "bilinear", "nearest", "fsr" })) {
             return bad_value();
         }
         current.filter = value;
