@@ -78,6 +78,7 @@ def main():
         ('lib/rt64/src/contrib/implot/LICENSE', 'licenses/implot-MIT.txt'),
         ('lib/rt64/src/contrib/nativefiledialog-extended/LICENSE', 'licenses/nativefiledialog-extended-zlib.txt'),
         ('lib/rt64/src/contrib/re-spirv/LICENSE', 'licenses/re-spirv-MIT.txt'),
+        ('lib/rt64/src/contrib/re-spirv/external/SPIRV-Headers/LICENSE', 'licenses/SPIRV-Headers.txt'),
         ('lib/rt64/src/contrib/stb/LICENSE', 'licenses/stb-MIT.txt'),
         ('lib/rt64/src/contrib/volk/LICENSE.md', 'licenses/volk-MIT.txt'),
         ('lib/rt64/src/contrib/Vulkan-Headers/LICENSE.md', 'licenses/Vulkan-Headers.txt'),
@@ -95,10 +96,16 @@ def main():
     inners = [inner for _, inner in shared]
     if len(inners) != len(set(inners)):
         fail('two files would have the same name in the zip')
-    listed = open('licenses/third-party.txt', encoding='utf-8').read()
-    for inner in inners:
-        if inner.startswith('licenses/') and inner[len('licenses/'):] not in listed and inner != 'licenses/third-party.txt':
-            fail(inner + ' is not named in licenses/third-party.txt')
+    for source, _ in shared:
+        if not os.path.isfile(source):
+            fail(source + ' is missing')
+    # The list and the packed licence texts must match exactly, both ways.
+    listed = set(re.findall(r'[A-Za-z0-9][A-Za-z0-9.+_-]*\.txt', open('licenses/third-party.txt', encoding='utf-8').read()))
+    packed = set(inner[len('licenses/'):] for inner in inners if inner.startswith('licenses/')) - {'third-party.txt'}
+    if listed - packed:
+        fail('licenses/third-party.txt names files that are not packed: ' + ', '.join(sorted(listed - packed)))
+    if packed - listed:
+        fail('packed licence files not named in licenses/third-party.txt: ' + ', '.join(sorted(packed - listed)))
     # One zip per release of the game, each with only its own program: they are separate downloads
     # (South Park: Recompiled, and South Park: Recompiled (Brazil) in its own GitHub repository).
     os.makedirs('dist', exist_ok=True)

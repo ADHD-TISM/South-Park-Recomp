@@ -3,8 +3,9 @@ Third-party code in South Park: Recompiled
 
 The program as a whole is under the GNU General Public License version 3
 (GPL-3.0.txt). It contains, or ships beside it, the code below. Each entry gives
-the version or the commit that was built, the licence and the file in this
-folder that holds the licence text.
+the version and/or the commit that was built, the licence and the file in this
+folder that holds the licence text. Entries without a commit are files kept
+inside the library above them.
 
 Built into the program
 ----------------------
@@ -12,16 +13,21 @@ Built into the program
 N64ModernRuntime (librecomp, ultramodern)  commit e4342ae03  GPL-3.0       GPL-3.0.txt
 N64Recomp                                  commit 598ce2080  MIT           N64Recomp-MIT.txt
 RT64                                       commit 23cab603c  MIT           RT64-MIT.txt
+Zelda64Recomp: src/sp_render.cpp is adapted from its rt64_render_context.cpp
+                                           commit b65c482ed  GPL-3.0       GPL-3.0.txt
+Libraries of RT64:
   D3D12 Memory Allocator 2.1.0-dev         commit 55ad7acfd  MIT           D3D12MemoryAllocator-MIT.txt, D3D12MemoryAllocator-NOTICES.txt
   ddspp                                    commit 2bdf73882  MIT           ddspp-MIT.txt
   hlslpp                                   commit 6f5274c66  MIT           hlslpp-MIT.txt
   im3d                                     commit d03941725  MIT           im3d-MIT.txt
   Dear ImGui 1.90.4                        commit 277ae93c4  MIT           imgui-MIT.txt
+    with the ProggyClean font (Tristan Grimmer)              MIT           ProggyClean-MIT.txt
   ImPlot 0.17                              commit f156599fa  MIT           implot-MIT.txt
   JSON for Modern C++ 3.9.1                                  MIT           nlohmann-json-MIT.txt
-  miniz 11.0.2                                               MIT           miniz-MIT.txt
+  miniz 3.0.0                                                MIT           miniz-MIT.txt
   Native File Dialog Extended              commit 17b6e8ce2  zlib          nativefiledialog-extended-zlib.txt
   re-spirv                                 commit 5d6b756ee  MIT           re-spirv-MIT.txt
+    with SPIRV-Headers (Khronos)           commit f013f08e4  MIT-style     SPIRV-Headers.txt
   stb                                      commit ae721c50e  MIT           stb-MIT.txt
   utf8conv (Giovanni Dicanio)                                MIT           utf8conv-MIT.txt
   volk                                     commit 466085407  MIT           volk-MIT.txt
@@ -35,8 +41,9 @@ Libraries of N64Recomp and N64ModernRuntime:
   rabbitizer                               commit e0d800304  MIT           rabbitizer-MIT.txt
   SLJIT                                    commit f6326087b  BSD-2-Clause  sljit-BSD-2.txt
   concurrentqueue (Cameron Desrochers)                       BSD-2-Clause or Boost  concurrentqueue-BSD-Boost.txt
+    with Jeff Preshing's semaphore                           zlib          lightweightsemaphore-zlib.txt
   JSON for Modern C++ 3.12.0                                 MIT           nlohmann-json-MIT.txt
-  miniz 11.0.2                             commit 8573fd7cd  MIT           miniz-MIT.txt
+  miniz 3.0.2                              commit 8573fd7cd  MIT           miniz-MIT.txt
   o1heap                                   commit a124b8507  MIT           o1heap-MIT.txt
   xxHash 0.8.3                             commit ac3a25da3  BSD-2-Clause  xxHash-BSD-2.txt
 
@@ -47,7 +54,8 @@ SDL2.dll        SDL 2.26.3                                       zlib    SDL2-zl
 dxcompiler.dll  DirectX Shader Compiler 1.7.0.4147 (0dc8d9060)   University of Illinois/NCSA, with the
                 notices of the code it contains                          DXC-LICENSE.txt, DXC-ThirdPartyNotices.txt
 dxil.dll        DXIL signing library from the DirectX Shader Compiler release v1.7.2212 (December 2022),
-                Copyright (c) Microsoft Corporation
+                Copyright (c) Microsoft Corporation. Its licence is Microsoft's LICENSE-MS.txt
+                for that release (text not added yet).
 
 Pictures
 --------
