@@ -2509,11 +2509,6 @@ int main(int argc, char** argv) {
             exit_error("Could not create the data folder: " + path_text(data_dir));
         }
     }
-    // The other release's ROM, given with --rom (the setup step checks it itself, after its
-    // kept copy).
-    if (!prepare_mode && !rom_path.empty() && rom_file_code(rom_path) == sp::other_rom_code) {
-        exit_error(other_release_message(), exit_code_rom);
-    }
     // The setup step uses only the ROM it is given: none means "check the stored copy".
     if (rom_path.empty() && !prepare_mode) {
         rom_path = find_rom(exe_dir);
@@ -2647,6 +2642,11 @@ int main(int argc, char** argv) {
         }
         if (rom_path.empty()) {
             exit_error(std::string("ROM not found. Put \"") + sp::rom_file_name + "\" beside the program or pass --rom <path>.", exit_code_rom);
+        }
+        // The other release's ROM. Checked only here, where the ROM is needed: with a good kept
+        // copy the file given is not used (as in v0.2.2).
+        if (rom_file_code(rom_path) == sp::other_rom_code) {
+            exit_error(other_release_message(), exit_code_rom);
         }
         // A zipped ROM: take the one .z64 / .n64 / .v64 file out to a temporary file.
         std::filesystem::path unzipped;
