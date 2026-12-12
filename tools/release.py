@@ -65,11 +65,40 @@ def main():
         ('lib/rt64/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3/COPYING.txt', 'licenses/SDL2-zlib.txt'),
         ('lib/N64ModernRuntime/thirdparty/miniz/LICENSE', 'licenses/miniz-MIT.txt'),
         ('lib/N64ModernRuntime/thirdparty/o1heap/LICENSE', 'licenses/o1heap-MIT.txt'),
+        # Libraries built into the program (licenses/third-party.txt lists them with their commits).
+        ('lib/N64ModernRuntime/N64Recomp/lib/fmt/LICENSE', 'licenses/fmt-MIT.txt'),
+        ('lib/N64ModernRuntime/N64Recomp/lib/rabbitizer/LICENSE', 'licenses/rabbitizer-MIT.txt'),
+        ('lib/N64ModernRuntime/N64Recomp/lib/sljit/LICENSE', 'licenses/sljit-BSD-2.txt'),
+        ('lib/rt64/src/contrib/D3D12MemoryAllocator/LICENSE.txt', 'licenses/D3D12MemoryAllocator-MIT.txt'),
+        ('lib/rt64/src/contrib/D3D12MemoryAllocator/NOTICES.txt', 'licenses/D3D12MemoryAllocator-NOTICES.txt'),
+        ('lib/rt64/src/contrib/ddspp/LICENSE', 'licenses/ddspp-MIT.txt'),
+        ('lib/rt64/src/contrib/hlslpp/LICENSE', 'licenses/hlslpp-MIT.txt'),
+        ('lib/rt64/src/contrib/im3d/LICENSE', 'licenses/im3d-MIT.txt'),
+        ('lib/rt64/src/contrib/imgui/LICENSE.txt', 'licenses/imgui-MIT.txt'),
+        ('lib/rt64/src/contrib/implot/LICENSE', 'licenses/implot-MIT.txt'),
+        ('lib/rt64/src/contrib/nativefiledialog-extended/LICENSE', 'licenses/nativefiledialog-extended-zlib.txt'),
+        ('lib/rt64/src/contrib/re-spirv/LICENSE', 'licenses/re-spirv-MIT.txt'),
+        ('lib/rt64/src/contrib/stb/LICENSE', 'licenses/stb-MIT.txt'),
+        ('lib/rt64/src/contrib/volk/LICENSE.md', 'licenses/volk-MIT.txt'),
+        ('lib/rt64/src/contrib/Vulkan-Headers/LICENSE.md', 'licenses/Vulkan-Headers.txt'),
+        ('lib/rt64/src/contrib/Vulkan-Headers/LICENSES/Apache-2.0.txt', 'licenses/Vulkan-Headers-Apache-2.0.txt'),
+        ('lib/rt64/src/contrib/Vulkan-Headers/LICENSES/MIT.txt', 'licenses/Vulkan-Headers-MIT.txt'),
+        ('lib/rt64/src/contrib/VulkanMemoryAllocator/LICENSE.txt', 'licenses/VulkanMemoryAllocator-MIT.txt'),
+        ('lib/rt64/src/contrib/xxHash/LICENSE', 'licenses/xxHash-BSD-2.txt'),
+        ('lib/rt64/src/contrib/zstd/LICENSE', 'licenses/zstd-BSD.txt'),
         # The controller picture of the CONTROLS page (art/README.md): CC BY-SA.
         ('art/README.md', 'licenses/controller-picture.txt'),
-        ('licenses/CC-BY-SA-4.0.txt', 'licenses/CC-BY-SA-4.0.txt'),
-        ('licenses/CC-BY-SA-3.0.txt', 'licenses/CC-BY-SA-3.0.txt'),
     ]
+    # Texts kept in this repository (CC BY-SA, DXC, the list, libraries without a licence file).
+    for n in sorted(os.listdir('licenses')):
+        shared.append(('licenses/' + n, 'licenses/' + n))
+    inners = [inner for _, inner in shared]
+    if len(inners) != len(set(inners)):
+        fail('two files would have the same name in the zip')
+    listed = open('licenses/third-party.txt', encoding='utf-8').read()
+    for inner in inners:
+        if inner.startswith('licenses/') and inner[len('licenses/'):] not in listed and inner != 'licenses/third-party.txt':
+            fail(inner + ' is not named in licenses/third-party.txt')
     # One zip per release of the game, each with only its own program: they are separate downloads
     # (South Park: Recompiled, and South Park: Recompiled (Brazil) in its own GitHub repository).
     os.makedirs('dist', exist_ok=True)

@@ -104,9 +104,10 @@ Exit codes: 0 normal, 1 start-up error, 3 ROM missing or wrong,
 
 Licences
 --------
-This program is built on N64Recomp (MIT), N64ModernRuntime (GPL-3.0), RT64 (MIT),
-SDL2 (zlib), miniz (MIT) and o1heap (MIT). Their licence texts are in the "licenses"
-folder. The program as a whole is under the GNU General Public License version 3. The source for this build is in the
+This program is built on N64Recomp (MIT), N64ModernRuntime (GPL-3.0), RT64 (MIT) and the
+libraries they use; it ships SDL2 (zlib) and the DirectX Shader Compiler DLLs beside it.
+licenses/third-party.txt lists every one with its version and licence; the licence texts
+are in the same "licenses" folder. The program as a whole is under the GNU General Public License version 3. The source for this build is in the
 archive SouthParkRecompiled-<version>-source.zip published with it, and at
 https://github.com/ADHD-TISM/South-Park-Recomp
 

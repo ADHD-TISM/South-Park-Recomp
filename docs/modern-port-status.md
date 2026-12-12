@@ -27,7 +27,7 @@ recomps build by hand. Items marked "(unreleased)" are on `main` but in no relea
 | 15 | Logging and crashes | Partial | Crash handler (`sp_crash.cpp`): exception and stack to stderr (names only with the `.pdb`, which releases do not ship); one lock for all DbgHelp use and a watchdog that ends a stuck report with exit code 4; `southpark.log` and `.prev.log` | Minidump and a crash dialog with the folder; "Open log folder" |
 | 16 | Regression tests | Partial | `SP_PAD_SCRIPT`, `SP_MENU_SCRIPT`, `SP_AUTOPLAY`, `SP_PAD_RECORD`, `SP_PAK_FAIL`, `tools/tour.sh`, `soak.sh`, `chain.sh`, `savetest.sh`, `keytest.ps1`, screenshots | A golden-image compare tool; a frame-time check |
 | 17 | Config versioning | Partial | A `settings.cfg` that exists but cannot be read is kept, not overwritten with defaults; menu saves write only the changed keys | A version line in `settings.cfg`, migration with a backup, clamping on load |
-| 18 | Licences | Partial | GPL-3.0 `LICENSE`; the release packs a `licenses/` folder (GPL-3.0, N64Recomp, RT64, SDL2, miniz, o1heap, and CC BY-SA 3.0 / 4.0 for the controller picture); `release/README.txt` names them | Licence texts for the DirectX Shader Compiler DLLs the release ships (`dxcompiler.dll`, `dxil.dll`) and for the libraries RT64 and N64ModernRuntime compile in (D3D12MemoryAllocator, VulkanMemoryAllocator, volk, xxHash and others: check which are linked); library versions in the list; About page |
+| 18 | Licences | Partial | GPL-3.0 `LICENSE`; `licenses/third-party.txt` lists every library compiled into the program (taken from the build's dependency list) and every DLL beside it, with version or commit and licence; the release packs all their texts (DXC licence and third-party notices for `dxcompiler.dll` included) and `tools/release.py` refuses a licence file the list does not name (unreleased) | The licence terms of `dxil.dll` (a Microsoft binary from DXC release v1.7.2212; its release zip was not checked); About page |
 
 ## P1 and P2
 
@@ -58,7 +58,7 @@ In this order.
 2. RecompLauncher checks on the released builds: Free Up Space, an update rerun, and the Brazil download's
    setup step.
 3. The open review finding (Return repeat after a focus change), with real-key tests.
-4. Licences (18, P0): add the texts for the DXC DLLs and for every library linked in from RT64 and N64ModernRuntime.
+4. Licences (18, P0): the texts are in (unreleased); left: the terms of `dxil.dll`.
 5. `skip_intro = after_first` (13).
 6. Config versioning (17): a version line and migration.
 7. Crash reports (15): minidump and a dialog next to the stack trace.

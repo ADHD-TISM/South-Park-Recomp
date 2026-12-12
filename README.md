@@ -58,7 +58,8 @@ test command.
 ## Licence
 
 GNU General Public License version 3 (see `LICENSE`), because the program links N64ModernRuntime (GPL-3.0).
-N64Recomp and RT64 are MIT; SDL2 is zlib.
+N64Recomp and RT64 are MIT; SDL2 is zlib. `licenses/third-party.txt` lists every library built into the program
+or shipped beside it, with its version and licence; the release zips carry all those licence texts.
 
 Controller picture adapted from "360 controller.svg" by Alphathon
 ([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:360_controller.svg)), CC BY-SA 3.0; labels and logo
