@@ -826,7 +826,8 @@ XXH3-64 `0x9BEF8AC4D8B4B0DB` (No-Intro CRC32 235caec6 for .z64, 40ac4211 for .v6
   becomes `setup.last` (harmless with one game per data folder).
 - Tests: `SP_REGION=br tools/<script>.sh` runs the Brazilian program (`tools/region.sh`: playshots,
   chain, savetest, tour, soak). `pwsh -File tools/regiontest.ps1 -Work <scratch>`: each program and its setup
-  step refuse the other ROM (10 checks). `tools/pkgtest.ps1 -Program SouthParkBrazilRecompiled -RomName
+  step refuse the other ROM (18 checks: also zips holding both ROMs, in both orders, and a setup run again
+  after setup with the other ROM given, which keeps using the kept copy, and a plain start after setup with the other ROM given, which plays the kept copy as v0.2.2 did). `tools/pkgtest.ps1 -Program SouthParkBrazilRecompiled -RomName
   "South Park (Brazil).z64"` tests the Brazilian zip.
 - Results (2026-12-11, scripted, 0 problem lines each): boot, menus, level 1 (`shots/brsheet.png`); save and load of a
   note (`shots/savesheet.png`); 40-stage level chain, 40 level ends, credits reached (`shots/brchain.png`); 34-stage

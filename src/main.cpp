@@ -2091,15 +2091,19 @@ namespace {
         return out;
     }
 
-    // The game code of a ROM file, or of the first South Park ROM in a zip. Empty: not known.
+    // The game code of a ROM file. For a zip: this program's code if any file in it has it (the
+    // ROM used then), else the other release's code if a file has that. Empty: not known.
     std::string rom_file_code(const std::filesystem::path& path) {
         std::string code;
         if (is_zip(path)) {
             std::string error; // reported later, when the ROM is loaded
+            bool other_seen = false;
             read_rom_from_zip(path, error, [&](const std::vector<char>& rom) {
-                code = rom_game_code(rom.data(), rom.size());
-                return code == sp::rom_code || code == sp::other_rom_code;
+                const std::string found = rom_game_code(rom.data(), rom.size());
+                other_seen = other_seen || found == sp::other_rom_code;
+                return found == sp::rom_code; // keep looking past the other release
             });
+            code = error.empty() ? std::string(sp::rom_code) : other_seen ? std::string(sp::other_rom_code) : std::string();
         }
         else {
             char header[0x40];
@@ -2121,6 +2125,13 @@ namespace {
             }
         }
         return {};
+    }
+
+    // The other release's ROM: that game has a download of its own (its own program and, in
+    // RecompLauncher, its own entry). Said plainly instead of "wrong ROM".
+    std::string other_release_message() {
+        return std::string("That is the ROM of ") + sp::other_rom_title + ". It plays in "
+            + sp::other_download + ", a separate download. This program plays " + sp::rom_title + ".";
     }
 
     // ---- RecompLauncher's setup step (prepare in recomplauncher.json)
@@ -2328,6 +2339,10 @@ namespace {
             // Not wrong-input: run without the player's copy, the launcher has no row to reopen.
             return fail("The ROM copy kept from the last setup is gone or damaged. Set up again with your South Park ROM.");
         }
+        // Checked only now: with a good kept copy (above) the file given is not used at all.
+        if (rom_file_code(rom_path) == sp::other_rom_code) {
+            return wrong_input(other_release_message());
+        }
 
         // A zipped ROM: unpacked into the step's own temp folder, which the launcher empties.
         std::filesystem::path unzipped;
@@ -2494,18 +2509,6 @@ int main(int argc, char** argv) {
             exit_error("Could not create the data folder: " + path_text(data_dir));
         }
     }
-    // The other release's ROM: that game has a download of its own (its own program and, in
-    // RecompLauncher, its own entry). Said plainly instead of "wrong ROM".
-    if (!rom_path.empty() && rom_file_code(rom_path) == sp::other_rom_code) {
-        const std::string reason = std::string("That is the ROM of ") + sp::other_rom_title + ". It plays in "
-            + sp::other_download + ", a separate download. This program plays " + sp::rom_title + ".";
-        if (prepare_mode) {
-            printf("wrong-input game %s\n", reason.c_str());
-            fflush(stdout);
-            _exit(exit_code_rom);
-        }
-        exit_error(reason, exit_code_rom);
-    }
     // The setup step uses only the ROM it is given: none means "check the stored copy".
     if (rom_path.empty() && !prepare_mode) {
         rom_path = find_rom(exe_dir);
@@ -2640,6 +2643,11 @@ int main(int argc, char** argv) {
         if (rom_path.empty()) {
             exit_error(std::string("ROM not found. Put \"") + sp::rom_file_name + "\" beside the program or pass --rom <path>.", exit_code_rom);
         }
+        // The other release's ROM. Checked only here, where the ROM is needed: with a good kept
+        // copy the file given is not used (as in v0.2.2).
+        if (rom_file_code(rom_path) == sp::other_rom_code) {
+            exit_error(other_release_message(), exit_code_rom);
+        }
         // A zipped ROM: take the one .z64 / .n64 / .v64 file out to a temporary file.
         std::filesystem::path unzipped;
         if (is_zip(rom_path)) {
@@ -2676,7 +2684,9 @@ int main(int argc, char** argv) {
         case recomp::RomValidationError::FailedToOpen:
             exit_error("Could not open the ROM file: " + path_text(rom_path), exit_code_rom);
         default:
-            exit_error(std::string("Wrong ROM. This program needs ") + sp::rom_description + ".", exit_code_rom);
+            // A ROM found beside the program by name may be the other release.
+            exit_error(rom_file_code(rom_path) == sp::other_rom_code ? other_release_message()
+                : std::string("Wrong ROM. This program needs ") + sp::rom_description + ".", exit_code_rom);
         }
     }
 
