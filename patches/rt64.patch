@@ -1108,10 +1108,10 @@ index a470113..6edeb3a 100644
  
      struct RenderBufferFormattedView {
 diff --git a/src/shaders/VideoInterfacePS.hlsl b/src/shaders/VideoInterfacePS.hlsl
-index 065a701..48ac29a 100644
+index 065a701..3688650 100644
 --- a/src/shaders/VideoInterfacePS.hlsl
 +++ b/src/shaders/VideoInterfacePS.hlsl
-@@ -21,6 +21,54 @@ float4 SampleInput(float2 uv) {
+@@ -21,6 +21,57 @@ float4 SampleInput(float2 uv) {
      return gammaCorrectedColor;
  }
  
@@ -1123,8 +1123,10 @@ index 065a701..48ac29a 100644
 +
 +// One tap, clamped into the video region and gamma corrected. It does not go through SampleInput: its
 +// border cut blacks out a uv on the clamp's own limit. The cut is applied once, to the output uv, in SampleFinal.
++// The limit is also kept inside the texture: the VI region can be taller than the texture (244 rows on 240),
++// and a neighbour tap past the texture would read the border sampler's black.
 +float3 FxaaTap(float2 uv) {
-+    const float2 LowerRight = gConstants.videoResolution / gConstants.textureResolution;
++    const float2 LowerRight = min(gConstants.videoResolution / gConstants.textureResolution, 1.0f);
 +    const float2 HalfPixel = float2(0.5f, 0.5f) / gConstants.textureResolution;
 +    return pow(gInput.SampleLevel(gSampler, clamp(uv, HalfPixel, LowerRight - HalfPixel), 0), gConstants.gamma).rgb;
 +}
@@ -1134,8 +1136,9 @@ index 065a701..48ac29a 100644
 +}
 +
 +float4 SampleFinal(float2 uv) {
-+    // Outside the video region: SampleInput's own border cut.
-+    const float2 LowerRight = gConstants.videoResolution / gConstants.textureResolution;
++    // Outside the video region, or past the texture inside it: SampleInput, which gives black there,
++    // the same as with FXAA off.
++    const float2 LowerRight = min(gConstants.videoResolution / gConstants.textureResolution, 1.0f);
 +    const float2 HalfPixel = float2(0.5f, 0.5f) / gConstants.textureResolution;
 +    if (any(step(LowerRight - HalfPixel, uv) > 0.0f)) {
 +        return SampleInput(uv);
@@ -1166,7 +1169,7 @@ index 065a701..48ac29a 100644
  //
  // Sourced from https://www.shadertoy.com/view/csX3RH
  //
-@@ -29,13 +77,136 @@ float4 PixelAntialiasing(float2 uv) {
+@@ -29,13 +80,138 @@ float4 PixelAntialiasing(float2 uv) {
      float2 seam = floor(uvTexspace + 0.5f);
      uvTexspace = (uvTexspace - seam) / fwidth(uvTexspace) + seam;
      uvTexspace = clamp(uvTexspace, seam - 0.5f, seam + 0.5f);
@@ -1192,9 +1195,10 @@ index 065a701..48ac29a 100644
 +
 +// One input texel (t = texel index), clamped to the video region and gamma corrected. The VI's border
 +// cut is applied once to the output position in FsrEasu, not per tap: per tap it would black out the
-+// last texel column and row and pull their neighbours dark.
++// last texel column and row and pull their neighbours dark. The clamp also stays inside the texture, which
++// can be shorter than the VI region (240 rows under a 244-row VI).
 +float3 EasuFetch(float2 t) {
-+    t = clamp(t, 0.0f, ceil(gConstants.videoResolution) - 1.0f);
++    t = clamp(t, 0.0f, min(ceil(gConstants.videoResolution), gConstants.textureResolution) - 1.0f);
 +    return pow(gInput.SampleLevel(gSampler, (t + 0.5f) / gConstants.textureResolution, 0), gConstants.gamma).rgb;
 +}
 +
@@ -1230,8 +1234,8 @@ index 065a701..48ac29a 100644
 +    float w = wB * wA;
 +    aC += c * w;
 +    aW += w;
-+}
-+
+ }
+ 
 +float4 FsrEasu(float2 uv) {
 +    // Position of this output pixel's centre in input texels, minus half a texel (EASU's convention).
 +    float2 inPos = uv * gConstants.videoResolution;
@@ -1288,13 +1292,14 @@ index 065a701..48ac29a 100644
 +    EasuTap(aC, aW, float2( 1.0f,  0.0f) - pp, dir, len2, lob, clp, g);
 +    EasuTap(aC, aW, float2( 1.0f,  2.0f) - pp, dir, len2, lob, clp, o);
 +    EasuTap(aC, aW, float2( 0.0f,  2.0f) - pp, dir, len2, lob, clp, n);
-+    // The same border cut as SampleInput, on this output pixel's position.
-+    float2 outsideBorder = step(gConstants.videoResolution - 0.5f, inPos);
++    // The same border cut as SampleInput, on this output pixel's position; rows and columns of the VI
++    // region past the texture are black, as SampleInput's border sampler gives them.
++    float2 outsideBorder = step(min(gConstants.videoResolution - 0.5f, gConstants.textureResolution), inPos);
 +    float3 result = min(max4, max(min4, aC / aW)) * max(1.0f - outsideBorder.x - outsideBorder.y, 0.0f);
 +    return float4(result, 1.0f);
- }
++}
 +#endif
- 
++
  float4 PSMain(in float4 pos : SV_Position, in float2 uv : TEXCOORD0) : SV_TARGET {
 -#ifdef PIXEL_ANTIALIASING
 +#if defined(FSR_EASU)
