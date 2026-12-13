@@ -19,6 +19,13 @@ namespace {
     sp::Settings current = make_defaults();
     std::filesystem::path settings_path;
 
+    // Format version of settings.cfg. A file without a "version" line is version 0 (v0.3.0 and
+    // older; no key has changed meaning since). Raise this when a key changes meaning, and add the
+    // step to the migration in save_settings.
+    constexpr int settings_version = 1;
+    // A version line that cannot be read counts as newer than any game: the file is never rewritten.
+    constexpr int unreadable_version = 0x7fffffff;
+
     std::string trim(const std::string& text) {
         size_t begin = text.find_first_not_of(" \t\r\n");
         if (begin == std::string::npos) {
@@ -45,6 +52,9 @@ namespace {
     const char* default_file =
         "# South Park: Recompiled settings. Lines are \"key = value\". '#' starts a comment.\n"
         "# Any of these can also be given on the command line: --set key=value\n"
+        "\n"
+        "# Format of this file. The game sets it; do not change it.\n"
+        "version = 1\n"
         "\n"
         "# Sound volume, 0 to 100.\n"
         "volume = 100\n"
@@ -367,7 +377,10 @@ namespace {
     // handle: a full disk or a crash cannot leave half a settings file, and no other file can
     // be swapped in under the temporary name. `replace` false never replaces a file that
     // appeared meanwhile. On failure only the temporary file is deleted, through its handle.
-    bool publish(const std::filesystem::path& path, const std::string& text, bool replace, std::string& error) {
+    // expected (with replace): the bytes the caller read; if the file no longer holds them just
+    // before the rename (another copy of the game saved), it is not replaced.
+    bool publish(const std::filesystem::path& path, const std::string& text, bool replace, std::string& error,
+                 const std::string* expected = nullptr) {
         std::filesystem::path temp;
         HANDLE file = INVALID_HANDLE_VALUE;
         DWORD code = 0;
@@ -397,6 +410,13 @@ namespace {
         }
         else if (!FlushFileBuffers(file)) {
             failure = "Could not write " + temp.string() + " (error " + std::to_string(GetLastError()) + ")";
+        }
+        else if (replace && expected != nullptr && [&] {
+                     std::string now;
+                     DWORD read_code = 0;
+                     return read_whole(path, now, read_code) != ReadResult::Ok || now != *expected;
+                 }()) {
+            failure = path.string() + " changed while it was being saved; it was not replaced";
         }
         else {
             const std::wstring target = path.wstring();
@@ -437,6 +457,64 @@ namespace {
         }
         return text;
     }
+
+    // A UTF-8 byte order mark (Notepad can add one) is not part of the first line.
+    constexpr char utf8_bom[] = "\xEF\xBB\xBF";
+    bool has_bom(const std::string& text) {
+        return text.compare(0, 3, utf8_bom) == 0;
+    }
+
+    // The format version a settings file declares: 0 if it has no version line, the highest value
+    // if it has several, unreadable_version if any value is not a plain number from 0 to 1000000.
+    // bad_value gets the first value that could not be read.
+    int file_version_of(const std::string& text, std::string& bad_value) {
+        int version = 0;
+        for (std::string line : split_lines(text)) {
+            const size_t hash = line.find('#');
+            if (hash != std::string::npos) {
+                line.erase(hash);
+            }
+            const size_t equals = line.find('=');
+            if (equals == std::string::npos || lower(trim(line.substr(0, equals))) != "version") {
+                continue;
+            }
+            const std::string value = trim(line.substr(equals + 1));
+            const bool digits = !value.empty() && value.size() <= 7 &&
+                value.find_first_not_of("0123456789") == std::string::npos;
+            const long number = digits ? std::strtol(value.c_str(), nullptr, 10) : -1;
+            if (!digits || number > 1000000) {
+                if (version != unreadable_version) {
+                    bad_value = value;
+                }
+                version = unreadable_version;
+            }
+            else if (version != unreadable_version) {
+                version = std::max(version, (int)number);
+            }
+        }
+        return version;
+    }
+
+    // Line index for a new version line: before the first setting and the comment lines right
+    // above it, so a comment stays with the setting it describes.
+    size_t version_insert_at(const std::vector<std::string>& lines) {
+        size_t first = lines.size();
+        for (size_t i = 0; i < lines.size(); i++) {
+            const size_t hash = lines[i].find('#');
+            if (!trim(hash == std::string::npos ? lines[i] : lines[i].substr(0, hash)).empty()) {
+                first = i;
+                break;
+            }
+        }
+        while (first > 0 && first <= lines.size()) {
+            const std::string above = trim(lines[first - 1]);
+            if (above.empty() || above[0] != '#') {
+                break;
+            }
+            first--;
+        }
+        return first;
+    }
 }
 
 bool sp::load_settings(const std::filesystem::path& config_dir, std::string& error) {
@@ -476,6 +554,9 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
         return true;
     }
     bool ok = true;
+    if (has_bom(text)) {
+        text.erase(0, 3);
+    }
     for (std::string line : split_lines(text)) {
         size_t hash = line.find('#');
         if (hash != std::string::npos) {
@@ -484,11 +565,30 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
         if (trim(line).empty()) {
             continue;
         }
+        // The format version is not a setting; file_version_of reads it.
+        const size_t equals = line.find('=');
+        if (equals != std::string::npos && lower(trim(line.substr(0, equals))) == "version") {
+            continue;
+        }
         std::string line_error;
         if (!apply_setting(line, line_error) && ok) {
             ok = false;
             error = line_error + " (in settings.cfg)";
         }
+    }
+    std::string bad_version;
+    const int file_version = file_version_of(text, bad_version);
+    if (file_version == unreadable_version) {
+        ok = false;
+        error = "Bad value for version: " + bad_version + " (in settings.cfg); menu changes will not be "
+            "saved until it is fixed, so the file is kept";
+    }
+    else if (file_version > settings_version) {
+        // Written by a newer game: keep the file as it is. Menu changes are not saved (save_settings).
+        ok = false;
+        error = "settings.cfg is from a newer version of the game (format " + std::to_string(file_version) +
+            ", this one reads " + std::to_string(settings_version) + "); settings it does not know are "
+            "ignored and menu changes will not be saved, so the file is kept";
     }
     return ok;
 }
@@ -523,6 +623,28 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         error = "Settings were not loaded, so they cannot be saved.";
         return false;
     }
+    // One save at a time across every copy of the game, in any Windows session: settings.cfg.lock is
+    // held open with no sharing from the read to the rename (this one and later versions keep the
+    // name), so a save never replaces a file another copy wrote meanwhile. The file goes away on close,
+    // and Windows closes it if the game dies.
+    std::filesystem::path lock_path = settings_path;
+    lock_path += ".lock";
+    HANDLE lock = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 50; attempt++) {
+        lock = CreateFileW(lock_path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+            // OPEN_REPARSE_POINT: a link with this name is opened (and removed) itself, never its target.
+            FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (lock != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) {
+            break;
+        }
+        Sleep(100);
+    }
+    if (lock == INVALID_HANDLE_VALUE) {
+        error = "Could not lock " + lock_path.string() + " (error " + std::to_string(GetLastError()) +
+            "); settings not saved";
+        return false;
+    }
+    struct CloseLock { HANDLE handle; ~CloseLock() { CloseHandle(handle); } } close_lock{ lock };
     // A file that exists but cannot be read must not be replaced by a shorter one.
     std::string old_text;
     DWORD code = 0;
@@ -531,7 +653,68 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         error = "Could not read " + settings_path.string() + " (error " + std::to_string(code) + "); settings not saved";
         return false;
     }
-    std::vector<std::string> lines = split_lines(old_text);
+    // The version comes from the file as read now, not as loaded: another copy of the game may
+    // have written it since.
+    // A byte order mark is put back in front of the saved file; the lines are read without it.
+    const bool bom = has_bom(old_text);
+    const std::string body_text = bom ? old_text.substr(3) : old_text;
+    std::string bad_version;
+    const int file_version = read == ReadResult::Ok ? file_version_of(body_text, bad_version) : settings_version;
+    if (file_version == unreadable_version) {
+        error = "Bad value for version: " + bad_version + " in " + settings_path.string() +
+            "; settings not saved, the file is kept";
+        return false;
+    }
+    if (file_version > settings_version) {
+        error = settings_path.string() + " is from a newer version of the game; settings not saved, the file is kept";
+        return false;
+    }
+    std::vector<std::string> lines = split_lines(body_text);
+    const bool crlf = body_text.find('\n') == std::string::npos || body_text.find("\r\n") != std::string::npos;
+    if (read == ReadResult::Ok && file_version < settings_version) {
+        // Migration: keep the file as it was first, once per old format (an existing backup is kept).
+        std::filesystem::path backup = settings_path;
+        backup += ".v" + std::to_string(file_version) + ".bak";
+        std::error_code exists_error;
+        // symlink_status: a link (which could point back at settings.cfg) is not a backup.
+        const std::filesystem::file_status backup_status = std::filesystem::symlink_status(backup, exists_error);
+        const bool backup_exists = std::filesystem::exists(backup_status);
+        // A missing backup is the normal case (MSVC also sets the error code for it).
+        if (exists_error && backup_status.type() != std::filesystem::file_type::not_found) {
+            error = "Could not check " + backup.string() + "; settings not saved";
+            return false;
+        }
+        if (backup_exists && !std::filesystem::is_regular_file(backup_status)) {
+            error = backup.string() + " is not a file; settings not saved";
+            return false;
+        }
+        if (!backup_exists) {
+            std::string backup_error;
+            if (!publish(backup, old_text, false, backup_error)) {
+                error = backup_error + "; settings not saved";
+                return false;
+            }
+        }
+        // Steps from one format to the next go here. 0 to 1 only adds the version line below.
+    }
+    // The version line: replace it (keeping a comment after it), or add it above the first setting.
+    {
+        const std::string version_line = "version = " + std::to_string(settings_version);
+        bool found = false;
+        for (std::string& line : lines) {
+            const size_t hash = line.find('#');
+            const std::string body = hash == std::string::npos ? line : line.substr(0, hash);
+            const size_t equals = body.find('=');
+            if (equals != std::string::npos && lower(trim(body.substr(0, equals))) == "version") {
+                line = hash == std::string::npos ? version_line : version_line + "  " + line.substr(hash);
+                found = true;
+            }
+        }
+        if (!found) {
+            lines.insert(lines.begin() + (std::ptrdiff_t)version_insert_at(lines),
+                { "# Format of this file. The game sets it; do not change it.", version_line, "" });
+        }
+    }
     for (const std::string& key : keys) {
         std::string replacement = key + " = " + value_of(key);
         bool found = false;
@@ -549,12 +732,12 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
             lines.push_back(replacement);
         }
     }
-    const bool crlf = old_text.find('\n') == std::string::npos || old_text.find("\r\n") != std::string::npos;
-    const std::string new_text = join_lines(lines, crlf);
+    const std::string new_text = (bom ? std::string(utf8_bom) : std::string()) + join_lines(lines, crlf);
     if (new_text.size() > max_file_size) {
         error = settings_path.string() + " would grow past 1 MB; settings not saved";
         return false;
     }
-    // A file that was missing is created, never replacing one that appeared since the read.
-    return publish(settings_path, new_text, read == ReadResult::Ok, error);
+    // A file that was missing is created, never replacing one that appeared since the read; a file
+    // that was read is replaced only if it still holds what was read.
+    return publish(settings_path, new_text, read == ReadResult::Ok, error, &old_text);
 }
