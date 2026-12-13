@@ -4,7 +4,7 @@ Finding only. Nothing here is built. Building it is the user's decision.
 
 ## Answer
 
-RT64 does not make per-pixel motion vectors. FSR 2/3, DLSS and XeSS all need them.
+RT64's raster path, the one this port uses, does not make per-pixel motion vectors. FSR 2/3, DLSS and XeSS all need them.
 Adding them is a large change inside RT64, not a setting.
 
 ## What RT64 has
@@ -13,8 +13,11 @@ Adding them is a large change inside RT64, not a setting.
   `GameFrame` fills it by matching a draw's vertices with the previous frame's (`rt64_game_frame.cpp`, near line 684).
   The vertex processor (`rt64_vertex_processor.cpp`) turns it into a world-space velocity with the current and previous world matrices.
   All of this feeds frame interpolation (`framerate = display`), not the picture.
-- **Velocity in the ray-tracing path only.** `FbRendererRT.hlsli` writes `gHitVelocityDistance`.
-  That path is built only with `RT_ENABLED`, which this port does not set.
+- **Velocity and an upscaler hook in the ray-tracing path only.** `FbRendererRT.hlsli` writes `gHitVelocityDistance`,
+  and that path already fills a per-pixel flow texture, jitters the projection and passes both to an `Upscaler`
+  interface (`rt64_upscaler.h`; `rt64_framebuffer_renderer.cpp`, near lines 692 and 1130).
+  That path is built only with `RT_ENABLED`, which this port does not set. The interface is the place to plug
+  an upscaler into; the raster path still needs its own flow texture (step 1 below).
 - **The raster pass writes colour only.** `RasterPS.hlsl` has `SV_TARGET0` (colour) and `SV_TARGET1` (dual-source alpha for N64 blending).
   It has no motion-vector target.
 - **Depth.** Each framebuffer has a depth buffer, but the HUD and 2D layers draw into the same colour and depth targets as the 3D view.
