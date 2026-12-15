@@ -108,6 +108,11 @@ namespace {
         "# creeps on its own; lower it for a lighter touch.\n"
         "deadzone = 15\n"
         "\n"
+        "# Log detail: normal, or verbose (adds player 1's gamepad changes and a frame-rate line\n"
+        "# once a second to logs\\southpark.log, for a bug report; up to about 15 MB an hour of\n"
+        "# play, with no cap: set it back afterwards).\n"
+        "log_level = normal\n"
+        "\n"
         "# Mouse: on (a click in the window captures the mouse; it then aims like the N64 stick;\n"
         "# Escape lets it go) or off. Sensitivity 1 to 100. mouse_invert_y = yes: mouse up looks down.\n"
         "mouse = on\n"
@@ -297,6 +302,12 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
             return bad_value();
         }
         (key == "turn_sensitivity" ? current.turn_sensitivity : current.look_sensitivity) = (int)number;
+    }
+    else if (key == "log_level") {
+        if (!one_of(value, { "normal", "verbose" })) {
+            return bad_value();
+        }
+        current.log_verbose = value == "verbose";
     }
     else if (key == "deadzone") {
         char* end = nullptr;
@@ -546,6 +557,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         if (key == "turn_sensitivity") return std::to_string(current.turn_sensitivity);
         if (key == "look_sensitivity") return std::to_string(current.look_sensitivity);
         if (key == "deadzone") return std::to_string(current.deadzone);
+        if (key == "log_level") return current.log_verbose ? "verbose" : "normal";
         if (auto it = current.bindings.find(key); it != current.bindings.end()) return it->second;
         return {};
     };

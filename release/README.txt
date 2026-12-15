@@ -56,7 +56,9 @@ The game stands still while the menu is open.
 second; "Dead zone" sets the gamepad aim stick's dead zone (deadzone, below); "Monitor"
 picks the monitor the game opens on: Auto, Primary, or one by its name (from the next start);
 "Copy log" puts the end of this run's log on the clipboard for a bug report (your user
-folder written as %USERPROFILE%); "About" shows the version and the licences.
+folder written as %USERPROFILE%); "Log detail" set to Verbose adds player 1's gamepad
+presses and a frame-rate line each second to the log, for a bug report (up to 15 MB an hour;
+set it back afterwards); "About" shows the version and the licences.
 
 "Controls" opens the Controls page. The switch at its top shows one of two views:
 - Gamepad: a picture of a gamepad with what each button does in the game beside it (fire,
@@ -83,7 +85,8 @@ volume, fullscreen, msaa, fxaa (off or on; not with filter fsr, and nearest turn
 framerate, sticks, invert_look, api, gpu (auto, nvidia, amd, intel, or part of the card's
 name, for PCs with more than one graphics card), fps_counter (on shows game frames and shown
 pictures per second in the top-left corner; also in the in-game menu), monitor (auto,
-primary, or a monitor's name or part of it, as the log lists them at start).
+primary, or a monitor's name or part of it, as the log lists them at start), log_level
+(normal or verbose; "Log detail" in the menu).
 Any option also works on the command line:  --set aspect=expand
 
 Controls can be changed there too: key_a, key_b, key_z, key_start, key_l, key_r, key_c_up,

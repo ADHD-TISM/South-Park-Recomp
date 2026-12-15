@@ -33,8 +33,8 @@ namespace {
     int page = 0;   // 0 the settings rows, 1 the CONTROLS page, 2 the More page, 3 About
 
     // The More page: rows that are used less often.
-    enum MoreRow { MoreRumble, MoreDeadzone, MoreMonitor, MoreCopyLog, MoreAbout, MoreBack, MoreCount };
-    const char* const more_labels[MoreCount] = { "Test rumble", "Dead zone", "Monitor", "Copy log", "About", "Back" };
+    enum MoreRow { MoreRumble, MoreDeadzone, MoreMonitor, MoreLogDetail, MoreCopyLog, MoreAbout, MoreBack, MoreCount };
+    const char* const more_labels[MoreCount] = { "Test rumble", "Dead zone", "Monitor", "Log detail", "Copy log", "About", "Back" };
     std::string version_text = "?";   // main.cpp's version_string, for the About page (page 3)
     std::vector<std::string> monitors;   // by name, from main.cpp
     int mcursor = 0;
@@ -51,6 +51,7 @@ namespace {
         switch (row) {
         case MoreDeadzone: return std::to_string(set.deadzone) + " %";
         case MoreAbout: return ">";
+        case MoreLogDetail: return set.log_verbose ? "Verbose" : "Normal";
         case MoreMonitor: {
             // settings.cfg values come back in lower case: show the monitor's own spelling.
             if (set.monitor == "auto") return "Auto";
@@ -634,6 +635,10 @@ namespace {
             return key == Key::Ok ? Result::RumbleTest : Result::None;
         case MoreCopyLog:
             return key == Key::Ok ? Result::CopyLog : Result::None;
+        case MoreLogDetail:
+            set.log_verbose = !set.log_verbose;
+            note_change("log_level");
+            return Result::Changed;
         case MoreAbout:
             if (key == Key::Ok) {
                 page = 3;
@@ -1488,7 +1493,7 @@ namespace {
         paint(w, look::faint);
         std::string hint = more_note;
         if (hint.empty()) {
-            hint = mcursor == MoreDeadzone || mcursor == MoreMonitor ? "Left / Right: change" : mcursor == MoreBack ? "Enter / Cross: back" : "Enter / Cross: do it";
+            hint = mcursor == MoreDeadzone || mcursor == MoreMonitor || mcursor == MoreLogDetail ? "Left / Right: change" : mcursor == MoreBack ? "Enter / Cross: back" : "Enter / Cross: do it";
         }
         text(hint, -1, 1, left + 18, bottom - 23);
         text("Esc / Select: close", 1, 1, right - 18 - strip_w / 2.0f, bottom - 23);

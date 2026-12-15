@@ -164,6 +164,8 @@ namespace {
     }
     std::atomic_int turn_percent{ 100 }, look_percent{ 100 };   // turn_sensitivity, look_sensitivity
     std::atomic_int deadzone_percent{ 15 };                      // deadzone
+    std::atomic_bool log_verbose{ false };                       // log_level = verbose
+    std::atomic<uint32_t> log_verbose_epoch{ 0 };                // counts switches to verbose
     // Per port: SDL_GetTicks() of the last read in which its gamepad was used (a button, a
     // trigger or a stick past 30 %); 0 never. A pad used in the last minute that is unplugged
     // pauses the game in the settings menu; an idle one (a second pad left on) does not.
@@ -651,6 +653,28 @@ namespace {
             recomp::start_game(sp::game_id, "");
         }
         run_menu_script();
+        // log_level = verbose: game frames and pictures shown in the last second.
+        {
+            static uint32_t since = 0, tasks_then = 0;
+            static uint64_t shown_then = 0;
+            if (!log_verbose.load(std::memory_order_relaxed)) {
+                since = 0;   // switched on again later: the first line covers one second, not the gap
+            }
+            else {
+            const uint32_t now = SDL_GetTicks();
+            if (since == 0 || now - since >= 1000) {
+                const uint32_t tasks = sp::gfx_tasks.load(std::memory_order_relaxed);
+                const uint64_t shown = sp::presented_pictures();
+                if (since != 0) {
+                    fprintf(stderr, "[stats] %u ms: game %u frames, shown %llu pictures in %u ms\n", now,
+                        tasks - tasks_then, (unsigned long long)(shown - shown_then), now - since);
+                }
+                since = now;
+                tasks_then = tasks;
+                shown_then = shown;
+            }
+            }
+        }
         // SP_PAD_UNPLUG_AT=ms (test aid): at that time, act as if port 1's gamepad, in use, was
         // unplugged (no real pad is touched).
         {
@@ -1437,6 +1461,12 @@ namespace {
         turn_percent.store(sp::settings().turn_sensitivity, std::memory_order_relaxed);
         look_percent.store(sp::settings().look_sensitivity, std::memory_order_relaxed);
         deadzone_percent.store(sp::settings().deadzone, std::memory_order_relaxed);
+        if (log_verbose.exchange(sp::settings().log_verbose) != sp::settings().log_verbose) {
+            fprintf(stderr, "[log] level %s\n", sp::settings().log_verbose ? "verbose" : "normal");
+            if (sp::settings().log_verbose) {
+                log_verbose_epoch.fetch_add(1);   // the pad and frame-rate lines start afresh
+            }
+        }
         mouse_on.store(sp::settings().mouse, std::memory_order_relaxed);
         mouse_speed.store(sp::settings().mouse_sensitivity, std::memory_order_relaxed);
         mouse_invert.store(sp::settings().mouse_invert_y, std::memory_order_relaxed);
@@ -1701,6 +1731,32 @@ namespace {
             in_menu = std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + sp::ram::menu_depth)).load(std::memory_order_relaxed);
         }
 
+        if (controller != nullptr && controller_num == 0 && log_verbose.load(std::memory_order_relaxed)) {
+            // log_level = verbose: player 1's gamepad, so a bug report shows what was pressed: a line
+            // when a button changes, or a stick or trigger moves more than 5 % since the last line
+            // (a resting stick that jitters writes nothing). Values in percent. Game thread only.
+            static uint32_t last_buttons = 0, seen_epoch = 0;
+            static int last_axes[SDL_CONTROLLER_AXIS_MAX] = {};
+            const uint32_t epoch = log_verbose_epoch.load(std::memory_order_relaxed);
+            bool changed = epoch != seen_epoch;   // just switched on: write the current state once
+            seen_epoch = epoch;
+            uint32_t now_buttons = 0;
+            for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX && i < 32; i++) {
+                if (SDL_GameControllerGetButton(controller, (SDL_GameControllerButton)i)) now_buttons |= 1u << i;
+            }
+            int axes[SDL_CONTROLLER_AXIS_MAX];
+            for (int i = 0; i < SDL_CONTROLLER_AXIS_MAX; i++) {
+                axes[i] = SDL_GameControllerGetAxis(controller, (SDL_GameControllerAxis)i);
+                changed = changed || std::abs(axes[i] - last_axes[i]) > 1638;
+            }
+            if (changed || now_buttons != last_buttons) {
+                auto pc = [](int v) { return v * 100 / 32767; };
+                fprintf(stderr, "[pad] %u ms: buttons %05X left %d,%d right %d,%d triggers %d,%d\n", SDL_GetTicks(),
+                    now_buttons, pc(axes[0]), pc(axes[1]), pc(axes[2]), pc(axes[3]), pc(axes[4]), pc(axes[5]));
+                last_buttons = now_buttons;
+                std::memcpy(last_axes, axes, sizeof axes);
+            }
+        }
         if (controller != nullptr) {
             // In use: any button or a trigger or stick past 30 % (a cheap look, once per read).
             {
