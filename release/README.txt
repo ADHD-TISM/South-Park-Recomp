@@ -129,6 +129,8 @@ Licences
 --------
 This program is built on N64Recomp (MIT), N64ModernRuntime (GPL-3.0), RT64 (MIT) and the
 libraries they use; it ships SDL2 (zlib) and the DirectX Shader Compiler DLLs beside it.
+dxil.dll is Microsoft's; its use is under the Microsoft Software License Terms in
+licenses/DXC-LICENSE-MS.txt.
 licenses/third-party.txt lists every one with its version or commit and its licence; the licence texts
 are in the same "licenses" folder. The program as a whole is under the GNU General Public License version 3. The source for this build is in the
 archive SouthParkRecompiled-<version>-source.zip published with it, and at

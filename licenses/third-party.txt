@@ -51,11 +51,16 @@ Files beside the program
 ------------------------
 
 SDL2.dll        SDL 2.26.3                                       zlib    SDL2-zlib.txt
-dxcompiler.dll  DirectX Shader Compiler 1.7.0.4147 (0dc8d9060)   University of Illinois/NCSA, with the
-                notices of the code it contains                          DXC-LICENSE.txt, DXC-ThirdPartyNotices.txt
-dxil.dll        DXIL signing library from the DirectX Shader Compiler release v1.7.2212 (December 2022),
-                Copyright (c) Microsoft Corporation. Its licence is Microsoft's LICENSE-MS.txt
-                for that release (text not added yet).
+dxcompiler.dll  DirectX Shader Compiler 1.10.2611.19 (b6a4228f9, University of Illinois/NCSA, with the
+                release v1.10.2611, dxc_2026_11_26.zip)          notices of the code it contains (the
+                                                                 repository's licence and third-party notices
+                                                                 at tag v1.10.2611), and MIT (the release
+                                                                 zip's MIT licence file):
+                                                                         DXC-LICENSE.txt, DXC-ThirdPartyNotices.txt,
+                                                                         DXC-MIT.txt
+dxil.dll        DXIL signing library 1.10.2611.19 from the same  Microsoft Software License Terms (the
+                release, Copyright (c) Microsoft Corporation     release zip's Microsoft licence file):
+                                                                         DXC-LICENSE-MS.txt
 
 Pictures
 --------

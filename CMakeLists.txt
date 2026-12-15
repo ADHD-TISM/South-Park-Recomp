@@ -101,11 +101,21 @@ target_link_directories(${SP_PROGRAM} PRIVATE ${SDL2_DIR_WIN}/lib/x64)
 target_link_libraries(${SP_PROGRAM} PRIVATE RecompiledFuncs librecomp ultramodern rt64 SDL2 SDL2main Winmm.lib mincore.lib DbgHelp.lib)
 
 if (WIN32)
+    # The DXC DLL pair the release ships: v1.10.2611, put in lib/dxc by tools/fetch_dxc.py.
+    # Without it, RT64's own v1.7.2212 pair (its dxil.dll may not be redistributed; release.py
+    # refuses it). The two DLLs must come from one release: a new dxil.dll with the old
+    # dxcompiler.dll hangs at start. Checked at configure time: run cmake again after fetch_dxc.
+    if (EXISTS "${CMAKE_SOURCE_DIR}/lib/dxc/dxil.dll" AND EXISTS "${CMAKE_SOURCE_DIR}/lib/dxc/dxcompiler.dll")
+        set(SP_DXC_DIR "${CMAKE_SOURCE_DIR}/lib/dxc")
+    else()
+        set(SP_DXC_DIR "${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64")
+        message(WARNING "lib/dxc lacks dxil.dll or dxcompiler.dll: RT64's DXC v1.7.2212 DLLs are used (run python tools/fetch_dxc.py, then cmake again)")
+    endif()
     add_custom_command(TARGET ${SP_PROGRAM} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SDL2_DIR_WIN}/lib/x64/SDL2.dll"
-            "${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxil.dll"
-            "${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64/dxcompiler.dll"
+            "${SP_DXC_DIR}/dxil.dll"
+            "${SP_DXC_DIR}/dxcompiler.dll"
             $<TARGET_FILE_DIR:${SP_PROGRAM}>)
 endif()
 

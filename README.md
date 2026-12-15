@@ -54,7 +54,8 @@ Windows only so far. `NOTES.md` is the working log: toolchain, library commits, 
 test command.
 
 1. Clone N64Recomp, N64ModernRuntime, rt64 and n64sym into `lib/` at the commits listed under "Toolchain" in
-   `NOTES.md`, and apply the patches in `patches/`.
+   `NOTES.md`, and apply the patches in `patches/`. Then `python tools/fetch_dxc.py` puts the DirectX Shader
+   Compiler DLL pair the release ships (v1.10.2611, a 32.5 MB download, checked by SHA-256) in `lib/dxc/`.
 2. Put `South Park (USA).z64` in the project folder.
 3. `./regen.sh` writes the symbol lists and `RecompiledFuncs/` from the ROM. RSPRecomp with `aspMain.us.toml` writes
    the audio microcode (`rsp/aspMain.cpp`).

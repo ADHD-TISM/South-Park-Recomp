@@ -55,6 +55,23 @@ def main():
     if home in data or home.replace(b'/', b'\\') in data:
         fail('the program holds the path of this PC user folder')
 
+    # The DXC pair must be v1.10.2611 from tools/fetch_dxc.py (the sums it checks), in both
+    # build folders: RT64's v1.7.2212 dxil.dll may not be redistributed.
+    # Loaded by path: putting tools/ on sys.path would let tools/dis.py shadow the standard dis.
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('fetch_dxc', os.path.join('tools', 'fetch_dxc.py'))
+    fetch_dxc = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fetch_dxc)
+    for folder in ('build', 'build-br'):
+        for name, digest in fetch_dxc.FILES.values():
+            path = os.path.join(folder, name)
+            data_ok = False
+            if os.path.isfile(path):
+                with open(path, 'rb') as f:
+                    data_ok = fetch_dxc.sha256(f.read()) == digest
+            if not data_ok:
+                fail(path + ' is not the DXC v1.10.2611 file: run python tools/fetch_dxc.py, cmake again, build')
+
     shared = [
         ('build/SDL2.dll', 'SDL2.dll'),
         ('build/dxcompiler.dll', 'dxcompiler.dll'),

@@ -913,6 +913,11 @@ WARNING: do not pass backslash escapes through a bash heredoc in this environmen
   - N64ModernRuntime `e4342ae` + `patches/N64ModernRuntime.patch`
   - rt64 `23cab60` (the commit Zelda64Recomp pins) + `patches/rt64.patch`
   - n64sym `ccf4600` (signatures only), Zelda64Recomp (reference only)
+  - `lib/dxc/`: dxcompiler.dll + dxil.dll from DXC release v1.10.2611, written by
+    `python tools/fetch_dxc.py [zip]` (SHA-256 checked); CMake copies them beside the program (run
+    cmake again after fetching), else RT64's v1.7.2212 pair with a warning. release.py refuses any
+    other pair in build/ or build-br/. The two DLLs must match: the new dxil.dll with the old
+    dxcompiler.dll hangs at start (2026-12-12).
 
 ## Memory layout (the hard part)
 
