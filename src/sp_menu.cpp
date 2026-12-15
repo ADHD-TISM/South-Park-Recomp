@@ -13,6 +13,7 @@
 #include <Windows.h>
 
 #include "sp_game.h"
+#include "sp_logpriv.h"
 #include "sp_settings.h"
 
 namespace {
@@ -570,7 +571,7 @@ namespace {
             std::string error;
             if (!sp::save_settings(changed_keys, error)) {
                 // Keep the keys: the next close of the menu tries again.
-                fprintf(stderr, "[sp] %s\n", error.c_str());
+                fprintf(stderr, "[sp] %s\n", sp::log_redact(error).c_str());
             }
             else {
                 changed_keys.clear();

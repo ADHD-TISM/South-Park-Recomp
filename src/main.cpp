@@ -42,6 +42,7 @@
 #include "sp_render.h"
 #include "sp_settings.h"
 #include "sp_menu.h"
+#include "sp_logpriv.h"
 
 #include "recomp_overlays.inl"   // RecompiledFuncs/ or RecompiledFuncs.br/, see CMakeLists.txt
 
@@ -206,7 +207,7 @@ namespace {
     std::atomic_bool game_start_requested = false;
 
     void message_box(const char* msg) {
-        fprintf(stderr, "%s\n", msg);
+        fprintf(stderr, "%s\n", sp::log_redact(msg).c_str()); // the box keeps the whole path
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, sp::program_title, msg, nullptr);
     }
 
@@ -226,7 +227,7 @@ namespace {
         }
         else if (std::getenv("RECOMPLAUNCHER") != nullptr) {
             // RecompLauncher shows its own message for the exit code; a box would block it.
-            fprintf(stderr, "%s\n", msg.c_str());
+            fprintf(stderr, "%s\n", sp::log_redact(msg).c_str());
         }
         else {
             message_box(msg.c_str());
@@ -1011,7 +1012,7 @@ namespace {
                     size_t hash_comment = line.find("//");
                     text += line.substr(0, hash_comment) + ";";
                 }
-                fprintf(stderr, "[sp] pad script file %s: %zu bytes\n", path, text.size());
+                fprintf(stderr, "[sp] pad script file %s: %zu bytes\n", sp::log_path(path).c_str(), text.size());
             }
             if (const char* env = std::getenv("SP_PAD_SCRIPT")) {
                 text += env;
@@ -2443,6 +2444,7 @@ namespace {
 }
 
 int main(int argc, char** argv) {
+    sp::log_private_init(); // before anything logs a path
     sp::install_crash_handler();
     setvbuf(stderr, nullptr, _IONBF, 0);
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -2537,7 +2539,7 @@ int main(int argc, char** argv) {
     // Nor this line: the launcher shows the step's last lines to the player on a failure.
     if (!prepare_mode) {
         open_log_file(data_dir);
-        fprintf(stderr, "[sp] %s %s, data folder %s\n", sp::program_title, version_string.c_str(), path_text(data_dir).c_str());
+        fprintf(stderr, "[sp] %s %s, data folder %s\n", sp::program_title, version_string.c_str(), sp::log_path(path_text(data_dir)).c_str());
     }
     recomp::register_config_path(data_dir);
 
@@ -2546,7 +2548,7 @@ int main(int argc, char** argv) {
     if (!prepare_mode) {
         std::string error;
         if (!sp::load_settings(data_dir, error)) {
-            fprintf(stderr, "[sp] %s\n", error.c_str());
+            fprintf(stderr, "[sp] %s\n", sp::log_redact(error).c_str());
         }
         for (const std::string& assignment : setting_overrides) {
             if (!sp::apply_setting(assignment, error)) {
@@ -2642,7 +2644,7 @@ int main(int argc, char** argv) {
                 // Only this game's own marker comes back after a repair.
                 marker_removed = marker == this_game && retire_setup_marker(data_dir);
                 if (!marker_removed && !(marker == Game::Damaged && std::filesystem::remove(data_dir / "setup.done", ec))) {
-                    fprintf(stderr, "[sp] could not remove %s: the launcher may still count the game as set up\n", path_text(data_dir / "setup.done").c_str());
+                    fprintf(stderr, "[sp] could not remove %s: the launcher may still count the game as set up\n", sp::log_path(path_text(data_dir / "setup.done")).c_str());
                 }
             }
         }
