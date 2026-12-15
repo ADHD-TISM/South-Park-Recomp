@@ -178,8 +178,10 @@ namespace {
             fprintf(stderr, "[sp] could not back up the Controller Pak file; saving goes on without a new backup\n");
             return;
         }
-        // Oldest first: bak2 -> bak3, bak1 -> bak2. A missing one is skipped. If a step fails,
-        // the backups stay as they are and no new one is made, so none is overwritten.
+        // Oldest first: bak2 -> bak3, bak1 -> bak2. A missing one is skipped. If a step fails, no
+        // new backup is made; if bak2 -> bak3 worked and bak1 -> bak2 failed, the old .bak3 (the
+        // copy this rotation drops anyway) is gone and .bak2 is empty until the next run; likewise
+        // .bak1 if the rotation works and the last rename below fails.
         for (int n = 2; n >= 1; n--) {
             const bool there = std::filesystem::exists(backup(n), ec);
             if (ec || (there && !replace_file(backup(n), backup(n + 1)))) {
@@ -460,6 +462,10 @@ namespace {
         }
         format_pak();
         pak_needs_create = true;
+        // No readable pak existed before this run (an unreadable one is kept as .bad-*), so there is
+        // nothing to back up: a blank pak copied to
+        // .bak1 would only push an older, real save out of .bak3.
+        pak_backed_up = true;
         if (!save_pak()) {
             // No file is there now, so the next block write tries the whole image again.
             fprintf(stderr, "[sp] could not write the Controller Pak file; the next save tries again\n");
