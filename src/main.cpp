@@ -294,19 +294,90 @@ namespace {
         return {};
     }
 
-    // Prefer an ultrawide 3440x1440 display when one is present (SP_DISPLAY=<index> overrides).
+    // The monitors by their own names, as SDL gives them (Windows: the monitor's friendly name,
+    // e.g. "Dell AW3418DW", the same across starts, unlike \\.\DISPLAYn). A name that two
+    // monitors share gets " (2)", " (3)" on the later ones. Printable ASCII only (other bytes
+    // become '?'; the menu draws ANSI text, settings.cfg holds no '#'), 48 characters at most,
+    // so a name with its number always fits the setting's 64.
+    std::vector<std::string> monitor_names() {
+        std::vector<std::string> names, bases;
+        const int count = SDL_GetNumVideoDisplays();
+        for (int i = 0; i < count; i++) {
+            const char* raw = SDL_GetDisplayName(i);
+            std::string name = raw != nullptr && raw[0] != 0 ? raw : "Monitor " + std::to_string(i + 1);
+            for (char& c : name) {
+                if (c == '#' || (unsigned char)c < 0x20 || (unsigned char)c >= 0x7F) c = '?';
+            }
+            if (name.size() > 48) name.resize(48);
+            int same = 1;
+            for (const std::string& earlier : bases) {
+                if (earlier == name) same++;
+            }
+            bases.push_back(name);
+            names.push_back(same > 1 ? name + " (" + std::to_string(same) + ")" : name);
+        }
+        return names;
+    }
+
+    std::string lower(std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        return text;
+    }
+
+    // The display the window opens on: the monitor setting (SP_DISPLAY=<index> overrides, for
+    // tests). auto: a 3440x1440 display if there is one, else the first; primary: the one at
+    // (0, 0); otherwise the monitor whose name equals the setting, else the first whose name holds
+    // it (case ignored). A name not connected gives the primary monitor. Logs the list once.
     int pick_display() {
+        const std::vector<std::string> names = monitor_names();
+        sp::menu::set_monitor_names(names);
         if (const char* env = std::getenv("SP_DISPLAY")) {
             return std::atoi(env);
         }
-        int count = SDL_GetNumVideoDisplays();
+        const int count = (int)names.size();
+        int primary = 0;
         for (int i = 0; i < count; i++) {
             SDL_Rect bounds;
-            if (SDL_GetDisplayBounds(i, &bounds) == 0 && bounds.w == 3440 && bounds.h == 1440) {
-                return i;
+            if (SDL_GetDisplayBounds(i, &bounds) == 0 && bounds.x == 0 && bounds.y == 0) {
+                primary = i;
             }
         }
-        return 0;
+        const std::string want = lower(sp::settings().monitor);
+        int chosen = -1;
+        if (want == "auto") {
+            chosen = primary;
+            for (int i = 0; i < count; i++) {
+                SDL_Rect bounds;
+                if (SDL_GetDisplayBounds(i, &bounds) == 0 && bounds.w == 3440 && bounds.h == 1440) {
+                    chosen = i;
+                    break;
+                }
+            }
+        }
+        else if (want == "primary") {
+            chosen = primary;
+        }
+        else {
+            for (int i = 0; i < count && chosen < 0; i++) {
+                if (lower(names[i]) == want) chosen = i;
+            }
+            for (int i = 0; i < count && chosen < 0; i++) {
+                if (lower(names[i]).find(want) != std::string::npos) chosen = i;
+            }
+            if (chosen < 0) {
+                fprintf(stderr, "[sp] monitor \"%s\" is not connected: the primary monitor is used\n", sp::settings().monitor.c_str());
+                chosen = primary;
+            }
+        }
+        std::string list;
+        for (int i = 0; i < count; i++) {
+            SDL_Rect bounds{};
+            SDL_GetDisplayBounds(i, &bounds);
+            list += (i ? ", " : "") + std::string("\"") + names[i] + "\" " + std::to_string(bounds.w) + "x" +
+                std::to_string(bounds.h) + (i == primary ? " (primary)" : "");
+        }
+        fprintf(stderr, "[sp] monitors: %s; opening on \"%s\"\n", list.c_str(), count > 0 ? names[chosen].c_str() : "?");
+        return chosen;
     }
 
     ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callbacks_t::gfx_data_t) {

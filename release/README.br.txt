@@ -54,7 +54,8 @@ picture filter, anti-aliasing, frame rate, gamepad sticks and look direction at 
 settings.cfg when it closes. "Quit game" ends the game.
 The game stands still while the menu is open.
 "More" opens a second page: "Test rumble" shakes every connected gamepad for half a
-second; "Dead zone" sets the gamepad aim stick's dead zone (deadzone, below).
+second; "Dead zone" sets the gamepad aim stick's dead zone (deadzone, below); "Monitor"
+picks the monitor the game opens on: Auto, Primary, or one by its name (from the next start).
 
 "Controls" opens the Controls page. The switch at its top shows one of two views:
 - Gamepad: a picture of a gamepad with what each button does in the game beside it (fire,
@@ -80,7 +81,8 @@ settings.cfg in the data folder, made on the first start, one commented line per
 volume, fullscreen, msaa, fxaa (off or on; not with filter fsr, and nearest turns sharp with it), resolution, filter (sharp, fsr, bilinear or nearest), aspect (original or expand = widescreen),
 framerate, sticks, invert_look, api, gpu (auto, nvidia, amd, intel, or part of the card's
 name, for PCs with more than one graphics card), fps_counter (on shows game frames and shown
-pictures per second in the top-left corner; also in the in-game menu).
+pictures per second in the top-left corner; also in the in-game menu), monitor (auto,
+primary, or a monitor's name or part of it, as the log lists them at start).
 Any option also works on the command line:  --set aspect=expand
 
 Controls can be changed there too: key_a, key_b, key_z, key_start, key_l, key_r, key_c_up,

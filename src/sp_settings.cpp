@@ -58,6 +58,11 @@ namespace {
         "# FXAA edge smoothing on the finished picture: off or on. Works with msaa; not with filter = fsr.\n"
         "fxaa = off\n"
         "\n"
+        "# Monitor the game opens on: auto (a 3440x1440 monitor if there is one, else the first),\n"
+        "# primary, or the monitor's name or any part of it, as the log lists them at start\n"
+        "# (case ignored; \"Name (2)\" for the second of two with one name). Used from the next start.\n"
+        "monitor = auto\n"
+        "\n"
         "# Render resolution: auto (match the window), or 1x, 2x, 4x or 8x the original.\n"
         "resolution = auto\n"
         "\n"
@@ -247,6 +252,14 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
             return bad_value();
         }
         current.start = value;
+    }
+    else if (key == "monitor") {
+        // Same rules as gpu: the value is saved and logged.
+        if (value.empty() || value.size() > 64 ||
+            std::any_of(value.begin(), value.end(), [](unsigned char c) { return c == '#' || c < 0x20 || c == 0x7F; })) {
+            return bad_value();
+        }
+        current.monitor = value;
     }
     else if (key == "gpu") {
         // auto, a vendor name, or part of the card's name (matched without regard to case).
@@ -521,6 +534,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         if (key == "invert_look") return current.invert_look ? "yes" : "no";
         if (key == "api") return current.api;
         if (key == "gpu") return current.gpu;
+        if (key == "monitor") return current.monitor;
         if (key == "start") return current.start;
         if (key == "fps_counter") return current.fps_counter ? "on" : "off";
         if (key == "fxaa") return current.fxaa ? "on" : "off";

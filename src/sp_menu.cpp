@@ -33,15 +33,30 @@ namespace {
     int page = 0;   // 0 the settings rows, 1 the CONTROLS page, 2 the More page
 
     // The More page: rows that are used less often.
-    enum MoreRow { MoreRumble, MoreDeadzone, MoreBack, MoreCount };
-    const char* const more_labels[MoreCount] = { "Test rumble", "Dead zone", "Back" };
+    enum MoreRow { MoreRumble, MoreDeadzone, MoreMonitor, MoreBack, MoreCount };
+    const char* const more_labels[MoreCount] = { "Test rumble", "Dead zone", "Monitor", "Back" };
+    std::vector<std::string> monitors;   // by name, from main.cpp
     int mcursor = 0;
     std::string more_note;   // shown on the More page's footer until the cursor moves
+
+    std::string lower_text(std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+        return text;
+    }
 
     std::string more_value(int row) {
         const sp::Settings& set = sp::settings();
         switch (row) {
         case MoreDeadzone: return std::to_string(set.deadzone) + " %";
+        case MoreMonitor: {
+            // settings.cfg values come back in lower case: show the monitor's own spelling.
+            if (set.monitor == "auto") return "Auto";
+            if (set.monitor == "primary") return "Primary";
+            for (const std::string& name : monitors) {
+                if (lower_text(name) == lower_text(set.monitor)) return name;
+            }
+            return set.monitor;
+        }
         default: return {};
         }
     }
@@ -623,6 +638,20 @@ namespace {
             note_change("deadzone");
             return Result::Changed;
         }
+        case MoreMonitor: {
+            // auto, primary, then each monitor by name. Saved with the other settings when the
+            // menu closes; the window moves at the next start.
+            std::vector<std::string> order = { "auto", "primary" };
+            order.insert(order.end(), monitors.begin(), monitors.end());
+            int at = 0;
+            for (int i = 0; i < (int)order.size(); i++) {
+                if (lower_text(order[i]) == lower_text(set.monitor)) at = i;
+            }
+            set.monitor = order[(at + dir + (int)order.size()) % (int)order.size()];
+            note_change("monitor");
+            more_note = "Used from the next start";
+            return Result::None;
+        }
         case MoreBack:
             if (key == Key::Ok) {
                 page = 0;
@@ -965,6 +994,11 @@ sp::menu::Result sp::menu::press(Key key) {
         return step(cursor, 1) ? Result::Changed : Result::None;
     }
     return Result::None;
+}
+
+void sp::menu::set_monitor_names(const std::vector<std::string>& names) {
+    std::lock_guard guard{ lock };
+    monitors = names;
 }
 
 void sp::menu::set_key_resolver(int (*resolve)(const char* name)) {
@@ -1360,7 +1394,7 @@ namespace {
         paint(w, look::faint);
         std::string hint = more_note;
         if (hint.empty()) {
-            hint = mcursor == MoreDeadzone ? "Left / Right: change" : mcursor == MoreBack ? "Enter / Cross: back" : "Enter / Cross: do it";
+            hint = mcursor == MoreDeadzone || mcursor == MoreMonitor ? "Left / Right: change" : mcursor == MoreBack ? "Enter / Cross: back" : "Enter / Cross: do it";
         }
         text(hint, -1, 1, left + 18, bottom - 23);
         text("Esc / Select: close", 1, 1, right - 18 - strip_w / 2.0f, bottom - 23);

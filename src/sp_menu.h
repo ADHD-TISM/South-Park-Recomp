@@ -2,6 +2,8 @@
 #define SP_MENU_H
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 // In-game settings menu, drawn over the game's picture.
 // Open: Escape on the keyboard, Back (Select) or Guide on a gamepad.
@@ -27,6 +29,8 @@ namespace sp {
         // Turns a key name as settings.cfg holds it into a key code (0 = unknown), with the
         // aliases the game accepts, so the page compares keys, not spellings. Set by main.cpp.
         void set_key_resolver(int (*resolve)(const char* name));
+        // The monitors by name (main.cpp, at start), for the More page's Monitor row.
+        void set_monitor_names(const std::vector<std::string>& names);
         // F11 and Alt+Enter: change the fullscreen setting under the menu's lock.
         void set_fullscreen(bool fullscreen);
         // GetTickCount() time of the last frame the menu was put into a display list; 0 = never.
