@@ -25,12 +25,26 @@ namespace {
     int cursor = 0;
     std::vector<std::string> changed_keys;
 
-    enum Row { RowResume, RowControls, RowVolume, RowWindow, RowAspect, RowResolution, RowFilter, RowMsaa, RowFramerate, RowSticks, RowLook, RowTurnSpeed, RowLookSpeed, RowFps, RowRumbleTest, RowQuit, RowCount };
+    enum Row { RowResume, RowControls, RowVolume, RowWindow, RowAspect, RowResolution, RowFilter, RowMsaa, RowFramerate, RowSticks, RowLook, RowTurnSpeed, RowLookSpeed, RowFps, RowMore, RowQuit, RowCount };
     const char* const labels[RowCount] = {
         "Resume", "Controls", "Volume", "Window mode", "Picture shape", "Render resolution", "Picture filter", "Anti-aliasing",
-        "Frame rate", "Gamepad sticks", "Look up and down", "Turn speed", "Look speed", "FPS counter", "Test rumble", "Quit game",
+        "Frame rate", "Gamepad sticks", "Look up and down", "Turn speed", "Look speed", "FPS counter", "More", "Quit game",
     };
-    int page = 0;   // 0 the settings rows, 1 the CONTROLS page
+    int page = 0;   // 0 the settings rows, 1 the CONTROLS page, 2 the More page
+
+    // The More page: rows that are used less often.
+    enum MoreRow { MoreRumble, MoreDeadzone, MoreBack, MoreCount };
+    const char* const more_labels[MoreCount] = { "Test rumble", "Dead zone", "Back" };
+    int mcursor = 0;
+    std::string more_note;   // shown on the More page's footer until the cursor moves
+
+    std::string more_value(int row) {
+        const sp::Settings& set = sp::settings();
+        switch (row) {
+        case MoreDeadzone: return std::to_string(set.deadzone) + " %";
+        default: return {};
+        }
+    }
 
     std::string value_text(int row) {
         const sp::Settings& set = sp::settings();
@@ -579,6 +593,46 @@ namespace {
         }
     }
 
+    // The More page's keys. Back and the Back row return to the settings rows.
+    sp::menu::Result more_press(sp::menu::Key key) {
+        using sp::menu::Key;
+        using sp::menu::Result;
+        sp::Settings& set = sp::settings();
+        switch (key) {
+        case Key::Up:
+        case Key::Down:
+            mcursor = (mcursor + (key == Key::Up ? MoreCount - 1 : 1)) % MoreCount;
+            more_note.clear();
+            return Result::None;
+        case Key::Back:
+            page = 0;
+            return Result::None;
+        default:
+            break;
+        }
+        const int dir = key == Key::Left ? -1 : 1;
+        switch (mcursor) {
+        case MoreRumble:
+            return key == Key::Ok ? Result::RumbleTest : Result::None;
+        case MoreDeadzone: {
+            const int next = std::clamp(set.deadzone + dir * 5, 0, 50);
+            if (next == set.deadzone) {
+                return Result::None;
+            }
+            set.deadzone = next;
+            note_change("deadzone");
+            return Result::Changed;
+        }
+        case MoreBack:
+            if (key == Key::Ok) {
+                page = 0;
+            }
+            return Result::None;
+        default:
+            return Result::None;
+        }
+    }
+
     // ------------------------------------------------------------------ drawing
     // Memory above the game's 8 MB and the backdrop stubs (sp_render.cpp), below the recomp
     // heap at 16 MB: the display list at 12 MB, text strips after it.
@@ -868,6 +922,9 @@ sp::menu::Result sp::menu::press(Key key) {
     if (page == 1) {
         return controls_press(key);
     }
+    if (page == 2) {
+        return more_press(key);
+    }
     switch (key) {
     case Key::Toggle:
     case Key::Back:
@@ -895,8 +952,11 @@ sp::menu::Result sp::menu::press(Key key) {
             notice.clear();
             return Result::None;
         }
-        if (cursor == RowRumbleTest) {
-            return Result::RumbleTest;
+        if (cursor == RowMore) {
+            page = 2;
+            mcursor = 0;
+            more_note.clear();
+            return Result::None;
         }
         if (cursor == RowQuit) {
             close_menu();
@@ -1266,6 +1326,46 @@ namespace {
         }
     }
 
+    // The More page: the same panel as the settings rows, with its own rows. Called with `lock` held.
+    void draw_more(uint8_t* rdram, Writer& w, int& slot) {
+        const float left = 70.0f, right = 410.0f, top = 22.0f, bottom = 338.0f;
+        const float row_top = 56.0f, row_pitch = 15.6f;
+        draw_panel(w, left, top, right, bottom);
+        draw_focus(w, left + 8, row_top + mcursor * row_pitch - 2.2f, right - 8, row_top + mcursor * row_pitch + 14.2f);
+        auto text = [&](const std::string& s, int align, int font, float x, float y) {
+            render_strip(rdram, slot, s, align, font);
+            w.strip(slot++, x, y);
+        };
+        w.text_mode();
+        paint(w, look::title);
+        text("More", -1, 0, left + 14, top + 8);
+        for (int row = 0; row < MoreCount; row++) {
+            const float y = row_top + row * row_pitch;
+            const bool sel = row == mcursor;
+            paint(w, sel ? look::title : look::text);
+            text(more_labels[row], -1, 1, left + 18, y);
+            const std::string value = more_value(row);
+            if (!value.empty()) {
+                paint(w, sel ? look::title : look::value);
+                text(value, 1, 1, right - 18 - strip_w / 2.0f, y);
+            }
+            else {
+                slot++;
+            }
+        }
+        w.fill_mode();
+        paint(w, look::divider);
+        w.rect(left + 12, bottom - 30, right - 12, bottom - 29.2f);
+        w.text_mode();
+        paint(w, look::faint);
+        std::string hint = more_note;
+        if (hint.empty()) {
+            hint = mcursor == MoreDeadzone ? "Left / Right: change" : mcursor == MoreBack ? "Enter / Cross: back" : "Enter / Cross: do it";
+        }
+        text(hint, -1, 1, left + 18, bottom - 23);
+        text("Esc / Select: close", 1, 1, right - 18 - strip_w / 2.0f, bottom - 23);
+    }
+
     // The CONTROLS page. Called with `lock` held; `slot` is the next free text strip.
     void draw_controls(uint8_t* rdram, Writer& w, int& slot) {
         const float left = 20.0f, right = 460.0f, top = 22.0f, bottom = 338.0f;
@@ -1526,6 +1626,12 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
         hook_into_list(w, found, sync_form);
         return;
     }
+    if (page == 2) {
+        int slot = 0;
+        draw_more(rdram, w, slot);
+        hook_into_list(w, found, sync_form);
+        return;
+    }
 
     const float left = 70.0f, right = 410.0f, top = 22.0f, bottom = 338.0f;
     const float row_top = 56.0f, row_pitch = 15.6f;   // 16 rows above the footer at 308
@@ -1548,9 +1654,10 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
         else if (row == RowQuit) w.color(255, 120, 120, 255);
         else paint(w, look::text);
         text(labels[row], -1, 1, left + 18, y);
-        std::string value = row == RowControls ? std::string(">") : value_text(row);
+        const bool opens_page = row == RowControls || row == RowMore;
+        std::string value = opens_page ? std::string(">") : value_text(row);
         if (!value.empty()) {
-            paint(w, sel ? look::title : row == RowControls ? look::muted : look::value);
+            paint(w, sel ? look::title : opens_page ? look::muted : look::value);
             text(value, 1, 1, right - 18 - strip_w / 2.0f, y);
         }
         else {

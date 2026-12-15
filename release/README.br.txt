@@ -53,7 +53,8 @@ selects, Circle or Escape closes. It changes volume, window mode, picture shape,
 picture filter, anti-aliasing, frame rate, gamepad sticks and look direction at once, and saves them to
 settings.cfg when it closes. "Quit game" ends the game.
 The game stands still while the menu is open.
-"Test rumble" shakes every connected gamepad for half a second.
+"More" opens a second page: "Test rumble" shakes every connected gamepad for half a
+second; "Dead zone" sets the gamepad aim stick's dead zone (deadzone, below).
 
 "Controls" opens the Controls page. The switch at its top shows one of two views:
 - Gamepad: a picture of a gamepad with what each button does in the game beside it (fire,
