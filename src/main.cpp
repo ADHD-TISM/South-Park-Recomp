@@ -43,6 +43,7 @@
 #include "sp_settings.h"
 #include "sp_menu.h"
 #include "sp_logpriv.h"
+#include "sp_shot.h"
 
 #include "recomp_overlays.inl"   // RecompiledFuncs/ or RecompiledFuncs.br/, see CMakeLists.txt
 
@@ -119,6 +120,8 @@ namespace {
     };
 #ifdef _WIN32
     HWND window_hwnd = nullptr;
+    // F12 saves the window's picture here (<data>\screenshots). Set once in main.
+    std::filesystem::path screenshot_dir;
     // Window thread: SDL calls this for each Windows message its event pump takes from the
     // queue, in arrival order, before TranslateMessage and before update_gfx handles the SDL
     // events of that pump. It ends return_held_back (set by the Alt+Enter key event) on the main
@@ -420,9 +423,25 @@ namespace {
         }
     }
 
+    // F12: a screenshot, only with the settings menu closed (the menu is drawn into the game's
+    // picture). Window thread.
+    void screenshot_key() {
+#ifdef _WIN32
+        // The last picture with the menu in it stays on screen until the game draws again: wait
+        // 150 ms after the menu was last drawn.
+        const uint32_t drawn = sp::menu::last_draw_ms();
+        if (sp::menu::is_open() || (drawn != 0 && GetTickCount() - drawn < 150)) {
+            fprintf(stderr, "[shot] F12 with the settings menu on screen: no screenshot\n");
+        }
+        else if (!screenshot_dir.empty()) {
+            sp::take_screenshot(window_hwnd, screenshot_dir, "southpark");
+        }
+#endif
+    }
+
     // SP_MENU_SCRIPT="ms:key;ms:key;..." (test aid): menu keys at times from the first call.
-    // Keys: toggle, up, down, left, right, ok, back; also pad=NAME and key=NAME, a gamepad
-    // button or keyboard key (SDL names) for the CONTROLS page while it waits for one.
+    // Keys: toggle, up, down, left, right, ok, back, shot (F12); also pad=NAME and key=NAME, a
+    // gamepad button or keyboard key (SDL names) for the CONTROLS page while it waits for one.
     void run_menu_script() {
         struct Step { uint32_t ms; sp::menu::Key key; std::string capture; };
         static const std::vector<Step> steps = [] {
@@ -446,7 +465,7 @@ namespace {
                             out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), entry.second, {} });
                         }
                     }
-                    if (name.rfind("pad=", 0) == 0 || name.rfind("key=", 0) == 0) {
+                    if (name.rfind("pad=", 0) == 0 || name.rfind("key=", 0) == 0 || name == "shot") {
                         out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), sp::menu::Key::Ok, name });
                     }
                 }
@@ -461,7 +480,11 @@ namespace {
         static const uint32_t start = SDL_GetTicks();
         while (next < steps.size() && SDL_GetTicks() - start >= steps[next].ms) {
             const Step& step = steps[next];
-            if (!step.capture.empty()) {
+            if (step.capture == "shot") {
+                fprintf(stderr, "[sp] menu script at %u ms: F12\n", step.ms);
+                screenshot_key();
+            }
+            else if (!step.capture.empty()) {
                 const std::string name = step.capture.substr(4);
                 sp::menu::Result result = step.capture[0] == 'p' ? sp::menu::capture_pad(name.c_str()) : sp::menu::capture_key(name.c_str());
                 fprintf(stderr, "[sp] menu script at %u ms: %s -> %d\n", step.ms, step.capture.c_str(), (int)result);
@@ -590,6 +613,9 @@ namespace {
                     fullscreen_now = !fullscreen_now;
                     sp::menu::set_fullscreen(fullscreen_now);
                     ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
+                }
+                else if (event.key.repeat == 0 && event.key.keysym.scancode == SDL_SCANCODE_F12) {
+                    screenshot_key();
                 }
                 else if (event.key.repeat == 0 && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
                     // Escape lets the mouse go and opens (or closes) the settings menu.
@@ -1256,8 +1282,8 @@ namespace {
             auto it = table.find(std::string("key_") + bind_names[i]);
             for (const std::string& name : split_names(it != table.end() ? it->second : std::string())) {
                 SDL_Scancode code = (SDL_Scancode)resolve_key_name(name.c_str());
-                if (code == SDL_SCANCODE_ESCAPE || code == SDL_SCANCODE_F11) {
-                    fprintf(stderr, "[sp] key_%s: \"%s\" is used by the port (settings menu, fullscreen) and cannot be bound\n", bind_names[i], name.c_str());
+                if (code == SDL_SCANCODE_ESCAPE || code == SDL_SCANCODE_F11 || code == SDL_SCANCODE_F12) {
+                    fprintf(stderr, "[sp] key_%s: \"%s\" is used by the port (settings menu, fullscreen, screenshot) and cannot be bound\n", bind_names[i], name.c_str());
                 }
                 else if (code == SDL_SCANCODE_UNKNOWN) {
                     fprintf(stderr, "[sp] key_%s: unknown key \"%s\"\n", bind_names[i], name.c_str());
@@ -2544,6 +2570,9 @@ int main(int argc, char** argv) {
     // Nor this line: the launcher shows the step's last lines to the player on a failure.
     if (!prepare_mode) {
         open_log_file(data_dir);
+#ifdef _WIN32
+        screenshot_dir = data_dir / "screenshots";
+#endif
         sp::set_crash_dump_folder(data_dir / "logs");
         fprintf(stderr, "[sp] %s %s, data folder %s\n", sp::program_title, version_string.c_str(), sp::log_path(path_text(data_dir)).c_str());
     }

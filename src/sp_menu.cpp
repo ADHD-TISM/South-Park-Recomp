@@ -974,7 +974,7 @@ sp::menu::Result sp::menu::capture_key(const char* sdl_name) {
     std::string name = sdl_name;
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     if (name.empty() || name.find(',') != std::string::npos || name.find('#') != std::string::npos ||
-        name == "escape" || name == "f11") {
+        name == "escape" || name == "f11" || name == "f12") {
         notice = "That key cannot be used";
         return Result::None;
     }
