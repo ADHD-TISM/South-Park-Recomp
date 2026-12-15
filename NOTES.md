@@ -4,6 +4,25 @@ ROM: `South Park (USA).z64`, big-endian, 16 MB, ID `NDTE` v0,
 SHA-1 `42D7350D1F9040C5546F481C4D650B99A23AADBC`, XXH3-64 `0x79EF0861E009BE64`.
 Iguana / Acclaim, Turok 2 engine.
 
+## Resume here (2026-12-15, modern-port and DualShock work)
+
+- Local `main` holds everything since v0.3.0 (list, reviews and owner steps: `work/release-next-contents.md`;
+  draft notes: `work/release-notes-draft.md`; hand-test sheet for 2 Xbox pads: `work/hand-test-controllers.md`;
+  `work/` is not tracked). Last commit before this note: cfca0bb. Nothing pushed, tagged or released.
+- GitHub `main` has 6207074 "Add .recomp.json for recomp.board" (the owner's), not in local `main`: merge it before
+  the next push.
+- Reviews: on 2026-12-15 Codex was not called (owner's order); every commit of that day has a Claude review
+  (code-review-gatekeeper, opus) and owes a Codex pass, as do e7a539c and 64492f1 from 2026-12-12.
+- New source files (`sp_logpriv.cpp`, `sp_shot.cpp`): reconfigure `build` and `build-br` once
+  (`cmake -S . -B build`, `cmake -S . -B build-br`, inside the Build Tools environment); the source list is a glob read at configure time.
+- Test aids added: `SP_CRASH_AT=ms` (write to address 0), `SP_PAD_UNPLUG_AT=ms` (act as if port 1's pad, in use,
+  was unplugged), SP_MENU_SCRIPT step `shot` (F12). A scripted run never writes the clipboard (Copy log logs the
+  size instead).
+- Decisions for the owner: listed in `work/release-next-contents.md` (monitor = auto default, dead zone rescale,
+  `wip/settings-version` merge, DXC DLL switch, achievements).
+- Tests never use the real `build/userdata` for saves: closing the menu saves settings.cfg, and
+  tools/savetest.sh writes the real pak. Scripted runs use `--data <scratch folder>`.
+
 ## Status
 
 - 2026-11-30: boots and runs through logos, intro, title, main menu, Select Kid, the
