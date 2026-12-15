@@ -105,10 +105,12 @@ namespace {
             return true;
         }
         case RowMsaa: {
-            // MSAA samples, each without and with FXAA.
+            // MSAA samples, each without and with FXAA. With filter fsr, FXAA does not run, so a
+            // press steps the samples only and the FXAA choice is kept for the other filters.
             const int order[4] = { 0, 2, 4, 8 };
+            const bool fxaa_steps = set.filter != "fsr";
             int at = (set.msaa == 2 ? 1 : set.msaa == 4 ? 2 : set.msaa == 8 ? 3 : 0) * 2 + (set.fxaa ? 1 : 0);
-            at = (at + dir + 8) % 8;
+            at = (at + (fxaa_steps ? dir : dir * 2) + 8) % 8;
             if (set.msaa != order[at / 2]) {
                 set.msaa = order[at / 2];
                 note_change("msaa");
