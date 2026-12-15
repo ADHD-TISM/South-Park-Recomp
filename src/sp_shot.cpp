@@ -98,39 +98,37 @@ namespace {
         localtime_s(&local, &now);
         char stamp[32];
         std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &local);
+        // Written whole under a temporary name first (one per game copy), then renamed to the
+        // first free number: a quit mid-write leaves only a .tmp, never a cut-off or empty PNG,
+        // and the rename never replaces another file.
+        const std::filesystem::path temp = folder / (prefix + "-" + std::to_string(GetCurrentProcessId()) + ".png.tmp");
+        Output out{ CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr), false };
+        bool ok = out.file != INVALID_HANDLE_VALUE;
+        DWORD error = ok ? 0 : GetLastError();
+        if (ok) {
+            ok = stbi_write_png_to_func(write_chunk, &out, width, height, 3, rgb.data(), width * 3) != 0 && !out.failed;
+            error = ok ? 0 : GetLastError();
+            ok = CloseHandle(out.file) != FALSE && ok;
+        }
+        if (!ok) {
+            DeleteFileW(temp.c_str());
+            fprintf(stderr, "[shot] could not write a screenshot in screenshots (error %lu; disk full?)\n", error);
+            return;
+        }
         for (int n = 1; n <= 99; n++) {
             std::string name = prefix + "-" + stamp + (n > 1 ? "-" + std::to_string(n) : std::string()) + ".png";
-            const std::filesystem::path path = folder / name;
-            // CREATE_NEW reserves the name (never over another file); the picture is written under
-            // name.tmp and renamed over it when whole, so a quit mid-write leaves no cut-off PNG.
-            HANDLE reserved = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (reserved == INVALID_HANDLE_VALUE) {
-                const DWORD error = GetLastError();
-                if (error == ERROR_FILE_EXISTS) {
-                    continue;
-                }
+            if (MoveFileExW(temp.c_str(), (folder / name).c_str(), 0)) {
+                fprintf(stderr, "[shot] screenshots\\%s (%dx%d)\n", name.c_str(), width, height);
+                return;
+            }
+            error = GetLastError();
+            if (error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS) {
+                DeleteFileW(temp.c_str());
                 fprintf(stderr, "[shot] could not create screenshots\\%s (error %lu)\n", name.c_str(), error);
                 return;
             }
-            CloseHandle(reserved);
-            std::filesystem::path temp = path;
-            temp += L".tmp";
-            Output out{ CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr), false };
-            bool ok = out.file != INVALID_HANDLE_VALUE;
-            if (ok) {
-                ok = stbi_write_png_to_func(write_chunk, &out, width, height, 3, rgb.data(), width * 3) != 0 && !out.failed;
-                ok = CloseHandle(out.file) != FALSE && ok;
-                ok = ok && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
-            }
-            if (!ok) {
-                DeleteFileW(temp.c_str());
-                DeleteFileW(path.c_str());
-                fprintf(stderr, "[shot] could not write screenshots\\%s (disk full?)\n", name.c_str());
-                return;
-            }
-            fprintf(stderr, "[shot] screenshots\\%s (%dx%d)\n", name.c_str(), width, height);
-            return;
         }
+        DeleteFileW(temp.c_str());
         fprintf(stderr, "[shot] too many screenshots this second; none saved\n");
     }
 }
