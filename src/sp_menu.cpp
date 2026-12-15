@@ -30,11 +30,12 @@ namespace {
         "Resume", "Controls", "Volume", "Window mode", "Picture shape", "Render resolution", "Picture filter", "Anti-aliasing",
         "Frame rate", "Gamepad sticks", "Look up and down", "Turn speed", "Look speed", "FPS counter", "More", "Quit game",
     };
-    int page = 0;   // 0 the settings rows, 1 the CONTROLS page, 2 the More page
+    int page = 0;   // 0 the settings rows, 1 the CONTROLS page, 2 the More page, 3 About
 
     // The More page: rows that are used less often.
-    enum MoreRow { MoreRumble, MoreDeadzone, MoreMonitor, MoreCopyLog, MoreBack, MoreCount };
-    const char* const more_labels[MoreCount] = { "Test rumble", "Dead zone", "Monitor", "Copy log", "Back" };
+    enum MoreRow { MoreRumble, MoreDeadzone, MoreMonitor, MoreCopyLog, MoreAbout, MoreBack, MoreCount };
+    const char* const more_labels[MoreCount] = { "Test rumble", "Dead zone", "Monitor", "Copy log", "About", "Back" };
+    std::string version_text = "?";   // main.cpp's version_string, for the About page (page 3)
     std::vector<std::string> monitors;   // by name, from main.cpp
     int mcursor = 0;
     std::string more_note;   // shown on the More page's footer until the cursor moves
@@ -48,6 +49,7 @@ namespace {
         const sp::Settings& set = sp::settings();
         switch (row) {
         case MoreDeadzone: return std::to_string(set.deadzone) + " %";
+        case MoreAbout: return ">";
         case MoreMonitor: {
             // settings.cfg values come back in lower case: show the monitor's own spelling.
             if (set.monitor == "auto") return "Auto";
@@ -631,6 +633,11 @@ namespace {
             return key == Key::Ok ? Result::RumbleTest : Result::None;
         case MoreCopyLog:
             return key == Key::Ok ? Result::CopyLog : Result::None;
+        case MoreAbout:
+            if (key == Key::Ok) {
+                page = 3;
+            }
+            return Result::None;
         case MoreDeadzone: {
             const int next = std::clamp(set.deadzone + dir * 5, 0, 50);
             if (next == set.deadzone) {
@@ -956,6 +963,12 @@ sp::menu::Result sp::menu::press(Key key) {
     if (page == 2) {
         return more_press(key);
     }
+    if (page == 3) {
+        if (key == Key::Ok || key == Key::Back) {
+            page = 2;
+        }
+        return Result::None;
+    }
     switch (key) {
     case Key::Toggle:
     case Key::Back:
@@ -996,6 +1009,11 @@ sp::menu::Result sp::menu::press(Key key) {
         return step(cursor, 1) ? Result::Changed : Result::None;
     }
     return Result::None;
+}
+
+void sp::menu::set_version(const std::string& version) {
+    std::lock_guard guard{ lock };
+    version_text = version;
 }
 
 void sp::menu::set_more_note(const std::string& note) {
@@ -1367,6 +1385,58 @@ namespace {
         }
     }
 
+    // The About page: the program, its version and licences. Ok or Back returns to More (the
+    // arrows do nothing: Back is the only item). Lines fit one strip each (font 1, 128 layout units). Called with `lock` held.
+    void draw_about(uint8_t* rdram, Writer& w, int& slot) {
+        const float left = 70.0f, right = 410.0f, top = 22.0f, bottom = 338.0f;
+        draw_panel(w, left, top, right, bottom);
+        auto text = [&](const std::string& s, int align, int font, float x, float y) {
+            render_strip(rdram, slot, s, align, font);
+            w.strip(slot++, x, y);
+        };
+        w.text_mode();
+        paint(w, look::title);
+        text("About", -1, 0, left + 14, top + 8);
+        const std::string lines[] = {
+            sp::program_title,
+            "Static recompilation, v" + version_text,
+            "",
+            "No game data is included: it needs",
+            "your own ROM of the game.",
+            "This program: GNU GPL version 3,",
+            "as it links N64ModernRuntime.",
+            "Built on N64Recomp and RT64 (MIT),",
+            "SDL 2 (zlib), the DirectX Shader",
+            "Compiler, stb, xxHash and others.",
+            "Full list and licence texts: the",
+            "\"licenses\" folder next to the program.",
+            "Gamepad picture: CC BY-SA, after",
+            "Alphathon (Wikimedia Commons).",
+            "South Park is a trademark of Comedy",
+            "Central; this project is not affiliated.",
+        };
+        float y = 52.0f;
+        for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
+            if (!lines[i].empty()) {
+                // The program name in the title colour.
+                paint(w, i == 0 ? look::title : look::text);
+                text(lines[i], -1, 1, left + 18, y);
+            }
+            y += 14.0f;
+        }
+        draw_focus(w, left + 8, bottom - 50.2f, left + 120, bottom - 33.8f);
+        w.text_mode();
+        paint(w, look::title);
+        text("Back", -1, 1, left + 18, bottom - 48);
+        w.fill_mode();
+        paint(w, look::divider);
+        w.rect(left + 12, bottom - 30, right - 12, bottom - 29.2f);
+        w.text_mode();
+        paint(w, look::faint);
+        text("Enter / Cross: back", -1, 1, left + 18, bottom - 23);
+        text("Esc / Select: close", 1, 1, right - 18 - strip_w / 2.0f, bottom - 23);
+    }
+
     // The More page: the same panel as the settings rows, with its own rows. Called with `lock` held.
     void draw_more(uint8_t* rdram, Writer& w, int& slot) {
         const float left = 70.0f, right = 410.0f, top = 22.0f, bottom = 338.0f;
@@ -1664,6 +1734,12 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     if (page == 1) {
         int slot = 0;
         draw_controls(rdram, w, slot);
+        hook_into_list(w, found, sync_form);
+        return;
+    }
+    if (page == 3) {
+        int slot = 0;
+        draw_about(rdram, w, slot);
         hook_into_list(w, found, sync_form);
         return;
     }

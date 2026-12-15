@@ -29,6 +29,8 @@ namespace sp {
         // Turns a key name as settings.cfg holds it into a key code (0 = unknown), with the
         // aliases the game accepts, so the page compares keys, not spellings. Set by main.cpp.
         void set_key_resolver(int (*resolve)(const char* name));
+        // The program's version (main.cpp's version_string), for the About page. Call at start.
+        void set_version(const std::string& version);
         // A line for the More page's footer (the outcome of Copy log), until the cursor moves.
         void set_more_note(const std::string& note);
         // The monitors by name (main.cpp, at start), for the More page's Monitor row.

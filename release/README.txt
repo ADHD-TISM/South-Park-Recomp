@@ -56,7 +56,7 @@ The game stands still while the menu is open.
 second; "Dead zone" sets the gamepad aim stick's dead zone (deadzone, below); "Monitor"
 picks the monitor the game opens on: Auto, Primary, or one by its name (from the next start);
 "Copy log" puts the end of this run's log on the clipboard for a bug report (your user
-folder written as %USERPROFILE%).
+folder written as %USERPROFILE%); "About" shows the version and the licences.
 
 "Controls" opens the Controls page. The switch at its top shows one of two views:
 - Gamepad: a picture of a gamepad with what each button does in the game beside it (fire,

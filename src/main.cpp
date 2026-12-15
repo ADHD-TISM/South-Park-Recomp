@@ -2609,6 +2609,7 @@ int main(int argc, char** argv) {
     setvbuf(stderr, nullptr, _IONBF, 0);
     setvbuf(stdout, nullptr, _IONBF, 0);
 
+    sp::menu::set_version(version_string);
     recomp::Version project_version{};
     recomp::Version::from_string(version_string, project_version);
 
