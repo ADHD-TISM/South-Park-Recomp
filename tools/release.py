@@ -123,6 +123,20 @@ def main():
         fail('licenses/third-party.txt names files that are not packed: ' + ', '.join(sorted(listed - packed)))
     if packed - listed:
         fail('packed licence files not named in licenses/third-party.txt: ' + ', '.join(sorted(packed - listed)))
+    # dxil.dll ships only under Microsoft's terms (accepted by the owner 2026-12-15): its licence
+    # text goes in every zip that has it, and both readmes point to it.
+    dxil_licence = 'licenses/DXC-LICENSE-MS.txt'
+    if 'dxil.dll' in inners:
+        if dxil_licence not in inners:
+            fail('dxil.dll is packed without ' + dxil_licence)
+        # SHA-256 of the accepted text (DXC v1.10.2611, LF line ends): new terms need a new decision.
+        with open(dxil_licence, 'rb') as f:
+            text = f.read().replace(b'\r\n', b'\n')
+        if fetch_dxc.sha256(text) != 'e249948c6c7b0007e90638ad749d0e89c84634dcc8c28436a52b8b2dbce4a31e':
+            fail(dxil_licence + ' is not the Microsoft terms the owner accepted (DXC v1.10.2611)')
+        for readme in ('release/README.txt', 'release/README.br.txt'):
+            if dxil_licence not in open(readme, encoding='utf-8').read().replace('\\', '/'):
+                fail(readme + ' does not name ' + dxil_licence)
     # One zip per release of the game, each with only its own program: they are separate downloads
     # (South Park: Recompiled, and South Park: Recompiled (Brazil) in its own GitHub repository).
     os.makedirs('dist', exist_ok=True)
