@@ -630,18 +630,57 @@ namespace {
         }
     }
 
+    // F12 just after the menu closed: the game was held, and the picture on screen (presents
+    // repeat it) still has the menu. Taken once the game has drawn 2 new frames and 2 more
+    // pictures were shown after that.
+    bool shot_owed = false;
+    uint32_t shot_after_tasks = 0;
+    uint64_t shot_after_pictures = 0;   // 0: frames not drawn yet
+    uint32_t shot_asked_at = 0;
+
     // F12: a screenshot, only with the settings menu closed (the menu is drawn into the game's
     // picture). Window thread.
     void screenshot_key() {
 #ifdef _WIN32
-        // The last picture with the menu in it stays on screen until the game draws again: wait
-        // 150 ms after the menu was last drawn.
+        // The last picture with the menu in it stays on screen until the game draws again.
+        // (Not a 150 ms timer: 2 game frames can take longer.)
         const uint32_t drawn = sp::menu::last_draw_ms();
-        if (sp::menu::is_open() || (drawn != 0 && GetTickCount() - drawn < 150)) {
+        if (sp::menu::is_open()) {
             fprintf(stderr, "[shot] F12 with the settings menu on screen: no screenshot\n");
+        }
+        else if (shot_owed || (drawn != 0 && GetTickCount() - drawn < 1000)) {
+            // A wide window: the frame wait below decides, not the clock.
+            fprintf(stderr, "[shot] F12 just after the settings menu: taken once the game draws again\n");
+            shot_owed = true;
+            shot_after_tasks = sp::gfx_tasks.load(std::memory_order_relaxed) + 2;
+            shot_after_pictures = 0;
+            shot_asked_at = GetTickCount();
         }
         else if (!screenshot_dir.empty()) {
             sp::take_screenshot(window_hwnd, screenshot_dir, "southpark");
+        }
+#endif
+    }
+
+    // The F12 owed since the menu closed. Window thread, every pass.
+    void owed_screenshot() {
+#ifdef _WIN32
+        if (!shot_owed) {
+            return;
+        }
+        if (shot_after_pictures == 0 && (int32_t)(sp::gfx_tasks.load(std::memory_order_relaxed) - shot_after_tasks) >= 0) {
+            shot_after_pictures = sp::presented_pictures() + 2;
+        }
+        if (sp::menu::is_open() || GetTickCount() - shot_asked_at > 2000) {
+            shot_owed = false;
+            fprintf(stderr, sp::menu::is_open() ? "[shot] the settings menu opened again: no screenshot\n"
+                : "[shot] the game drew no new picture in 2 s: no screenshot\n");
+        }
+        else if (shot_after_pictures != 0 && sp::presented_pictures() >= shot_after_pictures) {
+            shot_owed = false;
+            if (!screenshot_dir.empty()) {
+                sp::take_screenshot(window_hwnd, screenshot_dir, "southpark");
+            }
         }
 #endif
     }
@@ -813,6 +852,7 @@ namespace {
             }
         }
         stop_rumble_after_pulses();
+        owed_screenshot();
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             arm_triggers_on_new_wait();
