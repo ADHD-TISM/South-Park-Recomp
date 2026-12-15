@@ -1,5 +1,5 @@
 name: Controller report
-description: Tell us how your gamepad works in South Park: Recompiled, good or bad.
+description: "Tell us how your gamepad works in South Park: Recompiled, good or bad."
 title: "Controller: "
 labels: ["controller"]
 body:
