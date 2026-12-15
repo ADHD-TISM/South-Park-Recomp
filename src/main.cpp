@@ -164,6 +164,8 @@ namespace {
     }
     std::atomic_int turn_percent{ 100 }, look_percent{ 100 };   // turn_sensitivity, look_sensitivity
     std::atomic_int deadzone_percent{ 15 };                      // deadzone
+    // The game's own stick dead zone: it zeroes each axis below 5 of 80 (funcs_13.c).
+    constexpr float game_stick_dead = 5.0f / 80.0f;
     std::atomic_bool log_verbose{ false };                       // log_level = verbose
     std::atomic<uint32_t> log_verbose_epoch{ 0 };                // counts switches to verbose
     // Per port: SDL_GetTicks() of the last read in which its gamepad was used (a button, a
@@ -1863,11 +1865,24 @@ namespace {
                 if (cx > 0.5f) b |= BTN_CR;
             }
             // The aim stick's dead zone (deadzone, default 15 %): a round one, so a diagonal
-            // push is let through as soon as a straight one of the same length.
+            // push is let through as soon as a straight one of the same length. Past it the push
+            // is rescaled so it starts at the game's own dead zone and still reaches full: no jump
+            // at the edge, and no second dead zone on top of ours. The game zeroes each axis below
+            // 5 (of the runtime's 82 for a full straight push), so the push starts at 5 straight;
+            // a diagonal comes alive about 1 % of travel later. A setting below the game's dead
+            // zone (below 6.25 %: 0 and 5 in the menu) passes the push as it is, so the game's dead
+            // zone still holds a resting stick still.
             const float dead = deadzone_percent.load(std::memory_order_relaxed) / 100.0f;
-            if (ax * ax + ay * ay > dead * dead) {
+            const float magnitude = std::sqrt(ax * ax + ay * ay);
+            if (magnitude > dead && dead < game_stick_dead) {
                 fx += ax;
                 fy -= ay;
+            }
+            else if (magnitude > dead) {
+                const float past = std::min((magnitude - dead) / (1.0f - dead), 1.0f);
+                const float scale = (game_stick_dead + past * (1.0f - game_stick_dead)) / magnitude;
+                fx += ax * scale;
+                fy -= ay * scale;
             }
         }
 
@@ -1885,7 +1900,7 @@ namespace {
             if (percent == 100 || v == 0.0f) {
                 return v;
             }
-            constexpr float dead = 5.0f / 80.0f;
+            constexpr float dead = game_stick_dead;
             const float magnitude = std::fabs(v);
             const float scaled = magnitude <= dead ? magnitude : dead + (magnitude - dead) * percent / 100.0f;
             return std::copysign(std::min(scaled, 1.0f), v);

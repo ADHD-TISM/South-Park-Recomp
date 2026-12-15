@@ -108,7 +108,9 @@ speed" in the in-game menu) scale the gamepad and keyboard stick: below 100 slow
 100 a gamepad stick reaches the game's top speed with a smaller push (never faster; keys
 already push fully). Look speed applies to player 1 with the TO-ROCK control type.
 deadzone (0 to 50, percent of a full push, default 15): the gamepad aim stick does
-nothing until pushed this far. Raise it if the view creeps on its own.
+nothing until pushed this far, then moves from slow to full speed over the rest of the
+push (0 and 5 leave only the game's own small dead zone). Raise it if the view creeps on
+its own.
 RecompLauncher shows the keyboard keys and the mouse settings on the game's page.
 
 Data folder
