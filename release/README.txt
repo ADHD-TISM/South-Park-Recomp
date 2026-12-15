@@ -103,6 +103,9 @@ Data folder
 "userdata" beside the program. Pass --data <folder> to use another one.
 It holds settings.cfg, controllerpak.mpk, the checked ROM copy and logs\southpark.log.
 If the game fails, send logs\southpark.log with your report.
+After a crash the logs folder also holds southpark.dmp, a small memory snapshot (under
+1 MB) for finding the cause. It stays on this PC; nothing is sent anywhere. It holds folder
+paths that can show your Windows user name, so send it only when asked for it.
 
 Exit codes: 0 normal, 1 start-up error, 3 ROM missing or wrong,
 4 a crash report hung and was cut off (the report so far is in logs\southpark.log),

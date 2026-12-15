@@ -2544,6 +2544,7 @@ int main(int argc, char** argv) {
     // Nor this line: the launcher shows the step's last lines to the player on a failure.
     if (!prepare_mode) {
         open_log_file(data_dir);
+        sp::set_crash_dump_folder(data_dir / "logs");
         fprintf(stderr, "[sp] %s %s, data folder %s\n", sp::program_title, version_string.c_str(), sp::log_path(path_text(data_dir)).c_str());
     }
     recomp::register_config_path(data_dir);

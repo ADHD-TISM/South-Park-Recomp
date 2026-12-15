@@ -1,4 +1,5 @@
-// Crash reporter: prints the exception and a symbolised stack to stderr.
+// Crash reporter: prints the exception and a symbolised stack to stderr, then writes a small
+// minidump (logs\southpark.dmp beside the log; kept on this PC, nothing is sent anywhere).
 // Needs the .pdb beside the executable for names and line numbers.
 //
 // Rules that keep a report from hanging the process:
@@ -159,6 +160,55 @@ namespace {
     // Thread id of the thread inside the unhandled filter (0 = none).
     volatile LONG reporter = 0;
 
+    // Where the minidump goes (set_crash_dump_folder); empty: none is written.
+    wchar_t dump_folder[MAX_PATH] = L"";
+    wchar_t dump_file[MAX_PATH] = L"";
+    wchar_t dump_temp[MAX_PATH] = L"";
+    // The watchdog thread: left out of the dump, so MiniDumpWriteDump does not suspend it and
+    // it can still end a dump that hangs (another thread stopped while it held the heap lock).
+    volatile DWORD watchdog_id = 0;
+
+    BOOL CALLBACK dump_callback(PVOID, const PMINIDUMP_CALLBACK_INPUT input, PMINIDUMP_CALLBACK_OUTPUT) {
+        if (input != nullptr && input->CallbackType == IncludeThreadCallback &&
+                watchdog_id != 0 && input->IncludeThread.ThreadId == watchdog_id) {
+            return FALSE;
+        }
+        return TRUE;
+    }
+
+    // Call with the DbgHelp lock held (MiniDumpWriteDump is DbgHelp too). Small: thread stacks,
+    // registers and the module list, without the modules' data, so the game's 8 MB of RDRAM and
+    // the pictures stay out of it.
+    void write_dump(EXCEPTION_POINTERS* info) {
+        if (dump_file[0] == 0) {
+            return;
+        }
+        CreateDirectoryW(dump_folder, nullptr); // there already when the log is in it
+        // Written under a temporary name and renamed when whole, so a dump cut off by the
+        // watchdog never replaces the last good one.
+        HANDLE file = CreateFileW(dump_temp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            out("[crash] no minidump: the file could not be made (error %lu)\n", GetLastError());
+            return;
+        }
+        MINIDUMP_EXCEPTION_INFORMATION exception{ GetCurrentThreadId(), info, FALSE };
+        const MINIDUMP_TYPE type = (MINIDUMP_TYPE)(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
+        MINIDUMP_CALLBACK_INFORMATION callback{ dump_callback, nullptr };
+        BOOL written = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, type, &exception, nullptr, &callback);
+        DWORD error = written ? 0 : GetLastError();
+        CloseHandle(file);
+        if (written && !MoveFileExW(dump_temp, dump_file, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            written = FALSE;
+            error = GetLastError();
+        }
+        if (!written) {
+            DeleteFileW(dump_temp);
+            out("[crash] no minidump (error %lu)\n", error);
+            return;
+        }
+        out("[crash] minidump written: logs\\southpark.dmp (kept on this PC; nothing is sent)\n");
+    }
+
     // ---- stack printing (call with the DbgHelp lock held)
     void print_stack(HANDLE process, HANDLE thread, CONTEXT ctx, int max_frames, const char* prefix, bool numbered) {
         STACKFRAME64 frame{};
@@ -272,6 +322,16 @@ namespace {
             return EXCEPTION_EXECUTE_HANDLER;
         }
         locked_stack("", GetCurrentThread(), info->ContextRecord, 40, "[crash] ", true, false);
+        // The dump after the stack: the log line matters most if the dump goes wrong. The
+        // watchdog still ends the process if it hangs.
+        if (sym_lock_for(3000) == SymLock::Taken) {
+            __try {
+                write_dump(info);
+            }
+            __finally {
+                sym_unlock();
+            }
+        }
         return EXCEPTION_EXECUTE_HANDLER;
     }
 
@@ -363,11 +423,30 @@ namespace {
     }
 }
 
+void sp::set_crash_dump_folder(const std::filesystem::path& folder) {
+    const std::wstring dir = folder.wstring();
+    const std::wstring file = (folder / L"southpark.dmp").wstring();
+    const std::wstring temp = (folder / L"southpark.dmp.tmp").wstring();
+    if (temp.size() >= MAX_PATH) {
+        return; // no dump rather than a cut path
+    }
+    // The last run's dump moves to southpark.prev.dmp, as its log moves to southpark.prev.log.
+    const std::wstring prev = (folder / L"southpark.prev.dmp").wstring();
+    if (GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        MoveFileExW(file.c_str(), prev.c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+    wcscpy_s(dump_folder, dir.c_str());
+    wcscpy_s(dump_file, file.c_str());
+    wcscpy_s(dump_temp, temp.c_str());
+}
+
 void sp::install_crash_handler() {
     report_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     if (report_event != nullptr) {
-        HANDLE watchdog = CreateThread(nullptr, 64 * 1024, watchdog_thread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+        DWORD id = 0;
+        HANDLE watchdog = CreateThread(nullptr, 64 * 1024, watchdog_thread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, &id);
         if (watchdog != nullptr) {
+            watchdog_id = id;
             SetThreadDescription(watchdog, L"crash report watchdog");
             CloseHandle(watchdog);
         }
@@ -377,6 +456,14 @@ void sp::install_crash_handler() {
     atexit(on_exit_report);
     if (const char* env = std::getenv("SP_DUMP_AT")) {
         CreateThread(nullptr, 0, dump_thread, (LPVOID)(uintptr_t)std::atoi(env), 0, nullptr);
+    }
+    // SP_CRASH_AT=ms (test only): a write to address 0 after that long, to check the report and the dump.
+    if (const char* env = std::getenv("SP_CRASH_AT")) {
+        CreateThread(nullptr, 0, [](LPVOID param) -> DWORD {
+            Sleep((DWORD)(uintptr_t)param);
+            *(volatile int*)nullptr = 1;
+            return 0;
+        }, (LPVOID)(uintptr_t)std::atoi(env), 0, nullptr);
     }
 }
 
@@ -408,6 +495,7 @@ void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
 #include <cstdlib>
 #include "sp_game.h"
 void sp::install_crash_handler() {}
+void sp::set_crash_dump_folder(const std::filesystem::path&) {}
 void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
     fprintf(stderr, "[gpu] graphics device lost: %s failed with 0x%08X, reason 0x%08X\n", where, code, reason);
     std::_Exit(gpu_lost_exit_code);

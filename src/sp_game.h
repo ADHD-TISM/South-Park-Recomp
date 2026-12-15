@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 
 #include "recomp.h"
 
@@ -96,6 +97,9 @@ namespace sp {
 
     // Print a symbolised stack on an unhandled exception (sp_crash.cpp).
     void install_crash_handler();
+    // A crash also writes <folder>\southpark.dmp (a small minidump). Call once at start, before
+    // the game threads run.
+    void set_crash_dump_folder(const std::filesystem::path& folder);
     // The graphics device is lost (RT64's RenderDeviceLost): logs it, tells the player and ends
     // the process with gpu_lost_exit_code (in recomplauncher.json). Does not return. Any thread.
     constexpr int gpu_lost_exit_code = 6;
