@@ -23,7 +23,8 @@ Iguana / Acclaim, Turok 2 engine.
   SP_MENU_SCRIPT step `shot` (F12), `SP_MONITOR=<value>` (overrides the monitor setting; the test scripts set
   `auto` so their windows stay on the 3440x1440 monitor), `SP_NOCRASHBOX`, `SP_CRASHBOX_TEST=<file>` (the crash
   box writes its text there). `SP_MENU_SCRIPT` never writes the clipboard; `SP_NOPAD` or `SP_NOACTIVATE` runs,
-  and runs whose log is redirected, show no crash box (`SP_CRASHBOX_TEST` takes its text instead).
+  and runs whose log is redirected, show no crash box. `SP_CRASHBOX_TEST` takes the box's text in an `SP_NOPAD` or
+  `SP_NOACTIVATE` run, but only when the game writes its own log: with the log redirected there is no text.
 - Decided 2026-12-15: the owner accepted the Microsoft terms of `dxil.dll` (DXC v1.10.2611). The next release
   ships it with `licenses/DXC-LICENSE-MS.txt` in the zip's `licenses` folder (release.py packs the folder and
   fails if `licenses/third-party.txt` names a text it did not pack); README.txt and README.br.txt name the file.
