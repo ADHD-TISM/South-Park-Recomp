@@ -105,11 +105,16 @@ if (WIN32)
     # Without it, RT64's own v1.7.2212 pair (its dxil.dll may not be redistributed; release.py
     # refuses it). The two DLLs must come from one release: a new dxil.dll with the old
     # dxcompiler.dll hangs at start. Checked at configure time: run cmake again after fetch_dxc.
-    if (EXISTS "${CMAKE_SOURCE_DIR}/lib/dxc/dxil.dll" AND EXISTS "${CMAKE_SOURCE_DIR}/lib/dxc/dxcompiler.dll")
-        set(SP_DXC_DIR "${CMAKE_SOURCE_DIR}/lib/dxc")
-    else()
+    # The SHA-256 sums of tools/fetch_dxc.py: a mixed or damaged pair is never used.
+    set(SP_DXC_DIR "${CMAKE_SOURCE_DIR}/lib/dxc")
+    if (EXISTS "${SP_DXC_DIR}/dxil.dll" AND EXISTS "${SP_DXC_DIR}/dxcompiler.dll")
+        file(SHA256 "${SP_DXC_DIR}/dxil.dll" SP_DXIL_SUM)
+        file(SHA256 "${SP_DXC_DIR}/dxcompiler.dll" SP_DXCOMPILER_SUM)
+    endif()
+    if (NOT SP_DXIL_SUM STREQUAL "5f85c590a2580c261c8969d1667b8ffeb9bd4bb4e983e067ec880ae4e7039b85" OR
+            NOT SP_DXCOMPILER_SUM STREQUAL "518cca724267f5d89e1ab5610b70cdcb29311ed65bb9f20ce956f451e7245238")
         set(SP_DXC_DIR "${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/dxc/bin/x64")
-        message(WARNING "lib/dxc lacks dxil.dll or dxcompiler.dll: RT64's DXC v1.7.2212 DLLs are used (run python tools/fetch_dxc.py, then cmake again)")
+        message(WARNING "lib/dxc lacks the DXC v1.10.2611 dxil.dll and dxcompiler.dll: RT64's DXC v1.7.2212 DLLs are used (run python tools/fetch_dxc.py, then cmake again)")
     endif()
     add_custom_command(TARGET ${SP_PROGRAM} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different

@@ -5,14 +5,16 @@
 #   python tools/fetch_dxc.py <zip path>   use a zip already downloaded
 #
 # The zip and both DLLs are checked against the SHA-256 sums below; tools/release.py checks the
-# DLLs in build/ and build-br/ against the same sums. RT64's own copy (lib/rt64/src/contrib/dxc, v1.7.2212)
-# is the fallback when lib/dxc/ is missing; its dxil.dll licence forbids redistribution.
+# DLLs in build/ and build-br/ against the same sums, and CMakeLists.txt repeats them (change both).
+# RT64's own copy (lib/rt64/src/contrib/dxc, v1.7.2212) is the fallback when lib/dxc/ lacks this
+# pair; its dxil.dll licence forbids redistribution.
 # Run from the project folder. Never run on a hot path: a setup step only.
 import hashlib
 import http.client
 import io
 import os
 import sys
+import tempfile
 import urllib.request
 import zipfile
 
@@ -59,13 +61,27 @@ def main():
             if sha256(blob) != digest:
                 sys.exit('fetch_dxc: ' + inner + ' differs from the expected file')
             blobs[name] = blob
-    os.makedirs(OUT, exist_ok=True)
-    for name, blob in blobs.items():
-        path = os.path.join(OUT, name)
-        with open(path + '.tmp', 'wb') as f:
-            f.write(blob)
-        os.replace(path + '.tmp', path)
-        print('fetch_dxc: ' + path)
+    # Both written whole under unique names first, then the two quick renames: a run cut off
+    # mid-way leaves a mixed pair only between the renames, and CMakeLists.txt checks the sums.
+    temps = {}
+    try:
+        os.makedirs(OUT, exist_ok=True)
+        for name, blob in blobs.items():
+            fd, temps[name] = tempfile.mkstemp(prefix=name + '.', suffix='.tmp', dir=OUT)
+            with os.fdopen(fd, 'wb') as f:
+                f.write(blob)
+        for name, temp in temps.items():
+            path = os.path.join(OUT, name)
+            os.replace(temp, path)
+            print('fetch_dxc: ' + path)
+    except OSError as error:
+        sys.exit('fetch_dxc: cannot write ' + OUT + ': ' + str(error))
+    finally:
+        for temp in temps.values():
+            try:
+                os.remove(temp)
+            except OSError:
+                pass  # renamed already, or held by a scanner: a stray .tmp only
     print('fetch_dxc: done; run cmake again (cmake -S . -B build, and build-br), then build:')
     print('fetch_dxc: the DLL folder is chosen at configure time')
 
