@@ -110,6 +110,8 @@ if (WIN32)
     if (EXISTS "${SP_DXC_DIR}/dxil.dll" AND EXISTS "${SP_DXC_DIR}/dxcompiler.dll")
         file(SHA256 "${SP_DXC_DIR}/dxil.dll" SP_DXIL_SUM)
         file(SHA256 "${SP_DXC_DIR}/dxcompiler.dll" SP_DXCOMPILER_SUM)
+        # A changed DLL here runs cmake again, so the sums are checked again.
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SP_DXC_DIR}/dxil.dll" "${SP_DXC_DIR}/dxcompiler.dll")
     endif()
     if (NOT SP_DXIL_SUM STREQUAL "5f85c590a2580c261c8969d1667b8ffeb9bd4bb4e983e067ec880ae4e7039b85" OR
             NOT SP_DXCOMPILER_SUM STREQUAL "518cca724267f5d89e1ab5610b70cdcb29311ed65bb9f20ce956f451e7245238")
@@ -119,9 +121,14 @@ if (WIN32)
     add_custom_command(TARGET ${SP_PROGRAM} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${SDL2_DIR_WIN}/lib/x64/SDL2.dll"
-            "${SP_DXC_DIR}/dxil.dll"
-            "${SP_DXC_DIR}/dxcompiler.dll"
             $<TARGET_FILE_DIR:${SP_PROGRAM}>)
+    # Its own rule, not a post-link step: a repaired or missing DLL is copied without a relink.
+    # The program lands in CMAKE_BINARY_DIR (CMAKE_RUNTIME_OUTPUT_DIRECTORY above).
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/dxil.dll" "${CMAKE_BINARY_DIR}/dxcompiler.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy "${SP_DXC_DIR}/dxil.dll" "${SP_DXC_DIR}/dxcompiler.dll" "${CMAKE_BINARY_DIR}"
+        DEPENDS "${SP_DXC_DIR}/dxil.dll" "${SP_DXC_DIR}/dxcompiler.dll")
+    add_custom_target(sp_dxc_dlls ALL DEPENDS "${CMAKE_BINARY_DIR}/dxil.dll" "${CMAKE_BINARY_DIR}/dxcompiler.dll")
+    add_dependencies(${SP_PROGRAM} sp_dxc_dlls)
 endif()
 
 # No console window. main() stays the entry point (SDL_MAIN_HANDLED). Output still reaches
