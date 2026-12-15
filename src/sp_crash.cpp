@@ -5,7 +5,8 @@
 // Rules that keep a report from hanging the process:
 // - DbgHelp is single-threaded. All Sym* and StackWalk64 calls hold one lock (sym_owner).
 //   The first-chance report only tries it; the unhandled filter waits 3 s at most; a thread
-//   that faults while it holds the lock never waits on itself.
+//   that faults while it holds the lock never waits on itself. The minidump is the one
+//   exception: if the lock cannot be had, it is written without it.
 // - Output goes straight to the OS handle behind stderr, not through the CRT stream lock.
 // - A watchdog thread, made at start-up, ends the process if one report runs over 15 s.
 // - A stack overflow leaves the faulting thread almost no stack: a writer thread made at start-up
@@ -185,7 +186,7 @@ namespace {
         return TRUE;
     }
 
-    // Call with the DbgHelp lock held (MiniDumpWriteDump is DbgHelp too). Small: thread stacks,
+    // Call with the DbgHelp lock held when it is free (MiniDumpWriteDump is DbgHelp too). Small: thread stacks,
     // registers and the module list, without the modules' data, so the game's 8 MB of RDRAM and
     // the pictures stay out of it. `thread_id`: the thread that faulted.
     void write_dump(EXCEPTION_POINTERS* info, DWORD thread_id) {
@@ -333,18 +334,24 @@ namespace {
             }
         }
         const SymLock got = sym_lock_for(3000);
-        if (got != SymLock::Taken) {
-            out("[crash] no stack: %s\n", sym_skip_reason(got));
-            return;
+        if (got == SymLock::Taken) {
+            locked_stack("", thread, info->ContextRecord, 40, "[crash] ", true, false);
         }
-        locked_stack("", thread, info->ContextRecord, 40, "[crash] ", true, false);
-        // The dump after the stack: the log line matters most if the dump goes wrong. The
-        // watchdog still ends the process if it hangs.
-        if (sym_lock_for(3000) == SymLock::Taken) {
-            __try {
-                write_dump(info, thread_id);
-            }
-            __finally {
+        else {
+            out("[crash] no stack: %s\n", sym_skip_reason(got));
+        }
+        // The dump after the stack: the log line matters most if the dump goes wrong. If DbgHelp
+        // is still busy, the dump is written anyway: it suspends the other threads, and the
+        // watchdog ends the process if it hangs (exit 4, no crash box). A dump is worth that risk.
+        const bool locked = got == SymLock::Taken && sym_lock_for(3000) == SymLock::Taken;
+        if (!locked) {
+            out("[crash] minidump written without the DbgHelp lock\n");
+        }
+        __try {
+            write_dump(info, thread_id);
+        }
+        __finally {
+            if (locked) {
                 sym_unlock();
             }
         }
