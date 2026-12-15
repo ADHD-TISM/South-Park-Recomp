@@ -22,10 +22,15 @@ a copy, so Play does not need your ROM file after that.
 
 Controls
 --------
-Gamepad (up to 4, ports 1 to 4 in connection order):
+Gamepad (up to 4, ports 1 to 4 in connection order). Buttons are named the PlayStation way;
+on an Xbox pad Cross = A, Circle = B, Square = X, Triangle = Y, L1/R1 = LB/RB, L2/R2 = LT/RT,
+Select = Back. Default mapping to the N64 controller:
   Left stick   move (the N64 C buttons)      Right stick  aim (the N64 stick)
-  A            A                             X            B
-  Triggers     Z
+  Cross        N64 A                         Square       N64 B
+  L2 and R2    N64 Z                         L1 / R1      N64 L / R
+  Start        N64 Start                     D-pad        N64 D-pad
+  PlayStation pads (DualShock 4, DualSense) should work but are untested. If a pad acts
+  wrong when the game is started from Steam, turn off Steam Input for the game.
   Set "sticks = n64" for left stick = N64 stick, right stick = C buttons.
   Every gamepad button can be changed: settings menu > Controls (below).
 Keyboard (player 1 only):
@@ -35,14 +40,14 @@ Mouse (player 1): click in the game window to capture the mouse. It then aims li
   N64 stick. Left button = Z, right button = R, middle button = A.
   Escape lets the mouse go (and opens the settings menu); click again to capture it.
 F11 or Alt+Enter switches fullscreen.
-In the game's own menus the gamepad always uses A, B, Start, the D-pad and either stick,
-whatever the mapping.
+In the game's own menus the gamepad always uses Cross (N64 A), Circle (N64 B), Start, the
+D-pad and either stick, whatever the mapping.
 
 Settings menu
 -------------
-Escape on the keyboard, or Back (Select) or Guide on a gamepad, opens the settings menu
-at any time. Up / down choose a row, left / right change it, A or Enter selects,
-B or Escape closes. It changes volume, window mode, picture shape, render resolution,
+Escape on the keyboard, or Select (Back) or the PS (Guide) button on a gamepad, opens the
+settings menu at any time. Up / down choose a row, left / right change it, Cross or Enter
+selects, Circle or Escape closes. It changes volume, window mode, picture shape, render resolution,
 picture filter, anti-aliasing, frame rate, gamepad sticks and look direction at once, and saves them to
 settings.cfg when it closes. "Quit game" ends the game.
 The game stands still while the menu is open.
@@ -50,11 +55,11 @@ The game stands still while the menu is open.
 
 "Controls" opens the Controls page. The switch at its top shows one of two views:
 - Gamepad: a picture of a gamepad with what each button does in the game beside it (fire,
-  jump, next gadget, ...). Choose a button; left / right change what it does; A, then
+  jump, next gadget, ...). Choose a button; left / right change what it does; Cross, then
   another gamepad button, swaps the two. Each stick can take the other stick's job or none.
 - Keyboard and mouse: each action with its keys. Choose one, press Enter, then the new
   key. Below them: mouse aim on or off, mouse speed, mouse up and down, mouse buttons.
-"Reset" puts the shown view back to the defaults. B or Backspace goes back a page.
+"Reset" puts the shown view back to the defaults. Circle or Backspace goes back a page.
 The actions follow the game's own CONTROL TYPE (game Options): TO-ROCK (the default: the
 stick looks and turns, the C buttons move) or BROWN-EYE (the stick moves and turns, C up
 and C down look). The page names the one in use. With BROWN-EYE, "Look up and down"
@@ -113,8 +118,8 @@ archive SouthParkRecompiled-<version>-source.zip published with it, and at
 https://github.com/ADHD-TISM/South-Park-Recomp
 
 Controller picture adapted from "360 controller.svg" by Alphathon (Wikimedia Commons,
-https://commons.wikimedia.org/wiki/File:360_controller.svg), CC BY-SA 3.0; labels and logo
-removed. The adapted picture is under CC BY-SA 4.0. Licence texts: licenses/CC-BY-SA-4.0.txt
+https://commons.wikimedia.org/wiki/File:360_controller.svg), CC BY-SA 3.0; labels, button
+letters and logo removed, face buttons made grey. The adapted picture is under CC BY-SA 4.0. Licence texts: licenses/CC-BY-SA-4.0.txt
 and licenses/CC-BY-SA-3.0.txt; details in licenses/controller-picture.txt.
 
 South Park is a trademark of Comedy Central. This project is not affiliated with or
