@@ -183,6 +183,8 @@ void set_application_user_config(RT64::Application* application, const ultramode
             application->userConfig.resolutionMultiplier = std::clamp(config.ds_option, 1, 8);
             application->userConfig.downsampleMultiplier = 1;
             break;
+        // Not sent by this port since 7e1f62d (make_graphics_config sends every fixed scale as
+        // Original with ds_option); kept so the enum stays covered. Do not route 2x here again.
         case ultramodern::renderer::Resolution::Original2x:
             application->userConfig.resolution = RT64::UserConfiguration::Resolution::Manual;
             application->userConfig.resolutionMultiplier = 2.0;

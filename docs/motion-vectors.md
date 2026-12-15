@@ -13,11 +13,14 @@ Adding them is a large change inside RT64, not a setting.
   `GameFrame` fills it by matching a draw's vertices with the previous frame's (`rt64_game_frame.cpp`, near line 684).
   The vertex processor (`rt64_vertex_processor.cpp`) turns it into a world-space velocity with the current and previous world matrices.
   All of this feeds frame interpolation (`framerate = display`), not the picture.
-- **Velocity and an upscaler hook in the ray-tracing path only.** `FbRendererRT.hlsli` writes `gHitVelocityDistance`,
-  and that path already fills a per-pixel flow texture, jitters the projection and passes both to an `Upscaler`
-  interface (`rt64_upscaler.h`; `rt64_framebuffer_renderer.cpp`, near lines 692 and 1130).
-  That path is built only with `RT_ENABLED`, which this port does not set. The interface is the place to plug
-  an upscaler into; the raster path still needs its own flow texture (step 1 below).
+- **An upscaler interface, and unfinished ray-tracing calls into it.** RT64 ships an abstract `Upscaler`
+  interface (`rt64_upscaler.h`) and, under `RT_ENABLED` (not set in this port), host-side calls into it in
+  `rt64_framebuffer_renderer.cpp` (near line 693, and 1104 with a per-ray sample jitter; line 380 binds the
+  velocity buffer through `RaytracingResources`). The rest is not in
+  this tree: `RaytracingResources` and `getUpscaler` are called but defined nowhere, no shader writes `gFlow` or
+  `gHitVelocityDistance` (`FbRendererRT.hlsli` only declares them), and there is no `Upscaler` implementation.
+  So the interface can be reused, but the flow texture, a projection jitter and the upscaler backend all have to
+  be written (steps 1 to 5 below).
 - **The raster pass writes colour only.** `RasterPS.hlsl` has `SV_TARGET0` (colour) and `SV_TARGET1` (dual-source alpha for N64 blending).
   It has no motion-vector target.
 - **Depth.** Each framebuffer has a depth buffer, but the HUD and 2D layers draw into the same colour and depth targets as the 3D view.
