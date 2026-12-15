@@ -8,8 +8,15 @@
 //   that faults while it holds the lock never waits on itself.
 // - Output goes straight to the OS handle behind stderr, not through the CRT stream lock.
 // - A watchdog thread, made at start-up, ends the process if one report runs over 15 s.
+// - A stack overflow leaves the faulting thread almost no stack: a writer thread made at start-up
+//   prints its report and writes its minidump; the faulting thread only wakes it and waits.
+// After the report a crash box (a second, small run of this program) tells the player where the
+// files are: only when this run's log is in the dump folder (not a console or a redirect), and
+// not under RecompLauncher (it shows its own message), with SP_NOCRASHBOX, or in a scripted run
+// (SP_NOACTIVATE, SP_NOPAD) unless SP_CRASHBOX_TEST takes its text.
 #ifdef _WIN32
 #include <Windows.h>
+#include <shellapi.h>
 #include <DbgHelp.h>
 #include <TlHelp32.h>
 #include <io.h>
@@ -58,6 +65,7 @@ namespace {
     // DbgHelp itself) sees that and skips the stack instead of waiting on itself.
     volatile LONG sym_owner = 0;
     bool sym_ready = false; // SymInitialize done; only touched with the lock held
+    wchar_t exe_folder[MAX_PATH] = L""; // the symbol search path, set at start-up
 
     enum class SymLock { Taken, Busy, Reentered };
 
@@ -90,7 +98,8 @@ namespace {
     void sym_init(HANDLE process) {
         if (!sym_ready) {
             SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
-            sym_ready = SymInitialize(process, nullptr, TRUE) != FALSE;
+            // The program's folder first: the .pdb is named without a folder (/PDBALTPATH).
+            sym_ready = SymInitializeW(process, exe_folder[0] != 0 ? exe_folder : nullptr, TRUE) != FALSE;
         }
     }
 
@@ -178,8 +187,8 @@ namespace {
 
     // Call with the DbgHelp lock held (MiniDumpWriteDump is DbgHelp too). Small: thread stacks,
     // registers and the module list, without the modules' data, so the game's 8 MB of RDRAM and
-    // the pictures stay out of it.
-    void write_dump(EXCEPTION_POINTERS* info) {
+    // the pictures stay out of it. `thread_id`: the thread that faulted.
+    void write_dump(EXCEPTION_POINTERS* info, DWORD thread_id) {
         if (dump_file[0] == 0) {
             return;
         }
@@ -191,7 +200,7 @@ namespace {
             out("[crash] no minidump: the file could not be made (error %lu)\n", GetLastError());
             return;
         }
-        MINIDUMP_EXCEPTION_INFORMATION exception{ GetCurrentThreadId(), info, FALSE };
+        MINIDUMP_EXCEPTION_INFORMATION exception{ thread_id, info, FALSE };
         const MINIDUMP_TYPE type = (MINIDUMP_TYPE)(MiniDumpNormal | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules);
         MINIDUMP_CALLBACK_INFORMATION callback{ dump_callback, nullptr };
         BOOL written = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, type, &exception, nullptr, &callback);
@@ -280,8 +289,110 @@ namespace {
         }
     }
 
+    // ---- the crash box
+    // Set at start-up, read during a crash (no getenv then).
+    bool crash_box_wanted = false;   // the settings allow it (install_crash_handler)
+    bool log_in_folder = false;      // this run's log is in dump_folder (set_crash_dump_folder)
+    wchar_t exe_path[MAX_PATH] = L"";
+    wchar_t box_command[3 * MAX_PATH + 64] = L""; // static: a stack-overflow report has little stack
+
+    // Starts "<exe> --crash-box <dump folder>" and lets it run on its own. Called once, by the
+    // one thread that reports.
+    void start_crash_box() {
+        if (!crash_box_wanted || !log_in_folder || exe_path[0] == 0 || dump_folder[0] == 0) {
+            return;
+        }
+        if (_snwprintf_s(box_command, _TRUNCATE, L"\"%s\" --crash-box \"%s\"", exe_path, dump_folder) < 0) {
+            return;
+        }
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        if (CreateProcessW(exe_path, box_command, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+        }
+    }
+
+    // The report: exception, stack, minidump. `thread` and `thread_id`: the thread that faulted
+    // (the stack-overflow writer reports for another thread).
+    void report(EXCEPTION_POINTERS* info, HANDLE thread, DWORD thread_id) {
+        report_begin(crash_since); // never ended: the process ends after this report
+        const EXCEPTION_RECORD* rec = info->ExceptionRecord;
+        HMODULE exe = GetModuleHandleW(nullptr);
+        out("\n[crash] code %08lX at %p (exe base %p)%s\n", rec->ExceptionCode, rec->ExceptionAddress, (void*)exe,
+            rec->ExceptionCode == EXCEPTION_STACK_OVERFLOW ? ": stack overflow" : "");
+        if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2) {
+            out("[crash] %s address %p\n",
+                rec->ExceptionInformation[0] == 1 ? "write to" : "read of",
+                (void*)rec->ExceptionInformation[1]);
+            if (sp::rdram_base != nullptr) {
+                // Offset from RDRAM. KSEG0 0x80000000 is offset 0; a kuseg address V is 0x80000000 + V.
+                out("[crash] rdram offset 0x%llX\n",
+                    (unsigned long long)(rec->ExceptionInformation[1] - (ULONG_PTR)sp::rdram_base));
+            }
+        }
+        const SymLock got = sym_lock_for(3000);
+        if (got != SymLock::Taken) {
+            out("[crash] no stack: %s\n", sym_skip_reason(got));
+            return;
+        }
+        locked_stack("", thread, info->ContextRecord, 40, "[crash] ", true, false);
+        // The dump after the stack: the log line matters most if the dump goes wrong. The
+        // watchdog still ends the process if it hangs.
+        if (sym_lock_for(3000) == SymLock::Taken) {
+            __try {
+                write_dump(info, thread_id);
+            }
+            __finally {
+                sym_unlock();
+            }
+        }
+    }
+
+    // ---- the stack-overflow writer
+    HANDLE overflow_request = nullptr;      // set by the faulting thread
+    HANDLE overflow_done = nullptr;         // set by the writer when the report is done
+    EXCEPTION_POINTERS* volatile overflow_info = nullptr;
+    volatile DWORD overflow_thread = 0;
+    volatile DWORD writer_id = 0;           // the writer thread: a fault there is inside a report
+
+    DWORD WINAPI overflow_writer(LPVOID) {
+        WaitForSingleObject(overflow_request, INFINITE);
+        HANDLE thread = OpenThread(THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION | THREAD_SUSPEND_RESUME, FALSE, overflow_thread);
+        report(overflow_info, thread != nullptr ? thread : GetCurrentThread(), overflow_thread);
+        start_crash_box();
+        if (thread != nullptr) {
+            CloseHandle(thread);
+        }
+        SetEvent(overflow_done);
+        return 0;
+    }
+
     LONG WINAPI on_crash(EXCEPTION_POINTERS* info) {
         const LONG self = (LONG)GetCurrentThreadId();
+        // A stack overflow: almost no stack is left here, so the writer thread does the report.
+        // Nothing with a large frame runs on this thread before the wait.
+        // A fault inside the writer's own report: end at once, as for any reporting thread.
+        if (writer_id != 0 && (DWORD)self == writer_id) {
+            return EXCEPTION_EXECUTE_HANDLER;
+        }
+        // The graphics device is lost and another thread is telling the player (as below; no
+        // out() here: an overflowed thread has no room for its frame).
+        if (info->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW && gpu_reporter != 0 && gpu_reporter != self) {
+            Sleep(INFINITE);
+        }
+        // If the overflowed thread holds the heap or loader lock, the writer blocks on it: the
+        // watchdog then ends the process at the report limit (exit code 4) with only the first
+        // log line, no dump and no box. Bounded, never a hang.
+        if (info->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW && overflow_request != nullptr &&
+                InterlockedCompareExchange(&reporter, self, 0) == 0) {
+            overflow_info = info;
+            overflow_thread = (DWORD)self;
+            SetEvent(overflow_request);
+            WaitForSingleObject(overflow_done, (DWORD)report_limit_ms + 1000);
+            return EXCEPTION_EXECUTE_HANDLER;
+        }
         // The graphics device is lost and another thread is telling the player: a crash now comes
         // from that. Wait for it to end the process, or its message would vanish.
         const LONG telling = gpu_reporter;
@@ -302,36 +413,8 @@ namespace {
             }
             return EXCEPTION_EXECUTE_HANDLER;
         }
-        report_begin(crash_since); // never ended: the process ends after this report
-        const EXCEPTION_RECORD* rec = info->ExceptionRecord;
-        HMODULE exe = GetModuleHandleW(nullptr);
-        out("\n[crash] code %08lX at %p (exe base %p)\n", rec->ExceptionCode, rec->ExceptionAddress, (void*)exe);
-        if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2) {
-            out("[crash] %s address %p\n",
-                rec->ExceptionInformation[0] == 1 ? "write to" : "read of",
-                (void*)rec->ExceptionInformation[1]);
-            if (sp::rdram_base != nullptr) {
-                // Offset from RDRAM. KSEG0 0x80000000 is offset 0; a kuseg address V is 0x80000000 + V.
-                out("[crash] rdram offset 0x%llX\n",
-                    (unsigned long long)(rec->ExceptionInformation[1] - (ULONG_PTR)sp::rdram_base));
-            }
-        }
-        const SymLock got = sym_lock_for(3000);
-        if (got != SymLock::Taken) {
-            out("[crash] no stack: %s\n", sym_skip_reason(got));
-            return EXCEPTION_EXECUTE_HANDLER;
-        }
-        locked_stack("", GetCurrentThread(), info->ContextRecord, 40, "[crash] ", true, false);
-        // The dump after the stack: the log line matters most if the dump goes wrong. The
-        // watchdog still ends the process if it hangs.
-        if (sym_lock_for(3000) == SymLock::Taken) {
-            __try {
-                write_dump(info);
-            }
-            __finally {
-                sym_unlock();
-            }
-        }
+        report(info, GetCurrentThread(), (DWORD)self);
+        start_crash_box();
         return EXCEPTION_EXECUTE_HANDLER;
     }
 
@@ -391,15 +474,20 @@ namespace {
     }
 
     // First-chance report. Catches what the unhandled filter never sees: C++
-    // exceptions that end in std::terminate, stack overflows. (Fail-fast skips all handlers.)
+    // exceptions that end in std::terminate. (Fail-fast skips all handlers.)
     LONG WINAPI on_first_chance(EXCEPTION_POINTERS* info) {
         DWORD code = info->ExceptionRecord->ExceptionCode;
         // Thread naming and debugger output use exceptions: ignore them.
         if (code == 0x406D1388 || code == 0x40010006 || code == 0x4001000A || (code & 0xF0000000) != 0xC0000000 && code != 0xE06D7363) {
             return EXCEPTION_CONTINUE_SEARCH;
         }
+        // A stack overflow leaves this thread no room for a stack walk: on_crash hands it to the
+        // writer thread.
+        if (code == EXCEPTION_STACK_OVERFLOW) {
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
         // A fault inside the crash report itself: leave it to the unhandled filter.
-        if (reporter == (LONG)GetCurrentThreadId()) {
+        if (reporter == (LONG)GetCurrentThreadId() || (writer_id != 0 && GetCurrentThreadId() == writer_id)) {
             return EXCEPTION_CONTINUE_SEARCH;
         }
         char header[128]; // formatted before the lock: nothing that can fault runs between lock and __try
@@ -418,20 +506,47 @@ namespace {
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
+    // SP_CRASH_AT test threads.
+    DWORD WINAPI crash_test_write(LPVOID param) {
+        Sleep((DWORD)(uintptr_t)param);
+        *(volatile int*)nullptr = 1;
+        return 0;
+    }
+
+    // Recursion the optimiser cannot turn into a loop: each frame keeps 4 KB live.
+    int overflow_depth(int depth) {
+        volatile char frame[4096];
+        frame[depth & 4095] = (char)depth;
+        return overflow_depth(depth + 1) + frame[(depth * 7) & 4095];
+    }
+
+    DWORD WINAPI crash_test_overflow(LPVOID param) {
+        Sleep((DWORD)(uintptr_t)param);
+        return (DWORD)overflow_depth(0);
+    }
+
     void on_exit_report() {
         fprintf(stderr, "[sp] process exiting through exit()\n");
     }
 }
 
-void sp::set_crash_dump_folder(const std::filesystem::path& folder) {
-    const std::wstring dir = folder.wstring();
-    const std::wstring file = (folder / L"southpark.dmp").wstring();
-    const std::wstring temp = (folder / L"southpark.dmp.tmp").wstring();
+void sp::set_crash_dump_folder(const std::filesystem::path& folder, bool log_here) {
+    log_in_folder = log_here;
+    // Backslashes only: the crash box shows the folder and opens it.
+    std::error_code error;
+    std::filesystem::path base = std::filesystem::absolute(folder, error);
+    if (error) {
+        base = folder;
+    }
+    base.make_preferred();
+    const std::wstring dir = base.wstring();
+    const std::wstring file = (base / L"southpark.dmp").wstring();
+    const std::wstring temp = (base / L"southpark.dmp.tmp").wstring();
     if (temp.size() >= MAX_PATH) {
         return; // no dump rather than a cut path
     }
     // The last run's dump moves to southpark.prev.dmp, as its log moves to southpark.prev.log.
-    const std::wstring prev = (folder / L"southpark.prev.dmp").wstring();
+    const std::wstring prev = (base / L"southpark.prev.dmp").wstring();
     if (GetFileAttributesW(file.c_str()) != INVALID_FILE_ATTRIBUTES) {
         MoveFileExW(file.c_str(), prev.c_str(), MOVEFILE_REPLACE_EXISTING);
     }
@@ -451,20 +566,110 @@ void sp::install_crash_handler() {
             CloseHandle(watchdog);
         }
     }
+    // The stack-overflow writer: 1 MB reserved (committed as used), for DbgHelp and the dump.
+    overflow_request = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    overflow_done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (overflow_request != nullptr && overflow_done != nullptr) {
+        DWORD id = 0;
+        HANDLE writer = CreateThread(nullptr, 1024 * 1024, overflow_writer, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, &id);
+        if (writer != nullptr) {
+            writer_id = id;
+            SetThreadDescription(writer, L"stack overflow report");
+            CloseHandle(writer);
+        }
+        else {
+            overflow_request = nullptr; // the crashing thread then reports itself, as before
+        }
+    }
+    // No box under RecompLauncher (its own message), with SP_NOCRASHBOX, or in a scripted run
+    // (SP_NOACTIVATE, SP_NOPAD), unless SP_CRASHBOX_TEST sends its text to a file.
+    const bool box_test = std::getenv("SP_CRASHBOX_TEST") != nullptr;
+    crash_box_wanted = std::getenv("RECOMPLAUNCHER") == nullptr && std::getenv("SP_NOCRASHBOX") == nullptr &&
+        (box_test || (std::getenv("SP_NOACTIVATE") == nullptr && std::getenv("SP_NOPAD") == nullptr));
+    const DWORD length = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) {
+        exe_path[0] = 0;
+    }
+    else {
+        wcscpy_s(exe_folder, exe_path);
+        wchar_t* slash = wcsrchr(exe_folder, L'\\');
+        if (slash != nullptr) {
+            *slash = 0;
+            // A search path replaces DbgHelp's default one: keep _NT_SYMBOL_PATH after ours.
+            if (const wchar_t* more = _wgetenv(L"_NT_SYMBOL_PATH")) {
+                wcscat_s(exe_folder, L";");
+                if (wcscat_s(exe_folder, more) != 0) {
+                    *slash = 0;
+                }
+            }
+        }
+        else {
+            exe_folder[0] = 0;
+        }
+    }
     SetUnhandledExceptionFilter(on_crash);
     AddVectoredExceptionHandler(1, on_first_chance);
     atexit(on_exit_report);
     if (const char* env = std::getenv("SP_DUMP_AT")) {
         CreateThread(nullptr, 0, dump_thread, (LPVOID)(uintptr_t)std::atoi(env), 0, nullptr);
     }
-    // SP_CRASH_AT=ms (test only): a write to address 0 after that long, to check the report and the dump.
+    // SP_CRASH_AT=ms (test only): a write to address 0 after that long, to check the report and
+    // the dump; SP_CRASH_AT=ms,overflow: a stack overflow instead.
     if (const char* env = std::getenv("SP_CRASH_AT")) {
-        CreateThread(nullptr, 0, [](LPVOID param) -> DWORD {
-            Sleep((DWORD)(uintptr_t)param);
-            *(volatile int*)nullptr = 1;
-            return 0;
-        }, (LPVOID)(uintptr_t)std::atoi(env), 0, nullptr);
+        const uintptr_t ms = (uintptr_t)std::atoi(env);
+        const bool overflow = std::strstr(env, "overflow") != nullptr;
+        CreateThread(nullptr, 0, overflow ? crash_test_overflow : crash_test_write, (LPVOID)ms, 0, nullptr);
     }
+}
+
+// The crash box process: a message box with the folder, and the folder opened on Yes.
+bool sp::crash_box_main(int argc, char** argv) {
+    if (argc < 2 || std::strcmp(argv[1], "--crash-box") != 0) {
+        return false;
+    }
+    // The folder from the wide command line: argv is in the ANSI code page.
+    int count = 0;
+    LPWSTR* wide = CommandLineToArgvW(GetCommandLineW(), &count);
+    const wchar_t* folder = wide != nullptr && count >= 3 ? wide[2] : L"";
+    wchar_t text[2 * MAX_PATH + 512];
+    _snwprintf_s(text, _TRUNCATE,
+        L"The game stopped because of an error.\n\n"
+        L"The log (southpark.log) is in:\n%s\n"
+        L"with a crash file (southpark.dmp) if one could be written.\n\n"
+        L"They stay on this PC; nothing is sent anywhere. To report the crash, open an issue on "
+        L"the game's GitHub page and attach southpark.log. Send southpark.dmp only when asked: "
+        L"it can show your Windows user name.\n\n"
+        L"Open the folder now?", folder);
+    // SP_CRASHBOX_TEST=<file> (test only): the text goes to that file (UTF-8) instead of a box,
+    // so a scripted crash test puts no window on the screen.
+    if (const wchar_t* test = _wgetenv(L"SP_CRASHBOX_TEST")) {
+        FILE* file = _wfopen(test, L"wb");
+        if (file != nullptr) {
+            const int size = WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr);
+            if (size > 1) {
+                char* utf8 = new char[size];
+                WideCharToMultiByte(CP_UTF8, 0, text, -1, utf8, size, nullptr, nullptr);
+                std::fwrite(utf8, 1, (size_t)size - 1, file);
+                delete[] utf8;
+            }
+            std::fclose(file);
+        }
+    }
+    else if (MessageBoxW(nullptr, text, sp::program_title_wide, MB_YESNO | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND) == IDYES &&
+            folder[0] != 0 && GetFileAttributesW(folder) != INVALID_FILE_ATTRIBUTES &&
+            (GetFileAttributesW(folder) & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        // A folder only: "open" on a file would run it.
+        // ShellExecute may hand off to shell extensions: COM first, as its documentation asks.
+        const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        ShellExecuteW(nullptr, L"open", folder, nullptr, nullptr, SW_SHOWNORMAL);
+        if (SUCCEEDED(com)) {
+            CoUninitialize();
+        }
+    }
+    if (wide != nullptr) {
+        LocalFree(wide);
+    }
+    return true;
 }
 
 void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
@@ -495,7 +700,8 @@ void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
 #include <cstdlib>
 #include "sp_game.h"
 void sp::install_crash_handler() {}
-void sp::set_crash_dump_folder(const std::filesystem::path&) {}
+void sp::set_crash_dump_folder(const std::filesystem::path&, bool) {}
+bool sp::crash_box_main(int, char**) { return false; }
 void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
     fprintf(stderr, "[gpu] graphics device lost: %s failed with 0x%08X, reason 0x%08X\n", where, code, reason);
     std::_Exit(gpu_lost_exit_code);

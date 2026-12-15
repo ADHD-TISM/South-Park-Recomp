@@ -2762,6 +2762,10 @@ namespace {
 }
 
 int main(int argc, char** argv) {
+    // "--crash-box <folder>": this run only tells the player about a crash (sp_crash.cpp).
+    if (sp::crash_box_main(argc, argv)) {
+        return 0;
+    }
     sp::log_private_init(); // before anything logs a path
     sp::install_crash_handler();
     setvbuf(stderr, nullptr, _IONBF, 0);
@@ -2861,7 +2865,7 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
         screenshot_dir = data_dir / "screenshots";
 #endif
-        sp::set_crash_dump_folder(data_dir / "logs");
+        sp::set_crash_dump_folder(data_dir / "logs", !log_file.empty());
         fprintf(stderr, "[sp] %s %s, data folder %s\n", sp::program_title, version_string.c_str(), sp::log_path(path_text(data_dir)).c_str());
     }
     recomp::register_config_path(data_dir);

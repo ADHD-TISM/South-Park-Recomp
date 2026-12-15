@@ -98,8 +98,14 @@ namespace sp {
     // Print a symbolised stack on an unhandled exception (sp_crash.cpp).
     void install_crash_handler();
     // A crash also writes <folder>\southpark.dmp (a small minidump). Call once at start, before
-    // the game threads run.
-    void set_crash_dump_folder(const std::filesystem::path& folder);
+    // the game threads run. `log_here`: this run's log is <folder>\southpark.log (not a console
+    // or a redirect); only then does a crash show the crash box.
+    void set_crash_dump_folder(const std::filesystem::path& folder, bool log_here);
+    // The crash box: after a crash report the game starts itself again as
+    // "<exe> --crash-box <folder>", a small process that tells the player where the log and the
+    // minidump are and offers to open the folder. main() calls this first; true: this run was
+    // the crash box, and main returns.
+    bool crash_box_main(int argc, char** argv);
     // The graphics device is lost (RT64's RenderDeviceLost): logs it, tells the player and ends
     // the process with gpu_lost_exit_code (in recomplauncher.json). Does not return. Any thread.
     constexpr int gpu_lost_exit_code = 6;

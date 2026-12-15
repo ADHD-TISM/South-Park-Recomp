@@ -120,8 +120,10 @@ Data folder
 It holds settings.cfg, controllerpak-br.mpk, the checked ROM copy and logs\southpark.log.
 If the game fails, send logs\southpark.log with your report.
 After a crash the logs folder also holds southpark.dmp, a small memory snapshot (under
-1 MB) for finding the cause. It stays on this PC; nothing is sent anywhere. It holds folder
-paths that can show your Windows user name, so send it only when asked for it.
+1 MB, about 2 MB after a stack overflow) for finding the cause. It stays on this PC; nothing
+is sent anywhere. It holds folder paths that can show your Windows user name, so send it only
+when asked for it. A message then says where these files are and offers to open the folder
+(not when RecompLauncher started the game: it shows its own message).
 
 Exit codes: 0 normal, 1 start-up error, 3 ROM missing or wrong,
 4 a crash report hung and was cut off (the report so far is in logs\southpark.log),
