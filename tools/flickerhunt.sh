@@ -12,7 +12,7 @@ args=${4:-}
 rm -rf shots/fl
 mkdir -p shots/fl
 BASE=$(cat tools/level1.padscript)
-(cd build && SP_VOLUME=${SP_VOLUME:-50} SP_NOPAD=1 SP_NOACTIVATE=1 SP_WINDOW=${SP_WINDOW:-2760,40,640,480} \
+(cd build && SP_VOLUME=${SP_VOLUME:-50} SP_NOPAD=1 SP_NOACTIVATE=1 SP_MONITOR=${SP_MONITOR:-auto} SP_WINDOW=${SP_WINDOW:-2760,40,640,480} \
     SP_AUTOPLAY="124000,${PLAY_MS:-8000},$levels" SP_PAD_SCRIPT="$BASE" \
     timeout "$total" ./SouthParkRecompiled.exe --rom "../South Park (USA).z64" $args > ../run.log 2>&1 &)
 begin=$(date +%s)

@@ -24,7 +24,7 @@ namespace sp {
         bool invert_look = false;          // false: push up to look down (original). true: push up to look up
         std::string api = "auto";          // auto, d3d12, vulkan
         std::string gpu = "auto";          // auto, nvidia, amd, intel, or part of the card's name
-        std::string monitor = "auto";      // auto, primary, or a monitor's name or part of it ("Name (2)": the second)
+        std::string monitor = "primary";   // primary, auto (3440x1440 first), or a monitor's name or part of it ("Name (2)": the second)
         std::string start = "off";         // off, or episode-stage (1-1 .. 5-4): test aid, goes there by level select
         bool fps_counter = false;          // FPS counter in the top-left corner
         // Gamepad stick roles: which pad stick is the N64 stick (pad_stick) and which one

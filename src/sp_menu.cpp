@@ -54,8 +54,8 @@ namespace {
         case MoreLogDetail: return set.log_verbose ? "Verbose" : "Normal";
         case MoreMonitor: {
             // settings.cfg values come back in lower case: show the monitor's own spelling.
-            if (set.monitor == "auto") return "Auto";
             if (set.monitor == "primary") return "Primary";
+            if (set.monitor == "auto") return "Auto (3440x1440)";
             for (const std::string& name : monitors) {
                 if (lower_text(name) == lower_text(set.monitor)) return name;
             }
@@ -654,9 +654,9 @@ namespace {
             return Result::Changed;
         }
         case MoreMonitor: {
-            // auto, primary, then each monitor by name. Saved with the other settings when the
+            // primary, auto, then each monitor by name. Saved with the other settings when the
             // menu closes; the window moves at the next start.
-            std::vector<std::string> order = { "auto", "primary" };
+            std::vector<std::string> order = { "primary", "auto" };
             order.insert(order.end(), monitors.begin(), monitors.end());
             int at = 0;
             for (int i = 0; i < (int)order.size(); i++) {

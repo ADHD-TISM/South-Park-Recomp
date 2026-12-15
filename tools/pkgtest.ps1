@@ -39,7 +39,7 @@ function Problems([string]$log) {
 function Arg([string]$path) { return '"' + $path + '"' }
 
 $env:SP_EXE = $Program  # tools/shot.ps1 finds the window by program name
-$env:SP_VOLUME = '50'; $env:SP_NOPAD = '1'; $env:SP_NOACTIVATE = '1'; $env:SP_WINDOW = '2760,40,640,480'
+$env:SP_VOLUME = '50'; $env:SP_NOPAD = '1'; $env:SP_NOACTIVATE = '1'; $env:SP_MONITOR = 'auto'; $env:SP_WINDOW = '2760,40,640,480'
 
 # --- A: as RecompLauncher starts it, to the main menu --------------------------------------
 $data = Join-Path $test 'recompdata'

@@ -10,7 +10,7 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 $programs = @{ us = (Join-Path $root 'build\SouthParkRecompiled.exe'); br = (Join-Path $root 'build-br\SouthParkBrazilRecompiled.exe') }
 $roms = @{ us = (Join-Path $root 'South Park (USA).z64'); br = (Join-Path $root 'South Park (Brazil).z64') }
 $want = @{ us = 'South Park: Recompiled \(Brazil\)'; br = 'It plays in South Park: Recompiled, a separate download' }
-$env:RECOMPLAUNCHER = '1'; $env:SP_NOPAD = '1'; $env:SP_VOLUME = '0'; $env:SP_NOACTIVATE = '1'; $env:SP_WINDOW = '2760,40,640,480'
+$env:RECOMPLAUNCHER = '1'; $env:SP_NOPAD = '1'; $env:SP_VOLUME = '0'; $env:SP_NOACTIVATE = '1'; $env:SP_MONITOR = 'auto'; $env:SP_WINDOW = '2760,40,640,480'
 $fails = 0
 function Report([string]$name, [bool]$ok, [string]$detail) {
     if (-not $ok) { $script:fails++ }

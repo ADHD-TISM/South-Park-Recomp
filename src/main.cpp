@@ -347,10 +347,11 @@ namespace {
         return text;
     }
 
-    // The display the window opens on: the monitor setting (SP_DISPLAY=<index> overrides, for
-    // tests). auto: a 3440x1440 display if there is one, else the first; primary: the one at
-    // (0, 0); otherwise the monitor whose name equals the setting, else the first whose name holds
-    // it (case ignored). A name not connected gives the primary monitor. Logs the list once.
+    // The display the window opens on: the monitor setting (for tests, SP_MONITOR=<value>
+    // overrides it and SP_DISPLAY=<index> overrides both). primary (the default): the one at
+    // (0, 0); auto: a 3440x1440 display if there is one, else the primary; otherwise the
+    // monitor whose name equals the setting, else the first whose name holds it (case ignored).
+    // A name not connected gives the primary monitor. Logs the list once.
     int pick_display() {
         const std::vector<std::string> names = monitor_names();
         sp::menu::set_monitor_names(names);
@@ -365,7 +366,9 @@ namespace {
                 primary = i;
             }
         }
-        const std::string want = lower(sp::settings().monitor);
+        // Read once, when the window is made.
+        const char* monitor_env = std::getenv("SP_MONITOR");
+        const std::string want = lower(monitor_env != nullptr && monitor_env[0] != 0 ? std::string(monitor_env) : sp::settings().monitor);
         int chosen = -1;
         if (want == "auto") {
             chosen = primary;
@@ -388,7 +391,7 @@ namespace {
                 if (lower(names[i]).find(want) != std::string::npos) chosen = i;
             }
             if (chosen < 0) {
-                fprintf(stderr, "[sp] monitor \"%s\" is not connected: the primary monitor is used\n", sp::settings().monitor.c_str());
+                fprintf(stderr, "[sp] monitor \"%s\" is not connected: the primary monitor is used\n", want.c_str());
                 chosen = primary;
             }
         }

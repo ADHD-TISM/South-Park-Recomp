@@ -19,7 +19,7 @@ public class SpKeys {
     }
 }
 "@
-$env:SP_VOLUME = '50'; $env:SP_NOPAD = '1'; $env:SP_WINDOW = '2760,40,640,480'
+$env:SP_VOLUME = '50'; $env:SP_NOPAD = '1'; $env:SP_MONITOR = 'auto'; $env:SP_WINDOW = '2760,40,640,480'
 $arguments = '--rom "' + (Join-Path $root 'South Park (USA).z64') + '" ' + $Extra
 $p = Start-Process -FilePath (Join-Path $root 'build\SouthParkRecompiled.exe') -ArgumentList $arguments -PassThru -WorkingDirectory (Join-Path $root 'build')
 $start = Get-Date
