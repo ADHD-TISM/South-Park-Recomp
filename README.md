@@ -36,9 +36,17 @@ in every release.
 - Widescreen (`aspect = expand`): a wider 3D view, with the HUD and menus kept in the 4:3 centre.
 - Render resolution that follows the window, 2x to 8x anti-aliasing.
 - Up to 4 gamepads, twin-stick layout (left stick moves, right stick aims) or the N64 layout, optional inverted look.
-- An in-game settings menu: Escape, or Back / Guide on a gamepad. It also has Quit game.
+- An in-game settings menu: Escape, or Select (Back) / the PS (Guide) button on a gamepad. It also has Quit game.
+- The menus name gamepad buttons the PlayStation way (Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3,
+  Select, Start), whatever pad is attached; keyboard rows show key names.
 - Controller Pak saves in a standard 32 KB pak file.
 - A `recomplauncher.json` for one-click setup in [RecompLauncher](https://recomplauncher.com).
+
+## Gamepads
+
+Tested with Xbox pads. PlayStation pads (DualShock 4, DualSense) should work but are untested. If a pad acts
+wrong when the game is started from Steam, turn off Steam Input for the game (Properties > Controller).
+Tell us how your pad works with the [Controller report](../../issues/new?template=controller-report.yml) form.
 
 ## Build
 
@@ -62,5 +70,5 @@ N64Recomp and RT64 are MIT; SDL2 is zlib. `licenses/third-party.txt` lists every
 or shipped beside it, with its version or commit and its licence; the release zips carry those licence texts.
 
 Controller picture adapted from "360 controller.svg" by Alphathon
-([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:360_controller.svg)), CC BY-SA 3.0; labels and logo
-removed. The adapted picture (`art/`, `src/sp_controller_art.inc`) is under CC BY-SA 4.0; licence texts in `licenses/`.
+([Wikimedia Commons](https://commons.wikimedia.org/wiki/File:360_controller.svg)), CC BY-SA 3.0; labels, button
+letters and logo removed, face buttons made grey. The adapted picture (`art/`, `src/sp_controller_art.inc`) is under CC BY-SA 4.0; licence texts in `licenses/`.

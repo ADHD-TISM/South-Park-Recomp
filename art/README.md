@@ -8,9 +8,10 @@ removed. The adapted picture is under CC BY-SA 4.0
 and licenses/CC-BY-SA-3.0.txt.
 
 Files:
-- controller.svg: the adapted picture (labels, leader lines and the Guide logo removed; Guide
-  ring grey; button letters kept).
-- controller.png: a 2000x925 render of controller.svg.
+- controller.svg: the adapted picture (labels, leader lines, the Guide logo and the button
+  letters removed; Guide ring grey; face buttons one grey, so the menu's PlayStation names
+  fit any pad).
+- controller.png: a 2000x925 render of controller.svg (Edge headless, --window-size=2000,925).
 - The program embeds src/sp_controller_art.inc, made from controller.png by
   tools/mkcontrollerart.py (crop, scale, laid on the menu's background colour, 16-bit colour).
 

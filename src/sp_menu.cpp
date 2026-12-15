@@ -214,24 +214,26 @@ namespace {
     // "" for a fixed control that is shown but cannot be changed. (sx, sy): the control's centre
     // on the picture and sr: the radius of its highlight ring, in art/controller.svg units
     // (src/sp_controller_art.inc is that picture, cropped; see art_layout below).
+    // name: PlayStation names whatever pad is attached (the owner's DualShock plan): SDL's
+    // a/b/x/y are the bottom/right/left/top face buttons, Cross/Circle/Square/Triangle.
     struct PadItem { const char* source; const char* name; bool right; float sx, sy, sr; };
     const PadItem pad_items[] = {
-        { "lefttrigger", "LT", false, 675, 170, 42 },
-        { "leftshoulder", "LB", false, 690, 258, 48 },
-        { "", "Back", false, 875, 477, 38 },
+        { "lefttrigger", "L2", false, 675, 170, 42 },
+        { "leftshoulder", "L1", false, 690, 258, 48 },
+        { "", "Select", false, 875, 477, 38 },
         { "@left", "Left stick", false, 650, 515, 85 },
         { "leftstick", "L3 (press)", false, 650, 525, 70 },
         { "dpup", "D-pad up", false, 825, 600, 32 },
         { "dpleft", "D-pad left", false, 770, 650, 32 },
         { "dpright", "D-pad right", false, 880, 650, 32 },
         { "dpdown", "D-pad down", false, 825, 702, 32 },
-        { "righttrigger", "RT", true, 1325, 170, 42 },
-        { "rightshoulder", "RB", true, 1310, 258, 48 },
-        { "y", "Y", true, 1359, 394, 48 },
-        { "b", "B", true, 1448, 462, 48 },
-        { "x", "X", true, 1258, 472, 48 },
+        { "righttrigger", "R2", true, 1325, 170, 42 },
+        { "rightshoulder", "R1", true, 1310, 258, 48 },
+        { "y", "Triangle", true, 1359, 394, 48 },
+        { "b", "Circle", true, 1448, 462, 48 },
+        { "x", "Square", true, 1258, 472, 48 },
         { "start", "Start", true, 1131, 477, 38 },
-        { "a", "A", true, 1353, 542, 48 },
+        { "a", "Cross", true, 1353, 542, 48 },
         { "@right", "Right stick", true, 1163, 675, 85 },
         { "rightstick", "R3 (press)", true, 1163, 685, 70 },
     };
@@ -934,7 +936,7 @@ sp::menu::Result sp::menu::capture_pad(const char* sdl_name) {
     }
     const std::string pressed = sdl_name, mine = pad_items[item].source;
     if (pressed == "back" || pressed == "guide") {
-        notice = "Back and Guide open this menu; they cannot be used";
+        notice = "Select and the PS button open this menu; they cannot be used";
         return Result::None;
     }
     if (pressed == mine) {
@@ -1370,7 +1372,7 @@ namespace {
                 else text(value, -1, 1, 32, y);
             }
             if (capture == 1 && item >= 0 && item < pad_item_count) {
-                help = std::string("Press a gamepad button to swap with ") + pad_items[item].name + "   (Back: cancel)";
+                help = std::string("Press a gamepad button to swap with ") + pad_items[item].name + "   (Select: cancel)";
             }
             else if (item >= 0 && item < pad_item_count && pad_items[item].source[0] == '@') {
                 help = "Left / Right: swap the sticks, or turn this one off";
@@ -1381,7 +1383,7 @@ namespace {
                 help = "Fire mode: primary or secondary fire; also zooms the sniper chicken";
             }
             else if (item >= 0 && item < pad_item_count) {
-                help = "Left / Right: change    A: swap with a button you press";
+                help = "Left / Right: change    Cross: swap with a button you press";
             }
         }
         else {
@@ -1411,7 +1413,7 @@ namespace {
                 help = "Press the key for " + action_label(item) + "   (Esc: cancel)";
             }
             else if (item >= 0 && item < 18) {
-                help = "Enter / A: press a new key for it";
+                help = "Enter / Cross: press a new key for it";
             }
             else if (item >= 18 && item < kb_rows) {
                 help = "Left / Right: change";
@@ -1475,7 +1477,7 @@ namespace {
         w.rect(left + 12, bottom - 30, right - 12, bottom - 29.2f);
         w.text_mode();
         paint(w, look::faint);
-        centred(view == 0 ? "The game's own menus always use A, B, Start, the D-pad and the sticks."
+        centred(view == 0 ? "The game's own menus always use Cross (A), Circle (B), Start, the D-pad and the sticks."
                           : "Click in the window to capture the mouse. Escape lets it go.", bottom - 23);
     }
 }
@@ -1561,7 +1563,7 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     w.text_mode();
     paint(w, look::faint);
     text("Left / Right: change", -1, 1, left + 18, bottom - 23);
-    text("Esc / Back: close", 1, 1, right - 18 - strip_w / 2.0f, bottom - 23);
+    text("Esc / Select: close", 1, 1, right - 18 - strip_w / 2.0f, bottom - 23);
 
     hook_into_list(w, found, sync_form);
 }

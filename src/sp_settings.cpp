@@ -461,8 +461,10 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
                 "# key_*: keyboard keys by name (a, 1, space, return, up, left shift, f5, ...).\n"
                 "# pad_*: gamepad controls (a, b, x, y, start, leftshoulder, rightshoulder,\n"
                 "#        leftstick, rightstick, lefttrigger, righttrigger, dpup, dpdown, dpleft, dpright).\n"
-                "#        Back and Guide open the settings menu. The game's own menus always use\n"
-                "#        A, B, Start, the D-pad and the sticks, whatever is set here.\n"
+                "#        PlayStation names: a = Cross, b = Circle, x = Square, y = Triangle,\n"
+                "#        leftshoulder = L1, lefttrigger = L2, leftstick = L3 (R likewise).\n"
+                "#        Back (Select) and Guide (PS) open the settings menu. The game's own menus\n"
+                "#        always use a (Cross), b (Circle), start, the D-pad and the sticks.\n"
                 "# mouse_*: one N64 button per mouse button (a, b, z, start, l, r, c_up, c_down,\n"
                 "#        c_left, c_right, d_up, d_down, d_left, d_right, or none).\n";
         for (const auto& entry : binding_defaults()) {
