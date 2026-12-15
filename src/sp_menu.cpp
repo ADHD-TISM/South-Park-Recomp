@@ -39,6 +39,7 @@ namespace {
     std::vector<std::string> monitors;   // by name, from main.cpp
     int mcursor = 0;
     std::string more_note;   // shown on the More page's footer until the cursor moves
+    std::string main_note;   // shown on the settings rows' footer until the cursor moves
 
     std::string lower_text(std::string text) {
         std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return (char)std::tolower(c); });
@@ -945,6 +946,7 @@ sp::menu::Result sp::menu::press(Key key) {
             page = 0;
             capture = 0;
             notice.clear();
+            main_note.clear();
             fps_restart = true;
             open_flag.store(true);
         }
@@ -976,9 +978,11 @@ sp::menu::Result sp::menu::press(Key key) {
         return Result::None;
     case Key::Up:
         cursor = (cursor + RowCount - 1) % RowCount;
+        main_note.clear();
         return Result::None;
     case Key::Down:
         cursor = (cursor + 1) % RowCount;
+        main_note.clear();
         return Result::None;
     case Key::Left:
         return step(cursor, -1) ? Result::Changed : Result::None;
@@ -1009,6 +1013,19 @@ sp::menu::Result sp::menu::press(Key key) {
         return step(cursor, 1) ? Result::Changed : Result::None;
     }
     return Result::None;
+}
+
+void sp::menu::open_with_note(const std::string& note) {
+    std::lock_guard guard{ lock };
+    if (!open_flag.load()) {
+        cursor = 0;
+        capture = 0;
+        notice.clear();
+        fps_restart = true;
+        open_flag.store(true);
+    }
+    page = 0;
+    main_note = note;
 }
 
 void sp::menu::set_version(const std::string& version) {
@@ -1787,7 +1804,11 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     w.rect(left + 12, bottom - 30, right - 12, bottom - 29.2f);
     w.text_mode();
     paint(w, look::faint);
-    text("Left / Right: change", -1, 1, left + 18, bottom - 23);
+    if (!main_note.empty()) {
+        w.color(255, 200, 120, 255);   // a warm colour: something happened
+    }
+    text(main_note.empty() ? std::string("Left / Right: change") : main_note, -1, 1, left + 18, bottom - 23);
+    paint(w, look::faint);
     text("Esc / Select: close", 1, 1, right - 18 - strip_w / 2.0f, bottom - 23);
 
     hook_into_list(w, found, sync_form);

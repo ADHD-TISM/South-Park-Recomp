@@ -164,6 +164,23 @@ namespace {
     }
     std::atomic_int turn_percent{ 100 }, look_percent{ 100 };   // turn_sensitivity, look_sensitivity
     std::atomic_int deadzone_percent{ 15 };                      // deadzone
+    // Per port: SDL_GetTicks() of the last read in which its gamepad was used (a button, a
+    // trigger or a stick past 30 %); 0 never. A pad used in the last minute that is unplugged
+    // pauses the game in the settings menu; an idle one (a second pad left on) does not.
+    std::array<std::atomic<uint32_t>, 4> pad_used_at{};
+
+    // A player's gamepad went away (window thread, from SDL_CONTROLLERDEVICEREMOVED, after
+    // pads_mutex is let go). `used` was taken from pad_used_at under that lock.
+    void pad_lost(int port, uint32_t used) {
+        const uint32_t now = SDL_GetTicks();
+        if (used == 0 || now - used > 60000 || sp::menu::is_open()) {
+            fprintf(stderr, "[pad] port %d's gamepad was disconnected (%s: no pause)\n", port + 1,
+                sp::menu::is_open() ? "the menu is open" : "not used in the last minute");
+            return;
+        }
+        fprintf(stderr, "[pad] player %d's gamepad was disconnected: the game pauses\n", port + 1);
+        sp::menu::open_with_note("Player " + std::to_string(port + 1) + "'s gamepad was disconnected");
+    }
 
     uint64_t pack_motion(int32_t x, int32_t y) {
         return ((uint64_t)(uint32_t)x << 32) | (uint32_t)y;
@@ -634,6 +651,20 @@ namespace {
             recomp::start_game(sp::game_id, "");
         }
         run_menu_script();
+        // SP_PAD_UNPLUG_AT=ms (test aid): at that time, act as if port 1's gamepad, in use, was
+        // unplugged (no real pad is touched).
+        {
+            static const uint32_t unplug_at = [] {
+                const char* env = std::getenv("SP_PAD_UNPLUG_AT");
+                return env != nullptr ? (uint32_t)std::strtoul(env, nullptr, 10) : 0u;
+            }();
+            static const uint32_t start = SDL_GetTicks();
+            static bool done = false;
+            if (unplug_at != 0 && !done && SDL_GetTicks() - start >= unplug_at) {
+                done = true;
+                pad_lost(0, std::max<uint32_t>(SDL_GetTicks(), 1));
+            }
+        }
         // The game stands still while the settings menu is open (no retrace messages).
         {
             static bool held = false, gave_up = false;
@@ -889,6 +920,7 @@ namespace {
                     // SP_NOPAD: scripted runs leave the gamepad alone (no input, no rumble).
                     if (pad == nullptr && std::getenv("SP_NOPAD") == nullptr) {
                         pad = SDL_GameControllerOpen(event.cdevice.which);
+                        pad_used_at[port].store(0);   // a pad that arrives is not in use yet
                         // Port 1 also carries the keyboard and mouse: its hold stays.
                         if (port != 0) {
                             held_back[port] = 0;
@@ -902,19 +934,27 @@ namespace {
             case SDL_CONTROLLERDEVICEREMOVED: {
                 menu_latches.erase(event.cdevice.which);
                 trigger_armed.erase(event.cdevice.which);
-                std::lock_guard pad_lock{ pads_mutex };
+                int lost_port = -1;
+                uint32_t lost_used = 0;
+                std::unique_lock pad_lock{ pads_mutex };
                 for (int port = 0; port < 4; port++) {
                     auto& pad = pads[port];
                     if (pad != nullptr &&
                         SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == event.cdevice.which) {
                         SDL_GameControllerClose(pad);
                         pad = nullptr;
+                        lost_port = port;
+                        lost_used = pad_used_at[port].exchange(0);
                         // Port 1 also carries the keyboard and mouse: its hold stays.
                         if (port != 0) {
                             held_back[port] = 0;
                             swallow_ports.fetch_and(~(1u << port));
                         }
                     }
+                }
+                pad_lock.unlock();
+                if (lost_port >= 0) {
+                    pad_lost(lost_port, lost_used);
                 }
                 break;
             }
@@ -1662,6 +1702,20 @@ namespace {
         }
 
         if (controller != nullptr) {
+            // In use: any button or a trigger or stick past 30 % (a cheap look, once per read).
+            {
+                bool used = false;
+                for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX && !used; i++) {
+                    used = SDL_GameControllerGetButton(controller, (SDL_GameControllerButton)i) != 0;
+                }
+                for (int i = 0; i < SDL_CONTROLLER_AXIS_MAX && !used; i++) {
+                    const int v = SDL_GameControllerGetAxis(controller, (SDL_GameControllerAxis)i);
+                    used = v > 9830 || v < -9830;
+                }
+                if (used) {
+                    pad_used_at[controller_num].store(std::max<uint32_t>(SDL_GetTicks(), 1), std::memory_order_relaxed);
+                }
+            }
             auto btn = [controller](SDL_GameControllerButton which) { return SDL_GameControllerGetButton(controller, which) != 0; };
             auto axis = [controller](SDL_GameControllerAxis which) { return SDL_GameControllerGetAxis(controller, which) / 32767.0f; };
             // In a menu the fixed buttons below take A, B, Start and the D-pad; the mapping

@@ -17,6 +17,9 @@ namespace sp {
 
         // Window thread. Changed: a setting in sp::settings() changed and must be applied.
         Result press(Key key);
+        // Opens the menu (if closed) on its settings rows with `note` on the footer until the
+        // cursor moves: "Player 1's gamepad was disconnected." Window thread.
+        void open_with_note(const std::string& note);
         bool is_open();
 
         // The CONTROLS page waits for a control to assign: 0 no, 1 a gamepad button,
