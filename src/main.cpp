@@ -326,7 +326,9 @@ namespace {
         if (std::getenv("SP_NOACTIVATE") != nullptr) {
             SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
         }
-        window = SDL_CreateWindow(sp::program_title, pos_x, pos_y, width, height, flags);
+        // The version in the title, so a screenshot or a bug report shows which build ran.
+        const std::string title = std::string(sp::program_title) + " v" + version_string;
+        window = SDL_CreateWindow(title.c_str(), pos_x, pos_y, width, height, flags);
         if (window == nullptr) {
             exit_error(std::string("Failed to create window: ") + SDL_GetError());
         }
