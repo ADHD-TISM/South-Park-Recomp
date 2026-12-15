@@ -603,11 +603,11 @@ void sp::install_crash_handler() {
         if (slash != nullptr) {
             *slash = 0;
             // A search path replaces DbgHelp's default one: keep _NT_SYMBOL_PATH after ours.
-            if (const wchar_t* more = _wgetenv(L"_NT_SYMBOL_PATH")) {
+            // Too long to fit: left out (wcscat_s would abort the program, not fail).
+            const wchar_t* more = _wgetenv(L"_NT_SYMBOL_PATH");
+            if (more != nullptr && wcslen(exe_folder) + 1 + wcslen(more) < MAX_PATH) {
                 wcscat_s(exe_folder, L";");
-                if (wcscat_s(exe_folder, more) != 0) {
-                    *slash = 0;
-                }
+                wcscat_s(exe_folder, more);
             }
         }
         else {
