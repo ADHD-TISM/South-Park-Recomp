@@ -30,7 +30,10 @@ Iguana / Acclaim, Turok 2 engine.
   fails if `licenses/third-party.txt` names a text it did not pack); README.txt and README.br.txt name the file.
 - Open for the owner: a hand test of the new pad, monitor, Copy log and crash items (sheet; the settings version migration was tested in scratch folders only).
 - Tests never use the real `build/userdata` for saves: closing the menu saves settings.cfg, and
-  tools/savetest.sh writes the real pak. Scripted runs use `--data <scratch folder>`.
+  a scripted run can write the pak. Scripted runs use `--data <scratch folder>`: the tools/ scripts use
+  `shots/data-<name>`, fresh each run (tools/savetest.sh keeps `shots/data-savetest-<program>` between its
+  runs). So since 2026-12-15 scripted runs use default settings, not those in build/userdata (msaa 8 there):
+  perf.sh and fpscheck.ps1 numbers from before are not comparable.
 
 ## Status
 
@@ -472,8 +475,8 @@ Iguana / Acclaim, Turok 2 engine.
   the file then holds note 1 (game code NDTE, company 51, pages 5 and 6). Load, in a new
   process: Story Mode > Load Saved Game > LOAD > note 1 > "note loaded successfully" >
   Episode 1 Stage 2 card > gameplay in stage 2. The level end was forced (below), not
-  played. A pak with the test note is kept as `build/userdata/controllerpak.savetest.mpk`;
-  the live pak was put back to empty.
+  played. A pak with the test note was kept as `build/userdata/controllerpak.savetest.mpk`;
+  the live pak was put back to empty. (Since 2026-12-15 savetest.sh uses a scratch folder.)
 - Level end flow: `func_004078AC(player)` (player struct pointer at 0x800CBE68) fills the
   result variables (0x80103698..0x80103750) and asks for game mode 14. Mode request:
   `func_00209B5C(0x800C2760, mode)` writes the mode to 0x800CD344 and 2 to half

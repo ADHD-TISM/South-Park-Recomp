@@ -45,7 +45,10 @@ public class SpFps {
 $env:SP_VOLUME = '50'; $env:SP_NOPAD = '1'; $env:SP_NOACTIVATE = '1'; $env:SP_MONITOR = 'auto'; $env:SP_WINDOW = '2760,40,640,480'
 $base = Get-Content (Join-Path $root 'tools\level1.padscript') -Raw
 $env:SP_PAD_SCRIPT = $base.Trim() + ';126000:RIGHT;160000:-'
-$arguments = '--rom "' + (Join-Path $root 'South Park (USA).z64') + '" --set framerate=' + $Framerate
+# A fresh scratch data folder each run, never build\userdata (the owner's saves); last, so it wins.
+$data = Join-Path $root 'shots\data-fpscheck'
+Remove-Item -Recurse -Force $data -ErrorAction SilentlyContinue
+$arguments = '--rom "' + (Join-Path $root 'South Park (USA).z64') + '" --set framerate=' + $Framerate + ' --data "' + $data + '"'
 $p = Start-Process -FilePath (Join-Path $root 'build\SouthParkRecompiled.exe') -ArgumentList $arguments -PassThru -WorkingDirectory (Join-Path $root 'build')
 Start-Sleep -Seconds 132
 $p.Refresh()

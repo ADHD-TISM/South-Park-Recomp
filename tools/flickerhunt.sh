@@ -9,12 +9,13 @@ levels=${1:-10}
 total=${2:-400}
 step=${3:-15}
 args=${4:-}
-rm -rf shots/fl
+rm -rf shots/fl shots/data-flickerhunt
 mkdir -p shots/fl
 BASE=$(cat tools/level1.padscript)
+# A fresh scratch data folder each run, never build/userdata (the owner's saves); last, so it wins.
 (cd build && SP_VOLUME=${SP_VOLUME:-50} SP_NOPAD=1 SP_NOACTIVATE=1 SP_MONITOR=${SP_MONITOR:-auto} SP_WINDOW=${SP_WINDOW:-2760,40,640,480} \
     SP_AUTOPLAY="124000,${PLAY_MS:-8000},$levels" SP_PAD_SCRIPT="$BASE" \
-    timeout "$total" ./SouthParkRecompiled.exe --rom "../South Park (USA).z64" $args > ../run.log 2>&1 &)
+    timeout "$total" ./SouthParkRecompiled.exe --rom "../South Park (USA).z64" $args --data ../shots/data-flickerhunt > ../run.log 2>&1 &)
 begin=$(date +%s)
 for t in $(seq 126 "$step" $((total - 6))); do
     wait=$((begin + t - $(date +%s)))

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Save and load test on the Controller Pak file (build/userdata/controllerpak.mpk).
+# Save and load test on the Controller Pak file in a scratch data folder (shots/data-savetest-<program>),
+# never the owner's build/userdata. "save" starts it fresh; the others keep it.
 # Usage: tools/savetest.sh save   level 1, forced level end, save a new note in slot 1
 #        tools/savetest.sh load   Story Mode > Load Saved Game > note 1, then 20 s in the level
 #        tools/savetest.sh over   save over the note in slot 1
@@ -24,8 +25,12 @@ print('%d notes, %d pages free' % (used, free))
 EOF
 }
 MENU="36000:START;36300:-;41000:START;41300:-;47000:START;47300:-;53000:A;53300:-;59000:START;59300:-"
+# Its own folder: the other playshots-based scripts empty shots/data-<program> each run.
+export SP_DATA=shots/data-savetest-$EXE SP_KEEP_DATA=1
+DATA=$SP_DATA
 case "$1" in
 save)
+    rm -rf "$DATA"
     BASE=$(cat tools/level1.padscript)
     # START leaves LEVEL COMPLETE, A = continue, A = yes (save), A = SAVE, A = note 1,
     # UP + A = yes (new note), A = return to game.
