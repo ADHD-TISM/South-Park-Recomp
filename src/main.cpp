@@ -357,7 +357,7 @@ namespace {
             if (name.size() > 48) name.resize(48);
             int same = 1;
             for (const std::string& earlier : bases) {
-                if (earlier == name) same++;
+                if (SDL_strcasecmp(earlier.c_str(), name.c_str()) == 0) same++; // the picker matches without case
             }
             bases.push_back(name);
             names.push_back(same > 1 ? name + " (" + std::to_string(same) + ")" : name);
