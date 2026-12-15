@@ -113,6 +113,15 @@
       "defaults": { "gpu": "auto" }
     },
     {
+      "id": "log_level", "label": "Log detail", "group": "Game", "advanced": true,
+      "help": "Verbose adds player 1's gamepad presses and stick moves and a frame-rate line each second to the log, for a bug report (up to about 15 MB an hour of play). Set it back afterwards.",
+      "choices": [
+        { "label": "Normal", "set": { "log_level": "normal" } },
+        { "label": "Verbose", "set": { "log_level": "verbose" } }
+      ],
+      "defaults": { "log_level": "normal" }
+    },
+    {
       "id": "volume", "label": "Volume", "group": "Sound",
       "help": "The game's sound in percent.",
       "slider": { "key": "volume", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
@@ -147,6 +156,12 @@
       "help": "Looking up and down with the gamepad stick and keyboard, in percent, for player 1 with the game's default TO-ROCK control type (with BROWN-EYE the C buttons look). Above 100 a gamepad stick reaches the top speed with a smaller push.",
       "slider": { "key": "look_sensitivity", "min": 10, "max": 200, "step": 10, "format": "%.0f" },
       "defaults": { "look_sensitivity": "100" }
+    },
+    {
+      "id": "deadzone", "label": "Stick dead zone", "group": "Controls", "advanced": true,
+      "help": "How far the gamepad aim stick must be pushed before it moves the view, in percent. Raise it if the view creeps on its own.",
+      "slider": { "key": "deadzone", "min": 0, "max": 50, "step": 5, "format": "%.0f" },
+      "defaults": { "deadzone": "15" }
     },
     {
       "id": "pad_stick", "label": "N64 stick (aim) on", "group": "Controls", "advanced": true,
