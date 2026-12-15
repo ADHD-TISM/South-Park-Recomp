@@ -4,22 +4,28 @@ ROM: `South Park (USA).z64`, big-endian, 16 MB, ID `NDTE` v0,
 SHA-1 `42D7350D1F9040C5546F481C4D650B99A23AADBC`, XXH3-64 `0x79EF0861E009BE64`.
 Iguana / Acclaim, Turok 2 engine.
 
-## Resume here (2026-12-15, modern-port and DualShock work)
+## Resume here (2026-12-15 evening, owner decisions built)
 
 - Local `main` holds everything since v0.3.0 (list, reviews and owner steps: `work/release-next-contents.md`;
-  draft notes: `work/release-notes-draft.md`; hand-test sheet for 2 Xbox pads: `work/hand-test-controllers.md`;
-  `work/` is not tracked). Last commit before this note: cfca0bb. Nothing pushed, tagged or released.
+  draft notes: `work/release-notes-draft.md`; hand-test sheet: `work/hand-test-controllers.md`; `work/` is not
+  tracked). Last commit before this note: 64e6e31. Nothing pushed, tagged or released.
 - GitHub `main` has 6207074 "Add .recomp.json for recomp.board" (the owner's), not in local `main`: merge it before
   the next push.
 - Reviews: on 2026-12-15 Codex was not called (owner's order); every commit of that day has a Claude review
   (code-review-gatekeeper, opus) and owes a Codex pass, as do e7a539c and 64492f1 from 2026-12-12.
-- New source files (`sp_logpriv.cpp`, `sp_shot.cpp`): reconfigure `build` and `build-br` once
-  (`cmake -S . -B build`, `cmake -S . -B build-br`, inside the Build Tools environment); the source list is a glob read at configure time.
-- Test aids added: `SP_CRASH_AT=ms` (write to address 0), `SP_PAD_UNPLUG_AT=ms` (act as if port 1's pad, in use,
-  was unplugged), SP_MENU_SCRIPT step `shot` (F12). A scripted run never writes the clipboard (Copy log logs the
-  size instead).
-- Decisions for the owner: listed in `work/release-next-contents.md` (monitor = auto default, dead zone rescale,
-  `wip/settings-version` merge, DXC DLL switch, achievements).
+- Owner decisions built in the evening: Copy log about 56 KB (7e9b258); monitor default `primary` (ee2821d);
+  DXC v1.10.2611 DLL pair via `tools/fetch_dxc.py` (bdb9fbe); dead zone rescale (fbcb91d); stack-overflow dump
+  and crash box (00cac1b); `wip/settings-version` merged (64e6e31). Achievements stay held on their branch.
+- Set-up after pulling: `python tools/fetch_dxc.py` (32.5 MB, SHA-256 checked) and reconfigure `build` and
+  `build-br` once (`cmake -S . -B build`, `cmake -S . -B build-br`, inside the Build Tools environment): new
+  source files and the DXC folder are read at configure time. release.py refuses any other DXC pair.
+- Test aids: `SP_CRASH_AT=ms` (write to address 0) or `ms,overflow` (stack overflow), `SP_PAD_UNPLUG_AT=ms`,
+  SP_MENU_SCRIPT step `shot` (F12), `SP_MONITOR=<value>` (overrides the monitor setting; the test scripts set
+  `auto` so their windows stay on the 3440x1440 monitor), `SP_NOCRASHBOX`, `SP_CRASHBOX_TEST=<file>` (the crash
+  box writes its text there). `SP_MENU_SCRIPT` never writes the clipboard; `SP_NOPAD` or `SP_NOACTIVATE` runs,
+  and runs whose log is redirected, show no crash box (`SP_CRASHBOX_TEST` takes its text instead).
+- Open for the owner: the Microsoft terms of `dxil.dll` (status doc row 18); a hand test of the new pad, monitor,
+  Copy log and crash items (sheet; the settings version migration was tested in scratch folders only).
 - Tests never use the real `build/userdata` for saves: closing the menu saves settings.cfg, and
   tools/savetest.sh writes the real pak. Scripted runs use `--data <scratch folder>`.
 
@@ -153,7 +159,8 @@ Iguana / Acclaim, Turok 2 engine.
   - `pads_mutex`: gamepad handles are opened and closed on the window thread and used on the
     game thread; a pad that disconnected mid-read could leave a closed handle in use.
   - `save_settings`: keeps a comment after the value, refuses to replace a file it could not
-    read, writes `settings.cfg.new` and renames it.
+    read, writes a temporary `settings.cfg.<pid>.<tick>.<n>.new` and renames it (since 64e6e31 under
+    `settings.cfg.lock`, with a `version` line and a `.v0.bak` of an older file).
   - Zip: archives over 128 MB are refused before loading; the temporary ROM is named per process.
   - Rumble guard: each port by itself, present and enabled blocks only.
   - Display list walk: 8-byte aligned addresses only, never past the 16 MB the renderer reads;
@@ -892,7 +899,9 @@ IJKL = C buttons, TFGH = D-pad. Gamepad: A, X = B, triggers = Z, right stick = C
 Environment switches for the game: `SP_VOLUME=0..100`, `SP_NOPAD=1` (ignore gamepads),
 `SP_PAD_SCRIPT` (scripted input, format in `src/main.cpp`), `SP_WINDOW=x,y,w,h`,
 `SP_MENU_SCRIPT`, `SP_AUTOPLAY`, `SP_TRACE_RUMBLE=1`, `SP_STICKS=n64`, `SP_PORTS=n`, `SP_NOPAK=1`, `SP_PAK_FAIL=N[:S]` (test: fail pak block write N), `SP_GPU_LOST=N` (test: lose the D3D12 device at picture N), `SP_LEVEL_END=ms`, `SP_POKE=...`, `SP_AUDIO_DUMP=file`, `SP_TRACE_VI=1`,
-`SP_DISPLAY=n`, `SP_TRACE=1` (PI DMA, RSP task log), `SP_TRACE_DL=1` (display list
+`SP_DISPLAY=n` (wins over `SP_MONITOR`), `SP_MONITOR=<monitor setting>`, `SP_CRASH_AT=ms[,overflow]` (test: a null
+write or a stack overflow), `SP_PAD_UNPLUG_AT=ms` (test: port 1's pad unplugged), `SP_NOCRASHBOX=1`,
+`SP_CRASHBOX_TEST=file` (the crash box text goes to the file), `SP_TRACE=1` (PI DMA, RSP task log), `SP_TRACE_DL=1` (display list
 address check), `SP_DUMP_AT=n` (thread stacks after n seconds; read with
 `python -P tools/gamestacks.py run.log`), `SP_RT64_DEV=1`.
 
