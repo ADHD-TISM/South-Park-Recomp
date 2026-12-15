@@ -1551,9 +1551,8 @@ namespace {
 
         std::string help = item == -1 ? "Left / Right: Gamepad or Keyboard and mouse" : "";
         if (view == 0) {
-            // The picture; then the leader lines from the labels to the controls and a ring
-            // round the selected one; then the labels. Left column: action at the frame edge,
-            // control name next to the picture; right column the other way round.
+            // The picture; then a line from each action to its control and a ring round
+            // the selected one; then the actions, next to the picture.
             unpack_art(rdram);
             draw_art(w);
             const float label_top = 80.0f, pitch = 18.0f;
@@ -1572,8 +1571,9 @@ namespace {
                     paint(w, sel ? look::accent : look::line);
                     const float lx = p.right ? 339.0f : 141.0f, ly = label_y[i] + 6.0f;
                     const float cx = art_layout::x(p.sx), cy = art_layout::y(p.sy);
-                    const float knee = p.right ? 334.0f : 146.0f;
-                    // The line stops at the control's edge, so letters and caps stay visible.
+                    // Level from the label for 13 units, then straight to the control.
+                    const float knee = p.right ? lx - 13.0f : lx + 13.0f;
+                    // The line stops at the control's edge, so the control stays visible.
                     const float r = p.sr * art_layout::k;
                     const float ddx = knee - cx, ddy = ly - cy, len = std::sqrt(ddx * ddx + ddy * ddy);
                     const float ex = len > r ? cx + ddx * r / len : cx, ey = len > r ? cy + ddy * r / len : cy;
@@ -1592,18 +1592,12 @@ namespace {
                     bar(p.right ? 340.0f : 24.0f, y - 1.5f, p.right ? 456.0f : 140.0f, y + 13.5f);
                 }
                 w.text_mode();
-                paint(w, sel ? look::title : look::muted);
-                if (p.right) text(p.name, -1, 1, 348, y);
-                else text(p.name, 1, 1, 136 - half, y);
                 const bool fixed = p.source[0] == 0;
                 paint(w, sel ? look::title : fixed ? look::faint : look::value);
-                // The space between the frame and the control's name, in texels (2 per unit).
-                const float name_units = text_width(p.name, 1) / 2.0f;
-                const float room = p.right ? (450.0f - (348.0f + name_units + 6.0f)) * 2.0f
-                                           : ((136.0f - name_units - 6.0f) - 32.0f) * 2.0f;
-                const std::string value = fit_text(pad_value_text(p), " + ", room);
-                if (p.right) text(value, 1, 1, 450 - half, y);
-                else text(value, -1, 1, 32, y);
+                // The space between the frame and the picture, in texels (2 per unit).
+                const std::string value = fit_text(pad_value_text(p), " + ", p.right ? (450.0f - 348.0f) * 2.0f : (136.0f - 32.0f) * 2.0f);
+                if (p.right) text(value, -1, 1, 348, y);
+                else text(value, 1, 1, 136 - half, y);
             }
             if (capture == 1 && item >= 0 && item < pad_item_count) {
                 help = std::string("Press a gamepad button to swap with ") + pad_items[item].name + "   (Select: cancel)";
