@@ -55,10 +55,12 @@ The game stands still while the menu is open.
 "More" opens a second page: "Test rumble" shakes every connected gamepad for half a
 second; "Dead zone" sets the gamepad aim stick's dead zone (deadzone, below); "Monitor"
 picks the monitor the game opens on: Auto, Primary, or one by its name (from the next start);
-"Copy log" puts the end of this run's log on the clipboard for a bug report (your user
-folder written as %USERPROFILE%); "Log detail" set to Verbose adds player 1's gamepad
-presses and a frame-rate line each second to the log, for a bug report (up to 15 MB an hour;
-set it back afterwards); "About" shows the version and the licences.
+"Copy log" puts this run's log on the clipboard for a bug report (about 56 KB
+at most: the start and the end of a long log; your user folder written as
+%USERPROFILE%); "Log detail" set to Verbose adds player 1's gamepad presses and a
+frame-rate line each second to the log, for a bug report (up to 15 MB an hour: attach
+logs\southpark.log instead of Copy log; set it back afterwards); "About" shows the
+version and the licences.
 
 "Controls" opens the Controls page. The switch at its top shows one of two views:
 - Gamepad: a picture of a gamepad with what each button does in the game beside it (fire,

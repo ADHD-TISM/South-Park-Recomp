@@ -462,16 +462,33 @@ namespace {
         ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
     }
 
-    // More > Copy log: the end of this run's log (1 MB at most, from a line start) on the
-    // clipboard for a bug report, the user's folder written as %USERPROFILE%. Only this run's own
-    // log: a game started with a console or a redirect has none. A scripted run (SP_MENU_SCRIPT)
-    // leaves the clipboard alone and logs what it would copy. Window thread.
+    // Reads `count` bytes of a file from `offset` into `out` (fewer at the end of the file);
+    // false on a seek or read error.
+    bool read_log_part(FILE* file, long long offset, size_t count, std::string& out) {
+        out.resize(count);
+        if (_fseeki64(file, offset, SEEK_SET) != 0) {
+            return false;
+        }
+        out.resize(std::fread(out.data(), 1, out.size(), file));
+        return std::ferror(file) == 0;
+    }
+
+    // More > Copy log: this run's log on the clipboard for a bug report, the user's folder written
+    // as %USERPROFILE%. About 56 KB at most, so it pastes into a GitHub issue (65536 characters
+    // for the whole body) with room left for the rest of the issue form; the %USERPROFILE%
+    // rewrite can add a few bytes per path. A longer log keeps its first 12 KB (version, GPU,
+    // settings) and its last 44 KB less room for the marker, each cut at a line end, with a
+    // marker line that says how much was left out. Only this run's own log: a game
+    // started with a console or a redirect has none. A scripted run (SP_MENU_SCRIPT) leaves the
+    // clipboard alone and logs what it would copy. Window thread.
     void copy_log() {
         if (log_file.empty()) {
             sp::menu::set_more_note("No log file (started with a console)");
             return;
         }
-        constexpr size_t limit = 1024 * 1024;
+        constexpr size_t limit = 56 * 1024;
+        constexpr size_t head_limit = 12 * 1024;
+        constexpr size_t tail_limit = 44 * 1024 - 128;    // 128: the marker line
         std::string text;
         {
             // _SH_DENYNO: stderr has the file open for writing.
@@ -481,18 +498,31 @@ namespace {
                 return;
             }
             const long long size = _fseeki64(file, 0, SEEK_END) == 0 ? _ftelli64(file) : -1;
-            const long long start = size > (long long)limit ? size - (long long)limit : 0;
-            if (size < 0 || _fseeki64(file, start, SEEK_SET) != 0) {
-                std::fclose(file);
+            bool ok = size >= 0;
+            if (ok && size <= (long long)limit) {
+                ok = read_log_part(file, 0, (size_t)size, text);
+            }
+            else if (ok) {
+                std::string head;
+                std::string tail;
+                // One byte before the tail too: a tail that starts at a line start keeps that line.
+                const long long tail_start = size - (long long)tail_limit - 1;
+                ok = read_log_part(file, 0, head_limit, head) &&
+                     read_log_part(file, tail_start, tail_limit + 1, tail);
+                if (ok) {
+                    const size_t head_end = head.rfind('\n');
+                    head.resize(head_end == std::string::npos ? 0 : head_end + 1);
+                    const size_t tail_line = tail.find('\n');
+                    tail.erase(0, tail_line == std::string::npos ? tail.size() : tail_line + 1);
+                    const long long cut = size - (long long)head.size() - (long long)tail.size();
+                    text = head + "[... " + std::to_string((cut + 1023) / 1024) +
+                           " KB of the log left out; attach southpark.log for all of it ...]\n" + tail;
+                }
+            }
+            std::fclose(file);
+            if (!ok) {
                 sp::menu::set_more_note("Could not read the log file");
                 return;
-            }
-            text.resize((size_t)(size - start));
-            text.resize(std::fread(text.data(), 1, text.size(), file));
-            std::fclose(file);
-            if (start > 0) {
-                const size_t line = text.find('\n');
-                text.erase(0, line == std::string::npos ? text.size() : line + 1);
             }
         }
         // A second copy of the game in this data folder can leave NUL bytes in the file; the
