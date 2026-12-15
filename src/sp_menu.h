@@ -13,7 +13,7 @@
 namespace sp {
     namespace menu {
         enum class Key { Toggle, Up, Down, Left, Right, Ok, Back };
-        enum class Result { None, Changed, Quit, RumbleTest };
+        enum class Result { None, Changed, Quit, RumbleTest, CopyLog };
 
         // Window thread. Changed: a setting in sp::settings() changed and must be applied.
         Result press(Key key);
@@ -29,6 +29,8 @@ namespace sp {
         // Turns a key name as settings.cfg holds it into a key code (0 = unknown), with the
         // aliases the game accepts, so the page compares keys, not spellings. Set by main.cpp.
         void set_key_resolver(int (*resolve)(const char* name));
+        // A line for the More page's footer (the outcome of Copy log), until the cursor moves.
+        void set_more_note(const std::string& note);
         // The monitors by name (main.cpp, at start), for the More page's Monitor row.
         void set_monitor_names(const std::vector<std::string>& names);
         // F11 and Alt+Enter: change the fullscreen setting under the menu's lock.

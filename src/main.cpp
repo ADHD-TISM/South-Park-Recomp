@@ -241,6 +241,9 @@ namespace {
 
     // Without a console or a redirect (the release build has no console window), and always
     // under RecompLauncher, the log goes to <data>/logs/southpark.log. One older log is kept.
+    // The log file stderr was reopened to (empty: stderr is a console or a redirect), for Copy log.
+    std::filesystem::path log_file;
+
     void open_log_file(const std::filesystem::path& data_dir) {
 #ifdef _WIN32
         HANDLE handle = GetStdHandle(STD_ERROR_HANDLE);
@@ -257,6 +260,7 @@ namespace {
             return;
         }
         setvbuf(stderr, nullptr, _IONBF, 0);
+        log_file = log;
         if (_wfreopen(L"NUL", L"w", stdout) != nullptr) {
             _dup2(_fileno(stderr), _fileno(stdout));
             setvbuf(stdout, nullptr, _IONBF, 0);
@@ -439,6 +443,57 @@ namespace {
         ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
     }
 
+    // More > Copy log: the end of this run's log (1 MB at most, from a line start) on the
+    // clipboard for a bug report, the user's folder written as %USERPROFILE%. Only this run's own
+    // log: a game started with a console or a redirect has none. A scripted run (SP_MENU_SCRIPT)
+    // leaves the clipboard alone and logs what it would copy. Window thread.
+    void copy_log() {
+        if (log_file.empty()) {
+            sp::menu::set_more_note("No log file (started with a console)");
+            return;
+        }
+        constexpr size_t limit = 1024 * 1024;
+        std::string text;
+        {
+            // _SH_DENYNO: stderr has the file open for writing.
+            FILE* file = _wfsopen(log_file.c_str(), L"rb", _SH_DENYNO);
+            if (file == nullptr) {
+                sp::menu::set_more_note("Could not read the log file");
+                return;
+            }
+            const long long size = _fseeki64(file, 0, SEEK_END) == 0 ? _ftelli64(file) : -1;
+            const long long start = size > (long long)limit ? size - (long long)limit : 0;
+            if (size < 0 || _fseeki64(file, start, SEEK_SET) != 0) {
+                std::fclose(file);
+                sp::menu::set_more_note("Could not read the log file");
+                return;
+            }
+            text.resize((size_t)(size - start));
+            text.resize(std::fread(text.data(), 1, text.size(), file));
+            std::fclose(file);
+            if (start > 0) {
+                const size_t line = text.find('\n');
+                text.erase(0, line == std::string::npos ? text.size() : line + 1);
+            }
+        }
+        // A second copy of the game in this data folder can leave NUL bytes in the file; the
+        // clipboard text would end at the first one.
+        text.erase(std::remove(text.begin(), text.end(), '\0'), text.end());
+        text = sp::log_redact(text);
+        const std::string kb = std::to_string((text.size() + 1023) / 1024) + " KB";
+        static const bool scripted = std::getenv("SP_MENU_SCRIPT") != nullptr;
+        if (scripted) {
+            fprintf(stderr, "[sp] copy log (scripted run, clipboard left alone): %s\n", kb.c_str());
+            sp::menu::set_more_note("Test run: " + kb + ", not copied");
+            return;
+        }
+        if (SDL_SetClipboardText(text.c_str()) != 0) {
+            sp::menu::set_more_note("Could not use the clipboard");
+            return;
+        }
+        sp::menu::set_more_note("Copied " + kb + " of the log");
+    }
+
     // In-game settings menu (sp_menu.cpp).
     void menu_key(sp::menu::Key key) {
         // The key that closes the menu (Enter or A on Resume) is still held when the game reads
@@ -459,6 +514,9 @@ namespace {
         case sp::menu::Result::Quit:
             ultramodern_hold_retrace.store(false);
             ultramodern::quit();
+            break;
+        case sp::menu::Result::CopyLog:
+            copy_log();
             break;
         case sp::menu::Result::RumbleTest:
             // Half a second on every connected gamepad, with the outcome in the log.

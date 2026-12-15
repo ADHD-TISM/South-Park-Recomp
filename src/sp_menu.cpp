@@ -33,8 +33,8 @@ namespace {
     int page = 0;   // 0 the settings rows, 1 the CONTROLS page, 2 the More page
 
     // The More page: rows that are used less often.
-    enum MoreRow { MoreRumble, MoreDeadzone, MoreMonitor, MoreBack, MoreCount };
-    const char* const more_labels[MoreCount] = { "Test rumble", "Dead zone", "Monitor", "Back" };
+    enum MoreRow { MoreRumble, MoreDeadzone, MoreMonitor, MoreCopyLog, MoreBack, MoreCount };
+    const char* const more_labels[MoreCount] = { "Test rumble", "Dead zone", "Monitor", "Copy log", "Back" };
     std::vector<std::string> monitors;   // by name, from main.cpp
     int mcursor = 0;
     std::string more_note;   // shown on the More page's footer until the cursor moves
@@ -629,6 +629,8 @@ namespace {
         switch (mcursor) {
         case MoreRumble:
             return key == Key::Ok ? Result::RumbleTest : Result::None;
+        case MoreCopyLog:
+            return key == Key::Ok ? Result::CopyLog : Result::None;
         case MoreDeadzone: {
             const int next = std::clamp(set.deadzone + dir * 5, 0, 50);
             if (next == set.deadzone) {
@@ -994,6 +996,11 @@ sp::menu::Result sp::menu::press(Key key) {
         return step(cursor, 1) ? Result::Changed : Result::None;
     }
     return Result::None;
+}
+
+void sp::menu::set_more_note(const std::string& note) {
+    std::lock_guard guard{ lock };
+    more_note = note;
 }
 
 void sp::menu::set_monitor_names(const std::vector<std::string>& names) {
