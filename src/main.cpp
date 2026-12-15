@@ -172,6 +172,27 @@ namespace {
     // trigger or a stick past 30 %); 0 never. A pad used in the last minute that is unplugged
     // pauses the game in the settings menu; an idle one (a second pad left on) does not.
     std::array<std::atomic<uint32_t>, 4> pad_used_at{};
+    // Per port, under pads_mutex: SDL_GetTicks() of the game's last rumble command, and whether
+    // a stop is still owed for it (stop_rumble_after_pulses).
+    uint32_t rumble_sent_at[4] = {};
+    bool rumble_stop_owed[4] = {};
+
+    // Window thread, every frame: 300 ms after the game's last rumble command, stop the motors
+    // with two commands. SDL ends a timed rumble with one "off" command when its time runs
+    // out, and skips an "off" it thinks was already sent; a lost one left an Xbox pad rumbling.
+    void stop_rumble_after_pulses() {
+        std::lock_guard pad_lock{ pads_mutex };
+        const uint32_t now = SDL_GetTicks();
+        for (int port = 0; port < 4; port++) {
+            if (rumble_stop_owed[port] && now - rumble_sent_at[port] >= 300) {
+                rumble_stop_owed[port] = false;
+                if (pads[port] != nullptr) {
+                    SDL_GameControllerRumble(pads[port], 1, 1, 0);   // differs from 0, so SDL sends it
+                    SDL_GameControllerRumble(pads[port], 0, 0, 0);
+                }
+            }
+        }
+    }
 
     // A player's gamepad went away (window thread, from SDL_CONTROLLERDEVICEREMOVED, after
     // pads_mutex is let go). `used` was taken from pad_used_at under that lock.
@@ -580,6 +601,9 @@ namespace {
                     int failed = SDL_GameControllerRumble(pads[i], 0xC000, 0xC000, 500);
                     fprintf(stderr, "[sp] rumble test, port %d (%s): %s\n", i + 1, SDL_GameControllerName(pads[i]),
                         failed ? SDL_GetError() : "sent");
+                    // The backup stop comes 500 ms from now (300 ms after this time).
+                    rumble_sent_at[i] = SDL_GetTicks() + 200;
+                    rumble_stop_owed[i] = true;
                 }
             }
             // The game's own rumble state, to see what holds it back: motor requests so far,
@@ -788,6 +812,7 @@ namespace {
                 sp::window_aspect.store(wide_now.load(std::memory_order_relaxed) ? (float)window_w / (float)window_h : 0.0f, std::memory_order_relaxed);
             }
         }
+        stop_rumble_after_pulses();
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             arm_triggers_on_new_wait();
@@ -2221,11 +2246,12 @@ namespace {
         // Few commands, long ones: a wireless gamepad (user report: wired rumbled, wireless did
         // not) cannot follow a new strength every 17 ms; the commands pile up and the last one,
         // "off", wins. So only "on" frames send, at most one command per 100 ms (sooner for a
-        // clearly stronger effect), each lasting 220 ms. Nothing is sent to stop: the command
-        // runs out by itself (SDL ends it), which also covers level changes and pauses.
+        // clearly stronger effect), each lasting 220 ms. The command runs out by itself (SDL
+        // ends it), which also covers level changes and pauses; stop_rumble_after_pulses sends
+        // a backup stop.
         static float level[4] = {};
         static float last_strength[4] = {};
-        static uint32_t sent_at[4] = {};
+        uint32_t* const sent_at = rumble_sent_at;   // under pads_mutex (below)
         static bool failure_logged = false;
         level[controller_num] = rumble ? level[controller_num] * 0.6f + 0.4f : level[controller_num] * 0.8f;
         std::lock_guard pad_lock{ pads_mutex };
@@ -2242,6 +2268,7 @@ namespace {
             return;
         }
         sent_at[controller_num] = now;
+        rumble_stop_owed[controller_num] = true;
         last_strength[controller_num] = strength;
         Uint16 value = (Uint16)(strength * 65535.0f);
         // The Rumble Pak has one strong motor: drive both gamepad motors.
