@@ -8,6 +8,7 @@
 // So the file is a plain 32 KB pak image, the same layout emulators use (.mpk).
 //
 // File: <config dir>/controllerpak.mpk (controllerpak-br.mpk in the Brazilian program), created formatted on first use.
+// Before the first write of each run the file is copied to .bak1, older copies moving to .bak2 and .bak3.
 // SP_NOPAK=1 behaves as "no pak inserted". SP_PAK_FAIL=N[:S] (test only) fails block write N.
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include <array>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -97,6 +99,102 @@ namespace {
 #endif
     }
 
+    // Pushes a written file to the disk before it is renamed over the pak, so a power cut right
+    // after the rename cannot leave a pak name pointing at data that never reached the disk.
+    bool flush_to_disk(const std::filesystem::path& file_path) {
+#ifdef _WIN32
+        HANDLE file = CreateFileW(file_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            return false;
+        }
+        const bool flushed = FlushFileBuffers(file) != 0;
+        return CloseHandle(file) != 0 && flushed;
+#else
+        FILE* file = std::fopen(file_path.c_str(), "rb+");
+        if (file == nullptr) {
+            return false;
+        }
+        const bool flushed = fsync(fileno(file)) == 0;
+        return std::fclose(file) == 0 && flushed;
+#endif
+    }
+
+    // Renames `from` over `to`, replacing it; on Windows the rename itself is written through.
+    bool replace_file(const std::filesystem::path& from, const std::filesystem::path& to) {
+#ifdef _WIN32
+        return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+        std::error_code ec;
+        std::filesystem::rename(from, to, ec);
+        return !ec;
+#endif
+    }
+
+    // Three backups of the pak as it was before this run first changed it: controllerpak.mpk.bak1
+    // (newest) to .bak3 (oldest). Made once per run, before the first write. The copy is written
+    // and flushed under a temp name first, so a failed copy never costs an older backup. A failure
+    // is logged and the save goes on: the backups are extra, the save is what the player asked for.
+    bool pak_backed_up = false;
+    void backup_pak_once() {
+        if (pak_backed_up || pak_needs_create || pak_write_blocked) {
+            return;
+        }
+        pak_backed_up = true;
+        const std::filesystem::path path = pak_path();
+        auto backup = [&](int n) {
+            std::filesystem::path p = path;
+            p += ".bak" + std::to_string(n);
+            return p;
+        };
+        // A pak still equal to .bak1 needs no new backup: rotating would only push out an older,
+        // different copy.
+        {
+            std::ifstream a{ path, std::ios::binary }, b{ backup(1), std::ios::binary };
+            if (a && b && std::equal(std::istreambuf_iterator<char>(a), std::istreambuf_iterator<char>(),
+                                     std::istreambuf_iterator<char>(b), std::istreambuf_iterator<char>())) {
+                return;
+            }
+        }
+        std::filesystem::path temp = backup(1);
+        temp += ".new-" + std::to_string((long long)process_id());
+        std::error_code ec;
+        std::filesystem::remove(temp, ec);
+        bool copied = false;
+        {
+            std::ifstream in{ path, std::ios::binary };
+            std::ofstream out{ temp, std::ios::binary | std::ios::trunc };
+            if (in && out) {
+                out << in.rdbuf();
+                copied = !in.bad() && out.good();
+            }
+            out.close();
+            copied = copied && !out.fail();
+        }
+        copied = copied && std::filesystem::file_size(temp, ec) == std::filesystem::file_size(path, ec) && !ec &&
+            flush_to_disk(temp);
+        if (!copied) {
+            std::filesystem::remove(temp, ec);
+            fprintf(stderr, "[sp] could not back up the Controller Pak file; saving goes on without a new backup\n");
+            return;
+        }
+        // Oldest first: bak2 -> bak3, bak1 -> bak2. A missing one is skipped. If a step fails,
+        // the backups stay as they are and no new one is made, so none is overwritten.
+        for (int n = 2; n >= 1; n--) {
+            const bool there = std::filesystem::exists(backup(n), ec);
+            if (ec || (there && !replace_file(backup(n), backup(n + 1)))) {
+                std::filesystem::remove(temp, ec);
+                fprintf(stderr, "[sp] could not rotate %s; saving goes on without a new backup\n",
+                    backup(n).filename().string().c_str());
+                return;
+            }
+        }
+        if (!replace_file(temp, backup(1))) {
+            std::filesystem::remove(temp, ec);
+            fprintf(stderr, "[sp] could not back up the Controller Pak file; saving goes on without a new backup\n");
+        }
+    }
+
     // A freshly formatted pak, as libultra's own format routine leaves it:
     // label page, four copies of the ID block, and two copies of the inode table
     // with every user page marked free (3).
@@ -172,6 +270,7 @@ namespace {
             out.close();
             written = written && !out.fail() && !inject_failure;
         }
+        written = written && flush_to_disk(temp);
         if (!written) {
             std::filesystem::remove(temp, ec);
             return false;
@@ -181,8 +280,7 @@ namespace {
             moved = move_no_replace(temp, path, true);
         }
         else {
-            std::filesystem::rename(temp, path, ec);
-            moved = !ec;
+            moved = replace_file(temp, path);
         }
         if (!moved) {
             std::filesystem::remove(temp, ec);
@@ -276,6 +374,7 @@ namespace {
     bool save_block(uint32_t address, const uint8_t* previous) {
         const FailTest& test = fail_test();
         uint8_t* block = pak.data() + address * 32;
+        backup_pak_once();
 
         if (!pak_disk_stale && !pak_needs_create) {
             // Only in-place writes count for SP_PAK_FAIL: the fault is injected into them.
@@ -383,6 +482,7 @@ extern "C" void __osContRamRead_sp(uint8_t* rdram, recomp_context* ctx) {
     // back in step. Only while the file is known to differ, so the normal read stays free;
     // and only every 64th such read, so a disk that keeps failing is not hit on every block.
     static uint32_t stale_reads = 0;
+    // (A stale file means a block write already ran this session, so its backup is made.)
     if (pak_disk_stale && !pak_write_blocked && (stale_reads++ % 64) == 0 && save_pak()) {
         pak_disk_stale = false;
         if (fail_test().nth != 0) {
