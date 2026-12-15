@@ -98,6 +98,11 @@ namespace {
         "turn_sensitivity = 100\n"
         "look_sensitivity = 100\n"
         "\n"
+        "# Gamepad aim stick dead zone, in percent of a full push (0 to 50). The stick does nothing\n"
+        "# until pushed this far, so a worn stick that drifts stays still. Raise it if the view\n"
+        "# creeps on its own; lower it for a lighter touch.\n"
+        "deadzone = 15\n"
+        "\n"
         "# Mouse: on (a click in the window captures the mouse; it then aims like the N64 stick;\n"
         "# Escape lets it go) or off. Sensitivity 1 to 100. mouse_invert_y = yes: mouse up looks down.\n"
         "mouse = on\n"
@@ -279,6 +284,14 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
             return bad_value();
         }
         (key == "turn_sensitivity" ? current.turn_sensitivity : current.look_sensitivity) = (int)number;
+    }
+    else if (key == "deadzone") {
+        char* end = nullptr;
+        long number = std::strtol(value.c_str(), &end, 10);
+        if (end == value.c_str() || *end != 0 || number < 0 || number > 50) {
+            return bad_value();
+        }
+        current.deadzone = (int)number;
     }
     else if (key == "mouse_invert_y") {
         if (!one_of(value, { "yes", "no", "true", "false", "1", "0" })) {
@@ -518,6 +531,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         if (key == "mouse_invert_y") return current.mouse_invert_y ? "yes" : "no";
         if (key == "turn_sensitivity") return std::to_string(current.turn_sensitivity);
         if (key == "look_sensitivity") return std::to_string(current.look_sensitivity);
+        if (key == "deadzone") return std::to_string(current.deadzone);
         if (auto it = current.bindings.find(key); it != current.bindings.end()) return it->second;
         return {};
     };

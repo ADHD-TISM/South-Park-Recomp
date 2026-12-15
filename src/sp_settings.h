@@ -38,6 +38,8 @@ namespace sp {
         // top speed is reached with a smaller push; it cannot go faster than that.
         int turn_sensitivity = 100;
         int look_sensitivity = 100;
+        // Gamepad aim stick: no input until it is pushed this far, in percent (0..50).
+        int deadzone = 15;
         // Controls: one entry per name in binding_defaults(). Values are key or gamepad
         // control names, lower case, separated by commas. main.cpp turns them into codes.
         std::map<std::string, std::string> bindings;

@@ -95,6 +95,8 @@ turn_sensitivity and look_sensitivity (10 to 200, percent; also "Turn speed" and
 speed" in the in-game menu) scale the gamepad and keyboard stick: below 100 slower, above
 100 a gamepad stick reaches the game's top speed with a smaller push (never faster; keys
 already push fully). Look speed applies to player 1 with the TO-ROCK control type.
+deadzone (0 to 50, percent of a full push, default 15): the gamepad aim stick does
+nothing until pushed this far. Raise it if the view creeps on its own.
 RecompLauncher shows the keyboard keys and the mouse settings on the game's page.
 
 Data folder

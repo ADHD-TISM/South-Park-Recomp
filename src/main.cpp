@@ -160,6 +160,7 @@ namespace {
         return 1;
     }
     std::atomic_int turn_percent{ 100 }, look_percent{ 100 };   // turn_sensitivity, look_sensitivity
+    std::atomic_int deadzone_percent{ 15 };                      // deadzone
 
     uint64_t pack_motion(int32_t x, int32_t y) {
         return ((uint64_t)(uint32_t)x << 32) | (uint32_t)y;
@@ -1240,6 +1241,7 @@ namespace {
         invert_look_now.store(sp::settings().invert_look, std::memory_order_relaxed);
         turn_percent.store(sp::settings().turn_sensitivity, std::memory_order_relaxed);
         look_percent.store(sp::settings().look_sensitivity, std::memory_order_relaxed);
+        deadzone_percent.store(sp::settings().deadzone, std::memory_order_relaxed);
         mouse_on.store(sp::settings().mouse, std::memory_order_relaxed);
         mouse_speed.store(sp::settings().mouse_sensitivity, std::memory_order_relaxed);
         mouse_invert.store(sp::settings().mouse_invert_y, std::memory_order_relaxed);
@@ -1562,7 +1564,10 @@ namespace {
                 if (cx < -0.5f) b |= BTN_CL;
                 if (cx > 0.5f) b |= BTN_CR;
             }
-            if (ax * ax + ay * ay > 0.15f * 0.15f) {
+            // The aim stick's dead zone (deadzone, default 15 %): a round one, so a diagonal
+            // push is let through as soon as a straight one of the same length.
+            const float dead = deadzone_percent.load(std::memory_order_relaxed) / 100.0f;
+            if (ax * ax + ay * ay > dead * dead) {
                 fx += ax;
                 fy -= ay;
             }
