@@ -1,7 +1,8 @@
 # Test a release zip the way a player and RecompLauncher start it.
 # Usage: pwsh -File tools/pkgtest.ps1 -Zip dist\SouthParkRecompiled-v0.1.0-Windows-x64.zip -Rom "South Park (USA).z64" -Work <scratch folder>
 # The Brazilian zip: add -Program SouthParkBrazilRecompiled -RomName "South Park (Brazil).z64".
-# Unpacks to dist\pkgtest. ROM copies in other byte orders go to -Work and are deleted at the end.
+# Unpacks to dist\pkgtest. Its own files (ROM copies in other byte orders, deleted at the end; prepare.txt)
+# go to a new folder -Work\pkgtest-<process id>, so no file already in -Work is written or deleted.
 param([string]$Zip, [string]$Rom, [string]$Work, [string]$Program = 'SouthParkRecompiled', [string]$RomName = 'South Park (USA).z64')
 $pakName = if ($Program -eq 'SouthParkBrazilRecompiled') { 'controllerpak-br.mpk' } else { 'controllerpak.mpk' }
 $ErrorActionPreference = 'Stop'
@@ -11,6 +12,7 @@ $test = Join-Path $root 'dist\pkgtest'
 if (Test-Path -LiteralPath $test) { Remove-Item -LiteralPath $test -Recurse -Force }
 Expand-Archive -LiteralPath $Zip -DestinationPath $test
 $exe = Join-Path $test "$Program.exe"
+$Work = Join-Path $Work "pkgtest-$PID"
 New-Item -ItemType Directory -Force $Work | Out-Null
 $fails = 0
 function Report([string]$name, [bool]$ok, [string]$detail) {
