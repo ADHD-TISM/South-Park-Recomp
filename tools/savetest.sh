@@ -30,7 +30,7 @@ export SP_DATA=shots/data-savetest-$EXE SP_KEEP_DATA=1
 DATA=$SP_DATA
 case "$1" in
 save)
-    rm -rf "$DATA"
+    clear_data
     BASE=$(cat tools/level1.padscript)
     # START leaves LEVEL COMPLETE, A = continue, A = yes (save), A = SAVE, A = note 1,
     # UP + A = yes (new note), A = return to game.

@@ -9,7 +9,8 @@ levels=${1:-10}
 total=${2:-400}
 step=${3:-15}
 args=${4:-}
-rm -rf shots/fl shots/data-flickerhunt
+SP_REGION=us . tools/region.sh; DATA=shots/data-flickerhunt; clear_data
+rm -rf shots/fl
 mkdir -p shots/fl
 BASE=$(cat tools/level1.padscript)
 # A fresh scratch data folder each run, never build/userdata (the owner's saves); last, so it wins.
