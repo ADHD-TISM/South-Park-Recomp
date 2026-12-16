@@ -184,7 +184,8 @@ namespace {
         std::lock_guard pad_lock{ pads_mutex };
         const uint32_t now = SDL_GetTicks();
         for (int port = 0; port < 4; port++) {
-            if (rumble_stop_owed[port] && now - rumble_sent_at[port] >= 300) {
+            // Signed: the rumble test sets a time 200 ms ahead of now.
+            if (rumble_stop_owed[port] && (int32_t)(now - rumble_sent_at[port]) >= 300) {
                 rumble_stop_owed[port] = false;
                 if (pads[port] != nullptr) {
                     SDL_GameControllerRumble(pads[port], 1, 1, 0);   // differs from 0, so SDL sends it
