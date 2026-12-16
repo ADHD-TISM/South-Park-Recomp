@@ -9,7 +9,7 @@ prefix=${3:-p}
 mkdir -p shots
 # The scratch data folder (tools/region.sh), fresh each run unless SP_KEEP_DATA=1
 # (tools/savetest.sh keeps its pak between runs); --data last, so it wins.
-[ "$SP_KEEP_DATA" = 1 ] || clear_data
+if [ "$SP_KEEP_DATA" = 1 ]; then check_data; else clear_data; fi
 (cd "$BUILD" && SP_VOLUME=${SP_VOLUME:-50} SP_NOPAD=1 SP_NOACTIVATE=1 SP_MONITOR=${SP_MONITOR:-auto} SP_WINDOW=${SP_WINDOW:-2760,40,640,480} timeout "$total" "./$EXE.exe" --rom "../$ROM" $SP_ARGS --data "../$DATA" > ../run.log 2>&1 &)
 # Shot times count from the launch, so the time each screenshot takes does not add up.
 begin=$(date +%s)

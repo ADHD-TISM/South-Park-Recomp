@@ -9,7 +9,7 @@ levels=${1:-10}
 total=${2:-400}
 step=${3:-15}
 args=${4:-}
-SP_REGION=us . tools/region.sh; DATA=shots/data-flickerhunt; clear_data
+SP_REGION=us SP_DATA= . tools/region.sh; DATA=shots/data-flickerhunt; clear_data
 rm -rf shots/fl
 mkdir -p shots/fl
 BASE=$(cat tools/level1.padscript)
