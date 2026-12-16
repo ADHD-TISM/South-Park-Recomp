@@ -22,7 +22,7 @@ public class SpKeys {
 $env:SP_VOLUME = '50'; $env:SP_NOPAD = '1'; $env:SP_MONITOR = 'auto'; $env:SP_WINDOW = '2760,40,640,480'
 # A fresh scratch data folder each run, never build\userdata (the owner's saves); last, so it wins.
 $data = Join-Path $root 'shots\data-keytest'
-Remove-Item -Recurse -Force $data -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
 $arguments = '--rom "' + (Join-Path $root 'South Park (USA).z64') + '" ' + $Extra + ' --data "' + $data + '"'
 $p = Start-Process -FilePath (Join-Path $root 'build\SouthParkRecompiled.exe') -ArgumentList $arguments -PassThru -WorkingDirectory (Join-Path $root 'build')
 $start = Get-Date

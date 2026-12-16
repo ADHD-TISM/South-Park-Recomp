@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $Zip = (Resolve-Path $Zip).Path; $Rom = (Resolve-Path $Rom).Path
 $test = Join-Path $root 'dist\pkgtest'
-if (Test-Path $test) { Remove-Item -Recurse -Force $test }
+if (Test-Path -LiteralPath $test) { Remove-Item -LiteralPath $test -Recurse -Force }
 Expand-Archive -Path $Zip -DestinationPath $test
 $exe = Join-Path $test "$Program.exe"
 New-Item -ItemType Directory -Force $Work | Out-Null

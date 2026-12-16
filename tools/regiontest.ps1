@@ -5,7 +5,7 @@ param([string]$Work)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $dir = Join-Path ([IO.Path]::GetFullPath($Work, (Get-Location).Path)) 'regiontest'
-if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
 New-Item -ItemType Directory -Force $dir | Out-Null
 $programs = @{ us = (Join-Path $root 'build\SouthParkRecompiled.exe'); br = (Join-Path $root 'build-br\SouthParkBrazilRecompiled.exe') }
 $roms = @{ us = (Join-Path $root 'South Park (USA).z64'); br = (Join-Path $root 'South Park (Brazil).z64') }

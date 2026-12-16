@@ -47,7 +47,7 @@ $base = Get-Content (Join-Path $root 'tools\level1.padscript') -Raw
 $env:SP_PAD_SCRIPT = $base.Trim() + ';126000:RIGHT;160000:-'
 # A fresh scratch data folder each run, never build\userdata (the owner's saves); last, so it wins.
 $data = Join-Path $root 'shots\data-fpscheck'
-Remove-Item -Recurse -Force $data -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $data -Recurse -Force -ErrorAction SilentlyContinue
 $arguments = '--rom "' + (Join-Path $root 'South Park (USA).z64') + '" --set framerate=' + $Framerate + ' --data "' + $data + '"'
 $p = Start-Process -FilePath (Join-Path $root 'build\SouthParkRecompiled.exe') -ArgumentList $arguments -PassThru -WorkingDirectory (Join-Path $root 'build')
 Start-Sleep -Seconds 132
