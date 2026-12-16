@@ -61,7 +61,7 @@ body:
       label: Log
       description: |
         In the game menu, choose **More > Copy log**, then paste here. Copy log copies only the log of the game that is running now.
-        If the game crashed or would not start, use the log file instead: `southpark.log` in the `logs` folder of the game's data folder (`userdata` beside the game; under RecompLauncher, the data folder it set for the game). Attach it before you start the game again; if you already did, attach `southpark.prev.log` instead. Attach the file in the "What happened?" box above and write "attached" here (this box takes text only).
+        If the game crashed or would not start, use the log file instead: `southpark.log` in the `logs` folder of the game's data folder (`userdata` beside the game; under RecompLauncher, the data folder it set for the game). Attach it before you start the game again; if you already did, attach `southpark.prev.log` instead. Attach the file in the "What happened?" box above and write "attached" here (this box takes text only). If the game stopped with an error box and wrote no new log, type the box's text here instead.
         Do not post the crash dumps (`southpark.dmp`, `southpark.prev.dmp`): they can show your Windows user name. We ask for it if we need it.
         Read the log before posting and remove anything private, such as your Windows user name.
       render: text
