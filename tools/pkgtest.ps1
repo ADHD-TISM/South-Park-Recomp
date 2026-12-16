@@ -6,10 +6,10 @@ param([string]$Zip, [string]$Rom, [string]$Work, [string]$Program = 'SouthParkRe
 $pakName = if ($Program -eq 'SouthParkBrazilRecompiled') { 'controllerpak-br.mpk' } else { 'controllerpak.mpk' }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$Zip = (Resolve-Path $Zip).Path; $Rom = (Resolve-Path $Rom).Path
+$Zip = (Resolve-Path -LiteralPath $Zip).Path; $Rom = (Resolve-Path -LiteralPath $Rom).Path
 $test = Join-Path $root 'dist\pkgtest'
 if (Test-Path -LiteralPath $test) { Remove-Item -LiteralPath $test -Recurse -Force }
-Expand-Archive -Path $Zip -DestinationPath $test
+Expand-Archive -LiteralPath $Zip -DestinationPath $test
 $exe = Join-Path $test "$Program.exe"
 New-Item -ItemType Directory -Force $Work | Out-Null
 $fails = 0
@@ -33,8 +33,8 @@ function Stop-Game($p, [int]$waitMs = 15000) {
     $p.Kill(); $p.WaitForExit(); return 'killed'
 }
 function Problems([string]$log) {
-    if (-not (Test-Path $log)) { return -1 }
-    return @(Select-String -Path $log -Pattern 'crash\]|Failed to find|stalled').Count
+    if (-not (Test-Path -LiteralPath $log)) { return -1 }
+    return @(Select-String -LiteralPath $log -Pattern 'crash\]|Failed to find|stalled').Count
 }
 function Arg([string]$path) { return '"' + $path + '"' }
 
@@ -45,8 +45,8 @@ $env:SP_VOLUME = '50'; $env:SP_NOPAD = '1'; $env:SP_NOACTIVATE = '1'; $env:SP_MO
 $data = Join-Path $test 'recompdata'
 New-Item -ItemType Directory -Force $data | Out-Null
 $cfg = Join-Path $data 'settings.cfg'
-Set-Content -Path $cfg -Value "aspect = expand`nvolume = 50" -NoNewline
-$cfgBefore = Get-Content $cfg -Raw
+Set-Content -LiteralPath $cfg -Value "aspect = expand`nvolume = 50" -NoNewline
+$cfgBefore = Get-Content -LiteralPath $cfg -Raw
 $env:RECOMPLAUNCHER = '1'; $env:RECOMPLAUNCHER_MODE = 'desktop'; $env:RECOMPLAUNCHER_DATA = $data
 $env:SP_PAD_SCRIPT = '36000:START;36300:-;41000:START;41300:-;47000:START;47300:-;53000:A;53300:-;59000:START;59300:-'
 # The setup step first (prepare in recomplauncher.json), then Play with no ROM.
@@ -55,8 +55,8 @@ $step = Start-Process -FilePath $exe -ArgumentList @('--prepare', '--data', (Arg
 $null = $step.Handle
 $ended = $step.WaitForExit(30000)
 if (-not $ended) { $step.Kill() }
-Report 'A setup step' ($ended -and $step.ExitCode -eq 0 -and (Test-Path (Join-Path $data 'setup.done'))) "$(Get-Content $stepOut | Select-Object -Last 1)"
-Report 'A setup step leaves the settings file' ((Get-Content $cfg -Raw) -eq $cfgBefore) ''
+Report 'A setup step' ($ended -and $step.ExitCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $data 'setup.done'))) "$(Get-Content -LiteralPath $stepOut | Select-Object -Last 1)"
+Report 'A setup step leaves the settings file' ((Get-Content -LiteralPath $cfg -Raw) -eq $cfgBefore) ''
 $p = Start-Game @('--data', (Arg $data))
 Start-Sleep -Seconds 66
 $shot = Join-Path $root 'shots\pkgtestA.png'
@@ -67,9 +67,9 @@ $log = Join-Path $data 'logs\southpark.log'
 Report 'A launcher start, runs 66 s' $alive "$shotOut"
 Report 'A window close exit code' ($code -eq 0) "code $code"
 Report 'A log file' ((Problems $log) -eq 0) "problem lines $(Problems $log), $log"
-Report 'A pak file made' (Test-Path (Join-Path $data $pakName)) ''
-Report 'A settings file untouched' ((Get-Content $cfg -Raw) -eq $cfgBefore) ''
-Report 'A nothing written beside the program' (-not (Test-Path (Join-Path $test 'userdata'))) ''
+Report 'A pak file made' (Test-Path -LiteralPath (Join-Path $data $pakName)) ''
+Report 'A settings file untouched' ((Get-Content -LiteralPath $cfg -Raw) -eq $cfgBefore) ''
+Report 'A nothing written beside the program' (-not (Test-Path -LiteralPath (Join-Path $test 'userdata'))) ''
 $env:SP_PAD_SCRIPT = $null
 
 # --- B: wrong ROM gives exit code 3, no message box ------------------------------------------
@@ -100,26 +100,26 @@ foreach ($kind in 'v64', 'n64') {
     $alive = -not $p.HasExited
     $code = Stop-Game $p
     $logC = Join-Path $dataC 'logs\southpark.log'
-    $running = (Test-Path $logC) -and @(Select-String -Path $logC -Pattern 'vm region').Count -ge 2
+    $running = (Test-Path -LiteralPath $logC) -and @(Select-String -LiteralPath $logC -Pattern 'vm region').Count -ge 2
     Report "C .$kind ROM runs" ($alive -and $running -and (Problems $logC) -eq 0) "alive $alive, game code running $running, exit $code"
-    Remove-Item $swapped
+    Remove-Item -LiteralPath $swapped
 }
-Remove-Item $bad
+Remove-Item -LiteralPath $bad
 
 # --- D: plain start, no arguments, no launcher -------------------------------------------------
 $env:RECOMPLAUNCHER = $null; $env:RECOMPLAUNCHER_MODE = $null; $env:RECOMPLAUNCHER_DATA = $null
 $beside = Join-Path $test $RomName
-Copy-Item $Rom $beside
+Copy-Item -LiteralPath $Rom -Destination $beside
 $p = Start-Game @()
 Start-Sleep -Seconds 20
 $alive = -not $p.HasExited
 $code = Stop-Game $p
 $logD = Join-Path $test 'userdata\logs\southpark.log'
-$running = (Test-Path $logD) -and @(Select-String -Path $logD -Pattern 'vm region').Count -ge 2
+$running = (Test-Path -LiteralPath $logD) -and @(Select-String -LiteralPath $logD -Pattern 'vm region').Count -ge 2
 Report 'D plain start runs, logs to userdata' ($alive -and $running -and (Problems $logD) -eq 0) "alive $alive, game code running $running"
 Report 'D window close exit code' ($code -eq 0) "code $code"
-Report 'D settings file written with defaults' ((Test-Path (Join-Path $test 'userdata\settings.cfg')) -and (Get-Content (Join-Path $test 'userdata\settings.cfg') -Raw) -match 'invert_look = no') ''
-Remove-Item $beside
+Report 'D settings file written with defaults' ((Test-Path -LiteralPath (Join-Path $test 'userdata\settings.cfg')) -and (Get-Content -LiteralPath (Join-Path $test 'userdata\settings.cfg') -Raw) -match 'invert_look = no') ''
+Remove-Item -LiteralPath $beside
 
 Write-Output "pkgtest: $fails failures"
 exit $fails
