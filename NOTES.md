@@ -759,6 +759,10 @@ Iguana / Acclaim, Turok 2 engine.
   still moves while held; quit with the menu open (window close and Quit game): exit 0 in
   about 0.4 s; real-key swallow test (held Enter on Resume, fresh Enter, Alt+Enter) passes;
   `tools/chain.sh 4 8000 280 600`: 4 level ends, 0 problem lines.
+- RELEASED v0.3.1 on 2026-12-18, both repositories (USA tag at 1d9503f; Brazil tag in its own
+  repository). Windows zips: USA sha256 54db987d..., Brazil 419d6e91..., source 93e85f5a...; VirusTotal 0
+  for every file; pkgtest 15/15 each; chain of 4 levels, 0 problem lines. Next: v0.3.2, first item the
+  frame pacing fix (at most one game frame waits to be drawn).
 - Input fixes from the v0.3.1 hand test (2026-12-18). One Xbox pad switched on 15 s after start was
   player 1 and player 2, so the menu moved two rows per press: SDL 2.26 reports it from RAWINPUT and from
   Windows.Gaming.Input (SDL issues 4914, 7948; the off switch SDL_HINT_JOYSTICK_WGI needs 2.28.2).
