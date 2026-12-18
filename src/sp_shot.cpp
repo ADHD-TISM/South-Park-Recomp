@@ -6,14 +6,82 @@
 // thread keeps pumping messages while the picture is taken and written.
 #include "sp_shot.h"
 
+#include <algorithm>
 #include <atomic>
+#include <climits>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
+#include <exception>
+#include <new>
 #include <thread>
 #include <vector>
 
 #include <Windows.h>
 
+#include "miniz.h"
+
+namespace {
+    // The PNG's compression, by miniz: it returns null when memory runs out, and stb then returns
+    // 0 (stb_image_write.h checks the result). stb's own compressor asserts instead
+    // (stbiw__sbgrowf) and could end the game. The buffer is malloc'd, as stb's free() expects.
+    // The compressed bytes, grown with realloc; freed here on every failure (miniz's own
+    // tdefl_compress_mem_to_heap leaks its buffer when a realloc fails).
+    struct Deflated {
+        unsigned char* data = nullptr;
+        size_t size = 0, capacity = 0;
+    };
+
+    mz_bool put_deflated(const void* bytes, int length, void* user) {
+        Deflated* out = static_cast<Deflated*>(user);
+        if (out->size + (size_t)length > out->capacity) {
+            const size_t capacity = std::max<size_t>(out->capacity * 2, out->size + (size_t)length + 65536);
+            unsigned char* grown = static_cast<unsigned char*>(std::realloc(out->data, capacity));
+            if (grown == nullptr) {
+                return MZ_FALSE;
+            }
+            out->data = grown;
+            out->capacity = capacity;
+        }
+        std::memcpy(out->data + out->size, bytes, (size_t)length);
+        out->size += (size_t)length;
+        return MZ_TRUE;
+    }
+
+    // The compressed data stb has not freed yet. stb frees it once the PNG is put together, but
+    // returns without freeing it if that last allocation fails (stb_image_write.h, after
+    // stbi_zlib_compress): take() frees it then. One screenshot at a time (busy), on its thread.
+    thread_local void* png_zlib = nullptr;
+
+    void png_free(void* data) {
+        if (data == png_zlib) {
+            png_zlib = nullptr;
+        }
+        std::free(data);
+    }
+
+    unsigned char* png_deflate(unsigned char* data, int length, int* out_length, int quality) {
+        // Test aid: SP_SHOT_NOMEM=1 fails the compression, as if memory ran out (read at F12 only).
+        static const bool no_memory = std::getenv("SP_SHOT_NOMEM") != nullptr;
+        Deflated out;
+        const bool ok = !no_memory && tdefl_compress_mem_to_output(data, (size_t)length, put_deflated, &out,
+            tdefl_create_comp_flags_from_zip_params(quality < 0 || quality > 9 ? 6 : quality, 15, MZ_DEFAULT_STRATEGY));
+        if (!ok || out.size > (size_t)INT_MAX) {
+            std::free(out.data);
+            return nullptr;
+        }
+        *out_length = (int)out.size;
+        png_zlib = out.data;
+        return out.data;
+    }
+}
+
+#define STBIW_MALLOC(size) std::malloc(size)
+#define STBIW_REALLOC(data, size) std::realloc(data, size)
+#define STBIW_FREE(data) png_free(data)
+#define STBIW_ZLIB_COMPRESS png_deflate
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb/stb_image_write.h"
@@ -31,7 +99,10 @@ namespace {
         }
         width = client.right - client.left;
         height = client.bottom - client.top;
-        if (width <= 0 || height <= 0 || width > 16384 || height > 16384) {
+        // At most 8K (7680x4320, about 33 million pixels): the bitmap and the RGB copy then take
+        // about 230 MB together, and a bigger window gets no screenshot instead of a memory error.
+        if (width <= 0 || height <= 0 || (int64_t)width * height > 7680LL * 4320) {
+            fprintf(stderr, "[shot] the window is %dx%d, over the 7680x4320 a screenshot allows\n", width, height);
             return false;
         }
         HDC screen = GetDC(nullptr);
@@ -54,8 +125,16 @@ namespace {
             SelectObject(memory, old);
         }
         if (ok) {
+            try {
+                rgb.resize((size_t)width * height * 3);
+            }
+            catch (const std::bad_alloc&) {
+                fprintf(stderr, "[shot] not enough memory for a %dx%d screenshot\n", width, height);
+                ok = false;
+            }
+        }
+        if (ok) {
             const uint8_t* bgra = static_cast<const uint8_t*>(bits);
-            rgb.resize((size_t)width * height * 3);
             for (size_t i = 0, n = (size_t)width * height; i < n; i++) {
                 rgb[i * 3 + 0] = bgra[i * 4 + 2];
                 rgb[i * 3 + 1] = bgra[i * 4 + 1];
@@ -107,12 +186,14 @@ namespace {
         DWORD error = ok ? 0 : GetLastError();
         if (ok) {
             ok = stbi_write_png_to_func(write_chunk, &out, width, height, 3, rgb.data(), width * 3) != 0 && !out.failed;
+            std::free(png_zlib);   // null unless stb failed after the compression
+            png_zlib = nullptr;
             error = ok ? 0 : GetLastError();
             ok = CloseHandle(out.file) != FALSE && ok;
         }
         if (!ok) {
             DeleteFileW(temp.c_str());
-            fprintf(stderr, "[shot] could not write a screenshot in screenshots (error %lu; disk full?)\n", error);
+            fprintf(stderr, "[shot] could not write a screenshot in screenshots (error %lu; disk full, or not enough memory?)\n", error);
             return;
         }
         for (int n = 1; n <= 99; n++) {
@@ -137,9 +218,26 @@ bool sp::take_screenshot(void* window, const std::filesystem::path& folder, cons
     if (window == nullptr || busy.exchange(true)) {
         return false; // one at a time; a held key does not queue more
     }
-    std::thread([window, folder, name = std::string(prefix)] {
-        take(static_cast<HWND>(window), folder, name);
+    // Nothing may leave the worker (it would end the game): every failure is logged, and busy
+    // is cleared on every way out, also when the thread cannot be started.
+    try {
+        std::thread([window, folder, name = std::string(prefix)] {
+            try {
+                take(static_cast<HWND>(window), folder, name);
+            }
+            catch (const std::exception& e) {
+                fprintf(stderr, "[shot] screenshot failed: %s\n", e.what());
+            }
+            catch (...) {
+                fprintf(stderr, "[shot] screenshot failed\n");
+            }
+            busy.store(false);
+        }).detach();
+    }
+    catch (const std::exception& e) {
+        fprintf(stderr, "[shot] could not start the screenshot: %s\n", e.what());
         busy.store(false);
-    }).detach();
+        return false;
+    }
     return true;
 }

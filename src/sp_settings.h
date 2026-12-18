@@ -72,7 +72,14 @@ namespace sp {
 
     // Write the current values of `keys` back to the file. Other lines, comments and the
     // order stay as they are; a key the file lacks is added at the end. Used by the in-game menu.
-    bool save_settings(const std::vector<std::string>& keys, std::string& error);
+    // A setting's value as settings.cfg writes it (key as in the file; binding keys too).
+    std::string setting_text(const Settings& values, const std::string& key);
+
+    // wait_for_lock false: one try at settings.cfg.lock, no wait (the menu retries later);
+    // lock_busy, if given, is set when another copy of the game holds the lock. from: the values
+    // to write (a copy, for a save on another thread); null writes the settings in use.
+    bool save_settings(const std::vector<std::string>& keys, std::string& error, bool wait_for_lock = true,
+        bool* lock_busy = nullptr, const Settings* from = nullptr);
 
     // Apply one "key=value". Returns false and fills `error` on a bad key or value.
     bool apply_setting(const std::string& assignment, std::string& error);

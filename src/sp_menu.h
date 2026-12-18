@@ -20,6 +20,34 @@ namespace sp {
         // Opens the menu (if closed) on its settings rows with `note` on the footer until the
         // cursor moves: "Player 1's gamepad was disconnected." Window thread.
         void open_with_note(const std::string& note);
+        // The note on the settings rows' footer, only if the menu is open (checked under its lock).
+        void note_if_open(const std::string& note);
+        // A settings save the menu could not make because settings.cfg is in use: tried again every
+        // 250 ms for 5 s while the menu is closed (other failures wait for the next close). Window
+        // thread, every pass.
+        void retry_settings_save();
+        // True while menu changes are not saved and no background try is left (for the window title).
+        bool settings_unsaved();
+        // How many settings the menu has changed this run (each step counts). Window thread.
+        uint32_t setting_change_count();
+        // At quit: one last save of anything not saved yet, by the saver thread: up to 5 s for the
+        // lock, 7 s in all. False if it failed or the disk did not answer: the caller keeps the game
+        // open and says so.
+        bool flush_settings();
+        // At quit, when the player confirmed it: the unsaved changes are dropped, with no file I/O.
+        void drop_settings();
+        // The quit goes ahead: from now on the menu takes no input (press and the capture calls
+        // do nothing), so no setting changes after the last save. Window thread.
+        void close_input();
+        // The quit warning: opens the menu on its settings rows with Quit game selected, and keeps
+        // the note there while the cursor moves (until a setting changes). Window thread.
+        void open_quit_warning(const std::string& note);
+        // How many times the open menu has been put into a display list (for the quit warning:
+        // a drop is confirmed only once the warning has been drawn).
+        uint32_t draw_count();
+        // After the game's loop ended: stops the saver thread (waiting up to 7 s for a save still
+        // running). False if one is still running: the caller ends the process at once.
+        bool stop_saver();
         bool is_open();
 
         // The CONTROLS page waits for a control to assign: 0 no, 1 a gamepad button,

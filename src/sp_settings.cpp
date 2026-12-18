@@ -9,6 +9,13 @@
 #include <Windows.h>
 
 namespace {
+    // A file's name for a message, as UTF-8: path::string() throws for a name the ANSI code page
+    // cannot hold, and the folder is not needed (the log names the data folder).
+    std::string name_of(const std::filesystem::path& path) {
+        const std::u8string name = path.filename().u8string();
+        return std::string(name.begin(), name.end());
+    }
+
     sp::Settings make_defaults() {
         sp::Settings s;
         for (const auto& entry : sp::binding_defaults()) {
@@ -120,9 +127,9 @@ namespace {
         "# Raise it if the view creeps on its own; lower it for a lighter touch.\n"
         "deadzone = 15\n"
         "\n"
-        "# Log detail: normal, or verbose (adds player 1's gamepad changes and a frame-rate line\n"
-        "# once a second to logs\\southpark.log, for a bug report; up to about 15 MB an hour of\n"
-        "# play, with no cap: set it back afterwards).\n"
+        "# Log detail: normal, or verbose (adds a frame-rate line once a second to logs\\southpark.log,\n"
+        "# and player 1's gamepad changes to logs\\southpark.pad.log, for a bug report; up to about\n"
+        "# 15 MB an hour of play: set it back afterwards).\n"
         "log_level = normal\n"
         "\n"
         "# Mouse: on (a click in the window captures the mouse; it then aims like the N64 stick;\n"
@@ -435,27 +442,27 @@ namespace {
             }
         }
         if (file == INVALID_HANDLE_VALUE) {
-            error = "Could not create " + temp.string() + " (error " + std::to_string(code) + ")";
+            error = "Could not create " + name_of(temp) + " (error " + std::to_string(code) + ")";
             return false;
         }
         std::string failure;
         DWORD written = 0;
         if (!WriteFile(file, text.data(), (DWORD)text.size(), &written, nullptr)) {
-            failure = "Could not write " + temp.string() + " (error " + std::to_string(GetLastError()) + ")";
+            failure = "Could not write " + name_of(temp) + " (error " + std::to_string(GetLastError()) + ")";
         }
         else if (written != text.size()) {
-            failure = "Could not write " + temp.string() + " (" + std::to_string(written) + " of " +
+            failure = "Could not write " + name_of(temp) + " (" + std::to_string(written) + " of " +
                 std::to_string(text.size()) + " bytes written)";
         }
         else if (!FlushFileBuffers(file)) {
-            failure = "Could not write " + temp.string() + " (error " + std::to_string(GetLastError()) + ")";
+            failure = "Could not write " + name_of(temp) + " (error " + std::to_string(GetLastError()) + ")";
         }
         else if (replace && expected != nullptr && [&] {
                      std::string now;
                      DWORD read_code = 0;
                      return read_whole(path, now, read_code) != ReadResult::Ok || now != *expected;
                  }()) {
-            failure = path.string() + " changed while it was being saved; it was not replaced";
+            failure = name_of(path) + " changed while it was being saved; it was not replaced";
         }
         else {
             const std::wstring target = path.wstring();
@@ -468,8 +475,8 @@ namespace {
             if (!SetFileInformationByHandle(file, FileRenameInfo, info, (DWORD)buf.size())) {
                 code = GetLastError();
                 failure = code == ERROR_ALREADY_EXISTS || code == ERROR_FILE_EXISTS
-                    ? path.string() + " appeared while it was being written; it was not replaced"
-                    : "Could not replace " + path.string() + " (error " + std::to_string(code) + ")";
+                    ? name_of(path) + " appeared while it was being written; it was not replaced"
+                    : "Could not replace " + name_of(path) + " (error " + std::to_string(code) + ")";
             }
         }
         if (!failure.empty()) {
@@ -480,7 +487,7 @@ namespace {
             return false;
         }
         if (!CloseHandle(file)) {
-            error = "Could not close " + path.string() + " (error " + std::to_string(GetLastError()) + ")";
+            error = "Could not close " + name_of(path) + " (error " + std::to_string(GetLastError()) + ")";
             return false;
         }
         return true;
@@ -567,7 +574,7 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
         // The run goes on with the defaults in memory. Nothing rewrites the file unless the
         // player changes a setting in the menu; save_settings then writes only the changed keys,
         // and refuses while the file still cannot be read.
-        error = "Could not read " + path.string() + " (error " + std::to_string(code) +
+        error = "Could not read " + name_of(path) + " (error " + std::to_string(code) +
             "); using the default settings, the file is kept";
         return false;
     }
@@ -634,35 +641,40 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
     return ok;
 }
 
-bool sp::save_settings(const std::vector<std::string>& keys, std::string& error) {
-    auto value_of = [](const std::string& key) -> std::string {
-        if (key == "volume") return std::to_string(current.volume);
-        if (key == "fullscreen") return current.fullscreen ? "yes" : "no";
-        if (key == "msaa") return std::to_string(current.msaa);
-        if (key == "resolution") return current.resolution;
-        if (key == "filter") return current.filter;
-        if (key == "aspect") return current.aspect;
-        if (key == "framerate") return current.framerate;
-        if (key == "sticks") return current.sticks;
-        if (key == "invert_look") return current.invert_look ? "yes" : "no";
-        if (key == "api") return current.api;
-        if (key == "gpu") return current.gpu;
-        if (key == "monitor") return current.monitor;
-        if (key == "start") return current.start;
-        if (key == "fps_counter") return current.fps_counter ? "on" : "off";
-        if (key == "fxaa") return current.fxaa ? "on" : "off";
-        if (key == "pad_stick") return current.pad_stick;
-        if (key == "pad_c_stick") return current.pad_c_stick;
-        if (key == "mouse") return current.mouse ? "on" : "off";
-        if (key == "mouse_sensitivity") return std::to_string(current.mouse_sensitivity);
-        if (key == "mouse_invert_y") return current.mouse_invert_y ? "yes" : "no";
-        if (key == "turn_sensitivity") return std::to_string(current.turn_sensitivity);
-        if (key == "look_sensitivity") return std::to_string(current.look_sensitivity);
-        if (key == "deadzone") return std::to_string(current.deadzone);
-        if (key == "log_level") return current.log_verbose ? "verbose" : "normal";
-        if (auto it = current.bindings.find(key); it != current.bindings.end()) return it->second;
-        return {};
-    };
+std::string sp::setting_text(const Settings& values, const std::string& key) {
+    if (key == "volume") return std::to_string(values.volume);
+    if (key == "fullscreen") return values.fullscreen ? "yes" : "no";
+    if (key == "msaa") return std::to_string(values.msaa);
+    if (key == "resolution") return values.resolution;
+    if (key == "filter") return values.filter;
+    if (key == "aspect") return values.aspect;
+    if (key == "framerate") return values.framerate;
+    if (key == "sticks") return values.sticks;
+    if (key == "invert_look") return values.invert_look ? "yes" : "no";
+    if (key == "api") return values.api;
+    if (key == "gpu") return values.gpu;
+    if (key == "monitor") return values.monitor;
+    if (key == "start") return values.start;
+    if (key == "fps_counter") return values.fps_counter ? "on" : "off";
+    if (key == "fxaa") return values.fxaa ? "on" : "off";
+    if (key == "pad_stick") return values.pad_stick;
+    if (key == "pad_c_stick") return values.pad_c_stick;
+    if (key == "mouse") return values.mouse ? "on" : "off";
+    if (key == "mouse_sensitivity") return std::to_string(values.mouse_sensitivity);
+    if (key == "mouse_invert_y") return values.mouse_invert_y ? "yes" : "no";
+    if (key == "turn_sensitivity") return std::to_string(values.turn_sensitivity);
+    if (key == "look_sensitivity") return std::to_string(values.look_sensitivity);
+    if (key == "deadzone") return std::to_string(values.deadzone);
+    if (key == "log_level") return values.log_verbose ? "verbose" : "normal";
+    if (auto it = values.bindings.find(key); it != values.bindings.end()) return it->second;
+    return {};
+}
+
+bool sp::save_settings(const std::vector<std::string>& keys, std::string& error, bool wait_for_lock, bool* lock_busy,
+    const Settings* from) {
+    // The values: a copy made by the caller (the menu's saver thread), or the settings in use.
+    const Settings& values = from != nullptr ? *from : current;
+    auto value_of = [&values](const std::string& key) { return setting_text(values, key); };
     if (settings_path.empty()) {
         error = "Settings were not loaded, so they cannot be saved.";
         return false;
@@ -674,18 +686,24 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
     std::filesystem::path lock_path = settings_path;
     lock_path += ".lock";
     HANDLE lock = INVALID_HANDLE_VALUE;
-    for (int attempt = 0; attempt < 50; attempt++) {
+    if (lock_busy != nullptr) {
+        *lock_busy = false;
+    }
+    for (int attempt = 0; attempt < (wait_for_lock ? 50 : 1); attempt++) {
         lock = CreateFileW(lock_path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
             // OPEN_REPARSE_POINT: a link with this name is opened (and removed) itself, never its target.
             FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-        if (lock != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) {
+        if (lock != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION || !wait_for_lock) {
             break;
         }
         Sleep(100);
     }
     if (lock == INVALID_HANDLE_VALUE) {
-        error = "Could not lock " + lock_path.string() + " (error " + std::to_string(GetLastError()) +
-            "); settings not saved";
+        const DWORD code = GetLastError();
+        if (lock_busy != nullptr) {
+            *lock_busy = code == ERROR_SHARING_VIOLATION;
+        }
+        error = "Could not lock " + name_of(lock_path) + " (error " + std::to_string(code) + "); settings not saved";
         return false;
     }
     struct CloseLock { HANDLE handle; ~CloseLock() { CloseHandle(handle); } } close_lock{ lock };
@@ -694,7 +712,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
     DWORD code = 0;
     const ReadResult read = read_whole(settings_path, old_text, code);
     if (read == ReadResult::Failed) {
-        error = "Could not read " + settings_path.string() + " (error " + std::to_string(code) + "); settings not saved";
+        error = "Could not read " + name_of(settings_path) + " (error " + std::to_string(code) + "); settings not saved";
         return false;
     }
     // The version comes from the file as read now, not as loaded: another copy of the game may
@@ -705,12 +723,12 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
     std::string bad_version;
     const int file_version = read == ReadResult::Ok ? file_version_of(body_text, bad_version) : settings_version;
     if (file_version == unreadable_version) {
-        error = "Bad value for version: " + bad_version + " in " + settings_path.string() +
+        error = "Bad value for version: " + bad_version + " in " + name_of(settings_path) +
             "; settings not saved, the file is kept";
         return false;
     }
     if (file_version > settings_version) {
-        error = settings_path.string() + " is from a newer version of the game; settings not saved, the file is kept";
+        error = name_of(settings_path) + " is from a newer version of the game; settings not saved, the file is kept";
         return false;
     }
     std::vector<std::string> lines = split_lines(body_text);
@@ -725,11 +743,11 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
         const bool backup_exists = std::filesystem::exists(backup_status);
         // A missing backup is the normal case (MSVC also sets the error code for it).
         if (exists_error && backup_status.type() != std::filesystem::file_type::not_found) {
-            error = "Could not check " + backup.string() + "; settings not saved";
+            error = "Could not check " + name_of(backup) + "; settings not saved";
             return false;
         }
         if (backup_exists && !std::filesystem::is_regular_file(backup_status)) {
-            error = backup.string() + " is not a file; settings not saved";
+            error = name_of(backup) + " is not a file; settings not saved";
             return false;
         }
         if (!backup_exists) {
@@ -778,7 +796,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error)
     }
     const std::string new_text = (bom ? std::string(utf8_bom) : std::string()) + join_lines(lines, crlf);
     if (new_text.size() > max_file_size) {
-        error = settings_path.string() + " would grow past 1 MB; settings not saved";
+        error = name_of(settings_path) + " would grow past 1 MB; settings not saved";
         return false;
     }
     // A file that was missing is created, never replacing one that appeared since the read; a file

@@ -169,6 +169,75 @@ RT64::UserConfiguration::Filtering to_rt64_filtering(int filter_option) {
         filter_option == 3 ? RT64::UserConfiguration::Filtering::FsrEasu : RT64::UserConfiguration::Filtering::AntiAliasedPixelScaling;
 }
 
+// The render scale and MSAA in userConfig, lowered if their render targets would not fit in the
+// card's video memory: RT64 does not survive a render target it cannot make (it draws with a null
+// texture), so a setting over the limit is never sent. Target size as RT64 sets it
+// (rt64_workload_queue.cpp, resolutionScale): 240 lines times the scale high, 320 times the scale
+// times the widescreen factor wide (window shape / 4:3, with widescreen on). Per pixel: 4 colour targets
+// (the game's 3 frame buffers and one more) of 8 bytes (16-bit float RGBA) and a depth target of 4,
+// each per sample, plus a resolved copy of each colour target with MSAA. The targets may use half
+// the video memory (the rest is for textures, buffers and other programs). Not checked below 1 GB:
+// integrated graphics report a small "dedicated" part but draw in system memory. MSAA is lowered
+// first, then the scale. Returns what was changed, for the log; empty if nothing. Runs at start,
+// at every settings change (update_config) and when the window's size changes (update_screen).
+// shortcut: the number of targets is an estimate, not RT64's real count (frame interpolation adds
+// targets); a target RT64 still cannot make is not recovered from (that needs RT64 changes).
+static std::string fit_render_memory(RT64::Application* app) {
+    // Test aid: SP_VRAM_MB=n plays a card with n MB of video memory (read at settings changes only).
+    static const char* const vram_test = std::getenv("SP_VRAM_MB");
+    const uint64_t vram = vram_test != nullptr ? uint64_t(std::atoll(vram_test)) << 20 : app->device->getDescription().dedicatedVideoMemory;
+    if (vram < (uint64_t(1) << 30)) {
+        return {};
+    }
+    RT64::UserConfiguration& config = app->userConfig;
+    uint32_t swap_width = 0, swap_height = 0;
+    {
+        std::scoped_lock<std::mutex> lock(app->sharedQueueResources->configurationMutex);
+        swap_width = app->sharedQueueResources->swapChainWidth;
+        swap_height = app->sharedQueueResources->swapChainHeight;
+    }
+    const double wide = config.aspectRatio == RT64::UserConfiguration::AspectRatio::Expand && swap_width > 0 && swap_height > 0
+        ? std::max(1.0, (double(swap_width) / swap_height) / (4.0 / 3.0)) : 1.0;
+    auto scale = [&]() {
+        if (config.resolution == RT64::UserConfiguration::Resolution::WindowIntegerScale) {
+            return swap_height > 0 ? double((swap_height + 239) / 240) : 1.0;
+        }
+        return config.resolutionMultiplier;
+    };
+    auto need = [&]() {
+        const uint64_t pixels = uint64_t(320 * scale() * wide) * uint64_t(240 * scale());
+        const uint64_t samples = config.msaaSampleCount();
+        return pixels * (samples * (4 * 8 + 4) + (samples > 1 ? 4 * 8 : 0));
+    };
+    const uint64_t budget = vram / 2;
+    if (need() <= budget) {
+        return {};
+    }
+    const double asked_scale = scale();
+    const uint32_t asked_samples = config.msaaSampleCount();
+    const uint64_t asked_need = need();
+    using AA = RT64::UserConfiguration::Antialiasing;
+    while (need() > budget) {
+        if (config.antialiasing != AA::None) {
+            config.antialiasing = config.antialiasing == AA::MSAA8X ? AA::MSAA4X : config.antialiasing == AA::MSAA4X ? AA::MSAA2X : AA::None;
+        }
+        else if (scale() > 1.0) {
+            const double lower = std::max(1.0, std::floor(scale() / 2.0));
+            config.resolution = RT64::UserConfiguration::Resolution::Manual;
+            config.resolutionMultiplier = lower;
+        }
+        else {
+            break;
+        }
+    }
+    char text[240];
+    std::snprintf(text, sizeof text, "%gx with %ux MSAA needs about %llu MB of graphics memory, over the %llu MB "
+        "allowed on this card (%llu MB): drawing at %gx with %ux MSAA", asked_scale, asked_samples,
+        (unsigned long long)(asked_need >> 20), (unsigned long long)(budget >> 20), (unsigned long long)(vram >> 20),
+        scale(), config.msaaSampleCount());
+    return text;
+}
+
 void set_application_user_config(RT64::Application* application, const ultramodern::renderer::GraphicsConfig& config) {
     switch (config.res_option) {
         default:
@@ -214,6 +283,45 @@ void set_application_user_config(RT64::Application* application, const ultramode
     application->userConfig.refreshRateTarget = config.rr_manual_value;
     application->userConfig.internalColorFormat = to_rt64(config.hpfb_option);
     application->userConfig.displayBuffering = RT64::UserConfiguration::DisplayBuffering::Triple;
+}
+
+// The window's size changed (a drag, fullscreen, another monitor): "Match window" and widescreen
+// targets follow it, so the memory check runs again from the player's settings, and a lowered
+// scale comes back when the window gets smaller. Graphics thread (update_screen).
+static void recheck_render_memory(RT64::Application* app) {
+    static uint32_t checked_width = 0, checked_height = 0;
+    uint32_t width = 0, height = 0;
+    {
+        std::scoped_lock<std::mutex> lock(app->sharedQueueResources->configurationMutex);
+        width = app->sharedQueueResources->swapChainWidth;
+        height = app->sharedQueueResources->swapChainHeight;
+    }
+    if (width == checked_width && height == checked_height) {
+        return;
+    }
+    checked_width = width;
+    checked_height = height;
+    const ultramodern::renderer::GraphicsConfig config = ultramodern::renderer::get_graphics_config();
+    if (config.res_option != ultramodern::renderer::Resolution::Auto && config.ar_option != ultramodern::renderer::AspectRatio::Expand) {
+        return;   // the targets do not depend on the window's size
+    }
+    RT64::UserConfiguration& user = app->userConfig;
+    const auto resolution = user.resolution;
+    const double multiplier = user.resolutionMultiplier;
+    const auto antialiasing = user.antialiasing;
+    set_application_user_config(app, config);
+    if ((device_msaa_counts & RT64::UserConfiguration::msaaSampleCount(user.antialiasing)) == 0) {
+        user.antialiasing = RT64::UserConfiguration::Antialiasing::None;
+    }
+    const std::string lowered = fit_render_memory(app);
+    if (user.resolution == resolution && user.resolutionMultiplier == multiplier && user.antialiasing == antialiasing) {
+        return;
+    }
+    fprintf(stderr, "[sp] window %ux%u: %s\n", width, height, lowered.empty() ? "render scale and MSAA as set again" : lowered.c_str());
+    app->updateUserConfig(true);
+    if (user.antialiasing != antialiasing) {
+        app->updateMultisampling();
+    }
 }
 
 ultramodern::renderer::SetupResult map_setup_result(RT64::Application::SetupResult rt64_result) {
@@ -369,6 +477,14 @@ sp::renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Wi
         device_max_msaa = compute_max_supported_aa(device_msaa_counts);
     }
     sample_positions_supported = app->device->getCapabilities().sampleLocations;
+
+    // Settings over the card's video memory (settings.cfg, or a bigger card before): lowered now,
+    // before any render target is made.
+    if (const std::string lowered = fit_render_memory(app.get()); !lowered.empty()) {
+        fprintf(stderr, "[sp] %s\n", lowered.c_str());
+        app->updateUserConfig(true);
+        app->updateMultisampling();
+    }
 
     high_precision_fb_enabled = app->shaderLibrary->usesHDR;
 }
@@ -843,6 +959,7 @@ void sp::renderer::RT64Context::send_dl(const OSTask* task) {
 }
 
 void sp::renderer::RT64Context::update_screen() {
+    recheck_render_memory(app.get());
     // The settings menu holds the game: no new display lists arrive. Draw the last frame again
     // with the menu's current state, so the menu still moves on screen.
     updates_since_list++;
@@ -936,6 +1053,12 @@ bool sp::renderer::RT64Context::update_config(const ultramodern::renderer::Graph
     // rule as RT64's start-up check, so a setting behaves the same live and after a restart.
     if ((device_msaa_counts & RT64::UserConfiguration::msaaSampleCount(app->userConfig.antialiasing)) == 0) {
         app->userConfig.antialiasing = RT64::UserConfiguration::Antialiasing::None;
+    }
+    // A scale or MSAA over the card's video memory is lowered before RT64 makes its targets; the
+    // menu (if open) says so. The setting itself is kept, for a bigger card.
+    if (const std::string lowered = fit_render_memory(app.get()); !lowered.empty()) {
+        fprintf(stderr, "[sp] %s\n", lowered.c_str());
+        sp::menu::note_if_open("Too little video memory: drawn lower");   // the footer holds about 38 characters
     }
 
     app->updateUserConfig(true);

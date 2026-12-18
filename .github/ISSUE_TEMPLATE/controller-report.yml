@@ -42,7 +42,7 @@ body:
     attributes:
       label: Game version
       description: The release you installed, as shown in RecompLauncher, on the release page or in the window title.
-      placeholder: "v0.3.0"
+      placeholder: "v0.3.1"
     validations:
       required: true
   - type: dropdown

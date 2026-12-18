@@ -1,6 +1,7 @@
 // The log without the player's user name (ported from Dave Mirra Freestyle's runtime/logpriv.c,
 // itself from Dave Mirra BMX 2). The user's profile folder (%USERPROFILE%, e.g. C:\Users\<name>,
-// with either slash, any ASCII case, in UTF-8 and ANSI, and in its short 8.3 form) is written as "%USERPROFILE%".
+// with either slash, any ASCII case, in UTF-8 and ANSI, and in its short 8.3 form) is written as "%USERPROFILE%";
+// the game's data folder (sp::log_private_data) the same way as "%DATA%". The longer match wins.
 // The log lines that print a path pass it through sp::log_path; the menu's Copy log runs
 // sp::log_redact over all the text it copies, so any other line is covered there too. The folder
 // is read once at start (sp::log_private_init, first thing in main); until then nothing is replaced.
@@ -13,11 +14,11 @@
 #endif
 
 namespace {
-    constexpr int max_patterns = 4;
+    constexpr int max_patterns = 8;
     char patterns[max_patterns][600];
     size_t pattern_len[max_patterns];
+    const char* pattern_tag[max_patterns];
     int pattern_count = 0;
-    const char* tag = "";
 
     bool is_sep(char c) {
 #ifdef _WIN32
@@ -27,7 +28,7 @@ namespace {
 #endif
     }
 
-    void add_pattern(const char* raw) {
+    void add_pattern(const char* raw, const char* tag) {
         char p[600];
         size_t m = 0; // separator runs collapsed: same() treats a run as one
         size_t i = 0;
@@ -48,6 +49,7 @@ namespace {
         std::memcpy(patterns[pattern_count], p, n);
         patterns[pattern_count][n] = 0;
         pattern_len[pattern_count] = n;
+        pattern_tag[pattern_count] = tag;
         pattern_count++;
     }
 
@@ -80,33 +82,49 @@ namespace {
         return c == 0 || is_sep(c) || c == '"' || c == '\'' || c == ')' || c == ' ' || c == '.' || c == '\n' ||
             c == '\r' || c == ',' || c == ';' || c == ':' || c == '\t' || c == ']' || c == '>';
     }
+
+#ifdef _WIN32
+    void add_folder(const wchar_t* wide, const char* tag) {
+        auto add_as = [tag](const wchar_t* folder, UINT code_page) {
+            char text[600];
+            BOOL lossy = FALSE;
+            const int len = WideCharToMultiByte(code_page, 0, folder, -1, text, (int)sizeof text, nullptr,
+                code_page == CP_UTF8 ? nullptr : &lossy);
+            // A name the ANSI code page cannot hold comes out with '?': no pattern, or it would match
+            // other folders.
+            if (len > 0 && !lossy) add_pattern(text, tag);
+        };
+        add_as(wide, CP_UTF8);
+        add_as(wide, CP_ACP);
+        wchar_t short_form[600];
+        DWORD m = GetShortPathNameW(wide, short_form, 600);
+        if (m != 0 && m < 600) add_as(short_form, CP_UTF8);
+    }
+#endif
 }
 
 void sp::log_private_init() {
 #ifdef _WIN32
     // Read as UTF-16: a name such as "José" has different bytes in UTF-8 (path_text, u8string)
-    // and in the ANSI code page (path::string(), used by the settings messages). Patterns: the
+    // and in the ANSI code page (path::string()). Patterns: the
     // long form in UTF-8 and in ANSI, and the short 8.3 form (C:\Users\LONGNA~1) in UTF-8.
     wchar_t wide[600];
     DWORD n = GetEnvironmentVariableW(L"USERPROFILE", wide, 600);
     if (n == 0 || n >= 600) return;
-    tag = "%USERPROFILE%";
-    auto add_as = [](const wchar_t* folder, UINT code_page) {
-        char text[600];
-        BOOL lossy = FALSE;
-        const int len = WideCharToMultiByte(code_page, 0, folder, -1, text, (int)sizeof text, nullptr,
-            code_page == CP_UTF8 ? nullptr : &lossy);
-        // A name the ANSI code page cannot hold comes out with '?': no pattern, or it would match
-        // other folders.
-        if (len > 0 && !lossy) add_pattern(text);
-    };
-    add_as(wide, CP_UTF8);
-    add_as(wide, CP_ACP);
-    wchar_t short_form[600];
-    DWORD m = GetShortPathNameW(wide, short_form, 600);
-    if (m != 0 && m < 600) add_as(short_form, CP_UTF8);
+    add_folder(wide, "%USERPROFILE%");
 #endif
 }
+
+void sp::log_private_data(const std::wstring& folder) {
+#ifdef _WIN32
+    // The full path: a relative --data would match far too much.
+    wchar_t full[600];
+    const DWORD n = GetFullPathNameW(folder.c_str(), 600, full, nullptr);
+    if (n == 0 || n >= 600) return;
+    add_folder(full, "%DATA%");
+#endif
+}
+
 
 std::string sp::log_redact(const std::string& text) {
     if (pattern_count == 0) return text;
@@ -117,10 +135,14 @@ std::string sp::log_redact(const std::string& text) {
     char prev = 0; // the character before *in
     while (in < end) {
         size_t used = 0;
+        const char* tag = "";
         for (int i = 0; i < pattern_count; i++) { // the longest folder that matches
             if (is_sep(patterns[i][0]) && is_sep(prev)) continue; // inside a separator run
             size_t n = same(in, i);
-            if (n != 0 && ends_name(in[n]) && n > used) used = n;
+            if (n != 0 && ends_name(in[n]) && n > used) {
+                used = n;
+                tag = pattern_tag[i];
+            }
         }
         if (used != 0) {
             out += tag;

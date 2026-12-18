@@ -340,20 +340,20 @@ namespace {
         else {
             out("[crash] no stack: %s\n", sym_skip_reason(got));
         }
-        // The dump after the stack: the log line matters most if the dump goes wrong. If DbgHelp
-        // is still busy, the dump is written anyway: it suspends the other threads, and the
-        // watchdog ends the process if it hangs (exit 4, no crash box). A dump is worth that risk.
-        const bool locked = got == SymLock::Taken && sym_lock_for(3000) == SymLock::Taken;
-        if (!locked) {
-            out("[crash] minidump written without the DbgHelp lock\n");
+        // The dump after the stack, with the DbgHelp lock held: DbgHelp is not thread-safe, and a
+        // dump written beside another thread's symbol lookup could hang until the watchdog ends
+        // the process (exit 4: no dump and no crash box). If the lock stayed busy (3 s above, or
+        // 3 s more here), there is no dump; the log line and the crash box still come.
+        const SymLock dump_got = got == SymLock::Taken ? sym_lock_for(3000) : got;
+        if (dump_got != SymLock::Taken) {
+            out("[crash] no minidump: %s\n", sym_skip_reason(dump_got));
+            return;
         }
         __try {
             write_dump(info, thread_id);
         }
         __finally {
-            if (locked) {
-                sym_unlock();
-            }
+            sym_unlock();
         }
     }
 

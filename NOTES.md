@@ -890,7 +890,7 @@ XXH3-64 `0x9BEF8AC4D8B4B0DB` (No-Intro CRC32 235caec6 for .z64, 40ac4211 for .v6
 | Save and load test, list pak notes | `tools/savetest.sh save`, `load`, `notes` |
 | Contact sheet of screenshots | `powershell -File tools/sheet.ps1 -Out shots/x.png -Files a.png,b.png` |
 | Flicker burst capture | `powershell -File tools/burst.ps1 -Count 20 -Save shots/x_` |
-| Pack the release zips | `tools/release.sh` (build first) |
+| Pack the release zips | `tools/release.sh v<version>` (build first; the tag must equal `version_string`) |
 | Test a release zip | `pwsh -File tools/pkgtest.ps1 -Zip dist/...zip -Rom "South Park (USA).z64" -Work <scratch>` |
 | Check `recomplauncher.json` | `python -P tools/schemacheck.py <schema.json> recomplauncher.json` |
 | List missed pointer targets | `python -P tools/ptrscan.py "South Park (USA).z64" functions.txt` |

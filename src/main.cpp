@@ -6,6 +6,7 @@
 #include <cinttypes>
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -13,6 +14,9 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <chrono>
+#include <condition_variable>
+#include <thread>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -47,7 +51,7 @@
 
 #include "recomp_overlays.inl"   // RecompiledFuncs/ or RecompiledFuncs.br/, see CMakeLists.txt
 
-static const std::string version_string = "0.3.0";
+static const std::string version_string = "0.3.1";
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 // Holds back the game's retrace message (events.cpp in ultramodern).
@@ -266,8 +270,9 @@ namespace {
 
     [[noreturn]] void exit_error(const std::string& msg, int code = EXIT_FAILURE) {
         if (prepare_mode) {
-            // The setup step has no window: the launcher shows the last lines printed.
-            printf("%s\n", msg.c_str());
+            // The setup step has no window: the launcher shows the last lines printed (with the
+            // data and profile folders hidden, as players copy them into bug reports).
+            printf("%s\n", sp::log_redact(msg).c_str());
             fflush(stdout);
             fflush(stderr);
             _exit(code); // the reason stays the last line printed
@@ -570,6 +575,50 @@ namespace {
         sp::menu::set_more_note("Copied " + kb + " of the log");
     }
 
+    // Quit asked for (window closed, or the menu's Quit game): false if menu changes could not be
+    // saved. The game then stays open with the menu and a note; quitting again drops the changes.
+    // Window thread.
+    bool quit_with_settings_saved() {
+        // The drop needs a warning about these very changes (a setting changed since the last
+        // warning gets a new one) and a quit asked for after the warning (input that came while
+        // the save waited is thrown away below). A confirmed drop does no file I/O. Once the quit
+        // goes ahead the menu takes no more input, so no edit comes after the save.
+        static bool warned = false;
+        static uint32_t warned_at = 0, warned_draws = 0, warned_ms = 0;
+        const uint32_t changes = sp::menu::setting_change_count();
+        // The warning was drawn (twice since: a cautious count), or the menu could not be drawn at
+        // all after it (the 700 ms give-up in update_gfx; the window title says "settings not
+        // saved"): otherwise a save that keeps failing would leave no way to quit.
+        const bool warning_drawn = sp::menu::draw_count() - warned_draws >= 2;
+        const bool menu_undrawable = GetTickCount() - warned_ms > 700 &&
+            (sp::menu::last_draw_ms() == 0 || (int32_t)(sp::menu::last_draw_ms() - warned_ms) < 0);
+        if (warned && changes == warned_at && (warning_drawn || menu_undrawable)) {
+            sp::menu::drop_settings();
+            sp::menu::close_input();
+            return true;
+        }
+        if (sp::menu::flush_settings()) {
+            warned = false;   // a later failed quit warns again
+            sp::menu::close_input();
+            return true;
+        }
+        warned = true;
+        warned_at = changes;
+        sp::menu::capture_cancel();   // a waiting control would keep its page, where the note does not show
+        sp::menu::open_quit_warning("Not saved: quit again to drop");   // the footer holds about 38 characters
+        warned_draws = sp::menu::draw_count();
+        warned_ms = GetTickCount();
+        // A second Alt+F4, a key or a button given while the save waited came before the warning:
+        // thrown away, so only a quit asked for once it is on screen drops the changes. (SDL time-
+        // stamps a window close when it reads it, after the wait, so a time check cannot tell.)
+        SDL_PumpEvents();
+        SDL_FlushEvent(SDL_QUIT);
+        SDL_FlushEvents(SDL_KEYDOWN, SDL_KEYUP);
+        SDL_FlushEvents(SDL_MOUSEBUTTONDOWN, SDL_MOUSEBUTTONUP);
+        SDL_FlushEvents(SDL_CONTROLLERBUTTONDOWN, SDL_CONTROLLERBUTTONUP);
+        return false;
+    }
+
     // In-game settings menu (sp_menu.cpp).
     void menu_key(sp::menu::Key key) {
         // The key that closes the menu (Enter or A on Resume) is still held when the game reads
@@ -588,6 +637,9 @@ namespace {
             apply_live_settings();
             break;
         case sp::menu::Result::Quit:
+            if (!quit_with_settings_saved()) {
+                break;
+            }
             ultramodern_hold_retrace.store(false);
             ultramodern::quit();
             break;
@@ -788,6 +840,19 @@ namespace {
                 pad_lost(0, std::max<uint32_t>(SDL_GetTicks(), 1));
             }
         }
+        // A settings save that found settings.cfg in use is tried again (sp_menu.cpp); while menu
+        // changes stay unsaved the window title says so.
+        sp::menu::retry_settings_save();
+        {
+            static bool title_unsaved = false;
+            const bool unsaved = sp::menu::settings_unsaved();
+            if (unsaved != title_unsaved && window != nullptr) {
+                title_unsaved = unsaved;
+                const std::string title = std::string(sp::program_title) + " v" + version_string +
+                    (unsaved ? " - settings not saved (open the menu to try again)" : "");
+                SDL_SetWindowTitle(window, title.c_str());
+            }
+        }
         // The game stands still while the settings menu is open (no retrace messages).
         {
             static bool held = false, gave_up = false;
@@ -859,9 +924,10 @@ namespace {
             arm_triggers_on_new_wait();
             switch (event.type) {
             case SDL_QUIT:
-                // Window closed with the settings menu open: close it first, which saves changes.
-                if (sp::menu::is_open()) {
-                    sp::menu::press(sp::menu::Key::Toggle);
+                // Window closed: unsaved menu changes are saved first (or dropped, when the player
+                // confirmed it), with the menu left as it is: closing it would start a save of its own.
+                if (!quit_with_settings_saved()) {
+                    break;
                 }
                 ultramodern_hold_retrace.store(false);
                 ultramodern::quit();
@@ -1760,11 +1826,160 @@ namespace {
         }
     }
 
+    // log_level = verbose pad lines: the game thread only copies a line into this queue; a thread
+    // of its own writes them, so a slow disk never stalls input. 64 lines at most are waiting;
+    // more are dropped and counted (the next written line says how many). Never freed: at exit
+    // the writer may still be inside a write (stop_pad_log).
+    struct PadLogQueue {
+        std::mutex mutex;
+        std::condition_variable wake;       // a line, or stop
+        std::condition_variable finished;   // the writer ended
+        std::array<std::array<char, 160>, 64> lines{};
+        size_t first = 0, count = 0;
+        uint32_t dropped = 0;
+        bool writer_started = false, stop = false, writer_done = false;
+        std::thread writer;
+        // The lines go to a file of their own (<data>\logs\southpark.pad.log, set in main),
+        // written with its own handle: a stalled pad write never holds stderr, which every
+        // thread's log lines (and so the game's shutdown) need.
+        std::filesystem::path file;
+    };
+    PadLogQueue& pad_log = *new PadLogQueue;
+
+    void pad_log_writer() {
+        HANDLE file = INVALID_HANDLE_VALUE;
+        {
+            std::error_code ec;
+            std::filesystem::create_directories(pad_log.file.parent_path(), ec);
+            file = CreateFileW(pad_log.file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                FILE_ATTRIBUTE_NORMAL, nullptr);
+        }
+        if (file == INVALID_HANDLE_VALUE) {
+            // Read-only, or held by another copy of the game: said once, and no more lines are taken.
+            fprintf(stderr, "[pad] could not open logs\\southpark.pad.log (error %lu): no pad lines this run\n", GetLastError());
+            std::lock_guard lock{ pad_log.mutex };
+            pad_log.stop = true;   // pad_log_push takes no more lines
+            pad_log.count = 0;
+            pad_log.writer_done = true;
+            pad_log.finished.notify_all();
+            return;
+        }
+        auto write = [file](const char* text) {
+            DWORD written = 0;
+            if (file != INVALID_HANDLE_VALUE) {
+                WriteFile(file, text, (DWORD)std::strlen(text), &written, nullptr);
+            }
+        };
+        std::unique_lock lock{ pad_log.mutex };
+        for (;;) {
+            pad_log.wake.wait(lock, [] { return pad_log.count != 0 || pad_log.stop; });
+            if (pad_log.count == 0) {
+                if (file != INVALID_HANDLE_VALUE) {
+                    CloseHandle(file);
+                }
+                pad_log.writer_done = true;   // stop, with every queued line written
+                pad_log.finished.notify_all();
+                return;
+            }
+            std::array<char, 160> line = pad_log.lines[pad_log.first];
+            pad_log.first = (pad_log.first + 1) % pad_log.lines.size();
+            pad_log.count--;
+            const uint32_t dropped = std::exchange(pad_log.dropped, 0);
+            lock.unlock();
+            if (dropped != 0) {
+                char note[80];
+                std::snprintf(note, sizeof note, "[pad] %u lines left out (the log could not keep up)\n", dropped);
+                write(note);
+            }
+            write(line.data());
+            lock.lock();
+        }
+    }
+
+    void pad_log_push(const char* text) {
+        bool started_now = false;
+        {
+            std::lock_guard lock{ pad_log.mutex };
+            if (pad_log.stop) {
+                return;
+            }
+            if (!pad_log.writer_started) {
+                if (pad_log.file.empty()) {
+                    return;   // no data folder yet
+                }
+                try {
+                    pad_log.writer = std::thread(pad_log_writer);
+                    pad_log.writer_started = true;
+                }
+                catch (const std::exception&) {
+                    return;   // no writer thread: no pad lines
+                }
+                started_now = true;
+            }
+            if (pad_log.count == pad_log.lines.size()) {
+                pad_log.dropped++;
+                return;
+            }
+            std::snprintf(pad_log.lines[(pad_log.first + pad_log.count) % pad_log.lines.size()].data(), 160, "%s", text);
+            pad_log.count++;
+        }
+        pad_log.wake.notify_one();
+        if (started_now) {
+            fprintf(stderr, "[pad] log_level verbose: pad lines go to logs\\southpark.pad.log\n");
+        }
+    }
+
+    // True if a stick push (-1..1, y up) moves the game: the runtime's mapping to the N64 stick
+    // (lib/N64ModernRuntime/ultramodern/src/input.cpp, convert_to_n64_range, not exported; copied
+    // here), and the game zeroes an axis below 5.
+    bool reaches_game(float x, float y) {
+        constexpr float pi = 3.14159265358979323846f;
+        const float magnitude = std::min(std::sqrt(x * x + y * y), 1.0f);
+        const float angle = std::atan2(y, x);
+        float angle_modulo = std::fmod(angle + 2.0f * pi, pi / 2.0f);
+        if (angle_modulo > pi / 4.0f) {
+            angle_modulo = pi / 2.0f - angle_modulo;
+        }
+        constexpr float r0 = 82.0f;
+        constexpr float alpha = 1.39414574f;
+        const float radius = r0 * std::sin(alpha) / std::sin(pi - angle_modulo - alpha);
+        const int stick_x = (int)(std::cos(angle) * magnitude * radius);
+        const int stick_y = (int)(std::sin(angle) * magnitude * radius);
+        return std::abs(stick_x) >= 5 || std::abs(stick_y) >= 5;
+    }
+
+    // After the game's loop ended: the writer writes what is queued and ends. False if it is
+    // still inside a write after 2 s (a stalled disk): the caller ends the process at once.
+    bool stop_pad_log() {
+        std::unique_lock lock{ pad_log.mutex };
+        if (!pad_log.writer_started) {
+            return true;
+        }
+        pad_log.stop = true;
+        pad_log.wake.notify_one();
+        const bool done = pad_log.finished.wait_for(lock, std::chrono::seconds(2), [] { return pad_log.writer_done; });
+        lock.unlock();
+        if (!done) {
+            pad_log.writer.detach();
+            return false;
+        }
+        pad_log.writer.join();
+        return true;
+    }
+
     bool get_input(int controller_num, uint16_t* buttons, float* x, float* y) {
         if (controller_num < 0 || controller_num > 3) {
             return false;
         }
         static const bool no_pads = std::getenv("SP_NOPAD") != nullptr;
+        // log_level = verbose: the pad line is made under pads_mutex and queued after it is let
+        // go (declared before the lock, so destroyed after it); pad_log_writer writes it.
+        struct PadLine {
+            char text[160];
+            ~PadLine() {
+                if (text[0] != 0) pad_log_push(text);
+            }
+        } pad_line{ { 0 } };
         std::lock_guard pad_lock{ pads_mutex };
         SDL_GameController* controller = no_pads ? nullptr : pads[controller_num];
         if (controller_num != 0 && controller == nullptr && controller_num >= forced_ports()) {
@@ -1836,11 +2051,12 @@ namespace {
             // log_level = verbose: player 1's gamepad, so a bug report shows what was pressed: a line
             // when a button changes, or a stick or trigger moves more than 5 % since the last line
             // (a resting stick that jitters writes nothing). Values in percent. Game thread only.
-            static uint32_t last_buttons = 0, seen_epoch = 0;
+            // At most 10 lines a second (a change in between shows in the next line) and 20000 a
+            // run (about 1.5 MB), so a long verbose session cannot fill the log.
+            static uint32_t last_buttons = 0, seen_epoch = 0, last_line_at = 0, lines = 0;
             static int last_axes[SDL_CONTROLLER_AXIS_MAX] = {};
             const uint32_t epoch = log_verbose_epoch.load(std::memory_order_relaxed);
             bool changed = epoch != seen_epoch;   // just switched on: write the current state once
-            seen_epoch = epoch;
             uint32_t now_buttons = 0;
             for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX && i < 32; i++) {
                 if (SDL_GameControllerGetButton(controller, (SDL_GameControllerButton)i)) now_buttons |= 1u << i;
@@ -1850,10 +2066,18 @@ namespace {
                 axes[i] = SDL_GameControllerGetAxis(controller, (SDL_GameControllerAxis)i);
                 changed = changed || std::abs(axes[i] - last_axes[i]) > 1638;
             }
-            if (changed || now_buttons != last_buttons) {
+            const uint32_t now = SDL_GetTicks();
+            if ((changed || now_buttons != last_buttons) && now - last_line_at >= 100 && lines <= 20000) {
                 auto pc = [](int v) { return v * 100 / 32767; };
-                fprintf(stderr, "[pad] %u ms: buttons %05X left %d,%d right %d,%d triggers %d,%d\n", SDL_GetTicks(),
-                    now_buttons, pc(axes[0]), pc(axes[1]), pc(axes[2]), pc(axes[3]), pc(axes[4]), pc(axes[5]));
+                if (lines++ == 20000) {
+                    std::snprintf(pad_line.text, sizeof pad_line.text, "[pad] 20000 lines this run: no more pad lines\n");
+                }
+                else {
+                    std::snprintf(pad_line.text, sizeof pad_line.text, "[pad] %u ms: buttons %05X left %d,%d right %d,%d triggers %d,%d\n",
+                        now, now_buttons, pc(axes[0]), pc(axes[1]), pc(axes[2]), pc(axes[3]), pc(axes[4]), pc(axes[5]));
+                }
+                last_line_at = now;
+                seen_epoch = epoch;
                 last_buttons = now_buttons;
                 std::memcpy(last_axes, axes, sizeof axes);
             }
@@ -1940,15 +2164,23 @@ namespace {
             // zone still holds a resting stick still.
             const float dead = deadzone_percent.load(std::memory_order_relaxed) / 100.0f;
             const float magnitude = std::sqrt(ax * ax + ay * ay);
+            float pad_x = 0.0f, pad_y = 0.0f;   // this stick's part of the N64 stick
             if (magnitude > dead && dead < game_stick_dead) {
-                fx += ax;
-                fy -= ay;
+                pad_x = ax;
+                pad_y = -ay;
             }
             else if (magnitude > dead) {
                 const float past = std::min((magnitude - dead) / (1.0f - dead), 1.0f);
                 const float scale = (game_stick_dead + past * (1.0f - game_stick_dead)) / magnitude;
-                fx += ax * scale;
-                fy -= ay * scale;
+                pad_x = ax * scale;
+                pad_y = -ay * scale;
+            }
+            fx += pad_x;
+            fy += pad_y;
+            // Aiming that reaches the game is use too (the unplug pause, pad_lost), also below the
+            // 30 % above: an N64 axis the game does not zero. Drift that stays below it never counts.
+            if (reaches_game(pad_x, pad_y)) {
+                pad_used_at[controller_num].store(std::max<uint32_t>(SDL_GetTicks(), 1), std::memory_order_relaxed);
             }
         }
 
@@ -2413,14 +2645,14 @@ namespace {
         std::error_code size_error;
         std::uintmax_t archive_size = std::filesystem::file_size(zip_path, size_error);
         if (size_error || archive_size > 0x8000000) {
-            error = "Could not read the zip file (missing, or over 128 MB): " + path_text(zip_path);
+            error = "Could not read the zip file (missing, or over 128 MB): " + path_text(zip_path.filename());
             return false;
         }
         std::ifstream in{ zip_path, std::ios::binary };
         std::vector<char> archive{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
         mz_zip_archive zip{};
         if (archive.empty() || !mz_zip_reader_init_mem(&zip, archive.data(), archive.size(), 0)) {
-            error = "Could not read the zip file: " + path_text(zip_path);
+            error = "Could not read the zip file: " + path_text(zip_path.filename());
             return false;
         }
         bool found = false;
@@ -2445,7 +2677,7 @@ namespace {
         }
         mz_zip_reader_end(&zip);
         if (!found) {
-            error = "The zip file holds no .z64, .n64 or .v64 ROM of this game: " + path_text(zip_path);
+            error = "The zip file holds no .z64, .n64 or .v64 ROM of this game: " + path_text(zip_path.filename());
         }
         return found;
     }
@@ -2663,13 +2895,14 @@ namespace {
             printf("progress %.2f %s\n", done, text);
             fflush(stdout);
         };
+        // The launcher shows these lines to the player, who may copy them into a bug report.
         auto wrong_input = [](const std::string& reason) {
-            printf("wrong-input game %s\n", reason.c_str());
+            printf("wrong-input game %s\n", sp::log_redact(reason).c_str());
             fflush(stdout);
             return exit_code_rom;
         };
         auto fail = [](const std::string& reason) {
-            printf("%s\n", reason.c_str());
+            printf("%s\n", sp::log_redact(reason).c_str());
             fflush(stdout);
             return EXIT_FAILURE;
         };
@@ -2893,14 +3126,29 @@ int main(int argc, char** argv) {
     // Settings, saves, logs and the runtime's copy of the ROM live in one data folder:
     // --data <dir>, else RECOMPLAUNCHER_DATA (set by RecompLauncher), else userdata beside the program.
     std::filesystem::path data_dir = exe_dir / "userdata";
+    const char* data_from = "userdata beside the program";
     if (!data_arg.empty()) {
         data_dir = data_arg;
+        data_from = "--data";
     }
 #ifdef _WIN32
     else if (const wchar_t* env = _wgetenv(L"RECOMPLAUNCHER_DATA"); env != nullptr && *env != 0) {
         data_dir = env;
+        data_from = "RecompLauncher";
     }
 #endif
+    // Absolute, so every message names it with the spelling registered below: a relative --data
+    // would print as given and not be hidden. From here on the log and the launcher's messages
+    // write this folder as %DATA%.
+    {
+        std::error_code ec;
+        std::filesystem::path full = std::filesystem::absolute(data_dir, ec);
+        if (!ec) {
+            data_dir = full;
+        }
+    }
+    sp::log_private_data(data_dir.wstring());
+    pad_log.file = data_dir / "logs" / "southpark.pad.log";   // log_level = verbose (pad_log_writer)
     {
         std::error_code ec;
         std::filesystem::create_directories(data_dir, ec);
@@ -2934,7 +3182,7 @@ int main(int argc, char** argv) {
         screenshot_dir = data_dir / "screenshots";
 #endif
         sp::set_crash_dump_folder(data_dir / "logs", !log_file.empty());
-        fprintf(stderr, "[sp] %s %s, data folder %s\n", sp::program_title, version_string.c_str(), sp::log_path(path_text(data_dir)).c_str());
+        fprintf(stderr, "[sp] %s %s, data folder %%DATA%% (%s)\n", sp::program_title, version_string.c_str(), data_from);
     }
     recomp::register_config_path(data_dir);
 
@@ -3085,7 +3333,7 @@ int main(int argc, char** argv) {
             }
             break;
         case recomp::RomValidationError::FailedToOpen:
-            exit_error("Could not open the ROM file: " + path_text(rom_path), exit_code_rom);
+            exit_error("Could not open the ROM file: " + path_text(rom_path.filename()), exit_code_rom);
         default:
             // A ROM found beside the program by name may be the other release.
             exit_error(rom_file_code(rom_path) == sp::other_rom_code ? other_release_message()
@@ -3116,6 +3364,16 @@ int main(int argc, char** argv) {
     sp::renderer::watch_main_loop();
     recomp::start(cfg);
 
+    // The game's loop has ended: the pad log writes what is queued, a settings save still running
+    // finishes. One stuck on a stalled disk ends the process here, without the exit-time clean-up
+    // that would wait on it.
+    if (!stop_pad_log()) {
+        // No log line: the disk the pad file is on (the data folder, as the log) is not answering.
+        _exit(EXIT_SUCCESS);
+    }
+    if (!sp::menu::stop_saver()) {
+        _exit(EXIT_SUCCESS);
+    }
 #ifdef _WIN32
     timeEndPeriod(1);
 #endif

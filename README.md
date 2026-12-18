@@ -62,7 +62,8 @@ test command.
 4. `build.bat SouthParkRecompiled` builds the game (clang in cl mode, MSVC Build Tools, Ninja).
    For the Brazilian program: put `South Park (Brazil).z64` in the project folder, run `./regen.sh br`, then
    `build.bat br SouthParkBrazilRecompiled`. `tools/release.sh` packs one zip per program.
-5. `tools/release.sh` packs the release zips into `dist/`; `tools/pkgtest.ps1` tests a zip.
+5. `tools/release.sh v<version>` (the tag, the same as `version_string`) packs the release zips into `dist/`;
+   `tools/pkgtest.ps1` tests a zip.
 
 ## Licence
 

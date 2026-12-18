@@ -3,11 +3,15 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cmath>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <Windows.h>
@@ -19,6 +23,11 @@
 namespace {
     std::mutex lock;                 // guards everything below and sp::settings() while the menu edits it
     std::atomic_bool open_flag{ false };
+    std::atomic_bool input_closed{ false };   // quitting (close_input)
+    std::atomic<uint32_t> menu_draws{ 0 };    // menus put into a display list (draw_count())
+    // The quit warning (open_quit_warning): kept on the footer while a drop is armed, also when
+    // the cursor moves; gone once a setting changes (the next quit warns again) or the quit ends.
+    std::string quit_note;
     bool fps_restart = false;        // FPS counter: start a new window (menu opened, counter off)
     std::atomic<uint32_t> drawn_at{ 0 };
     std::atomic<uint32_t> drawn_into{ 0 };
@@ -40,6 +49,74 @@ namespace {
     int mcursor = 0;
     std::string more_note;   // shown on the More page's footer until the cursor moves
     std::string main_note;   // shown on the settings rows' footer until the cursor moves
+    // A save the menu could not make yet (changed_keys kept): retried by retry_settings_save.
+    bool save_pending = false;
+    bool save_busy = false;          // the last try found the lock held: retried in the background
+    std::string save_note;          // the failure, for the footer when the menu next opens
+    uint32_t setting_changes = 0;   // every menu change (note_change), for the quit warning
+    uint32_t save_failing_since = 0, save_tried_at = 0;
+    std::string save_error_shown;   // the last failure put on screen: each one is shown once
+    std::string save_error_logged;  // the last failure written to the log
+    bool save_in_flight = false;    // a save handed to the saver thread, result not taken yet
+    bool save_in_flight_background = false;
+    std::vector<std::string> save_in_flight_keys;   // what the running save writes
+    sp::Settings save_in_flight_values;
+    bool save_again = false;        // the menu closed again while a save ran: one more after it
+
+    // Settings saves run on a thread of their own (saver_main): a stalled disk never stops the
+    // window thread. The window thread hands over the keys and a copy of the settings (post_save)
+    // and takes the result in take_save_result. Never freed: at exit the thread may still be
+    // inside a save (sp::menu::stop_saver).
+    struct Saver {
+        std::mutex mutex;
+        std::condition_variable wake;   // a job, or stop
+        std::condition_variable done;   // a result
+        std::thread thread;
+        bool started = false, stop = false, has_job = false, running = false, has_result = false;
+        std::vector<std::string> keys;
+        sp::Settings values;
+        bool wait_for_lock = false;
+        bool ok = false, busy = false;
+        std::string error;
+    };
+    Saver& saver = *new Saver;
+
+    void saver_main() {
+        std::unique_lock guard{ saver.mutex };
+        for (;;) {
+            saver.wake.wait(guard, [] { return saver.has_job || saver.stop; });
+            if (!saver.has_job) {
+                return;
+            }
+            std::vector<std::string> keys = std::move(saver.keys);
+            sp::Settings values = std::move(saver.values);
+            const bool wait_for_lock = saver.wait_for_lock;
+            saver.has_job = false;
+            saver.running = true;
+            guard.unlock();
+            std::string error;
+            bool busy = false;
+            bool ok = false;
+            // Test aid: SP_SAVE_STALL_MS=n holds each save n ms first, as a stalled disk would.
+            static const char* const stall = std::getenv("SP_SAVE_STALL_MS");
+            if (stall != nullptr) {
+                Sleep((DWORD)std::atoi(stall));
+            }
+            try {
+                ok = sp::save_settings(keys, error, wait_for_lock, &busy, &values);
+            }
+            catch (const std::exception& e) {
+                error = std::string("Settings not saved: ") + e.what();
+            }
+            guard.lock();
+            saver.running = false;
+            saver.has_result = true;
+            saver.ok = ok;
+            saver.busy = busy;
+            saver.error = std::move(error);
+            saver.done.notify_all();
+        }
+    }
 
     std::string lower_text(std::string text) {
         std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return (char)std::tolower(c); });
@@ -93,6 +170,8 @@ namespace {
     }
 
     void note_change(const char* key) {
+        setting_changes++;
+        quit_note.clear();
         if (std::find(changed_keys.begin(), changed_keys.end(), key) == changed_keys.end()) {
             changed_keys.push_back(key);
         }
@@ -597,19 +676,141 @@ namespace {
         return Result::Changed;
     }
 
+    // Hands changed_keys and a copy of the settings to the saver thread. wait_for_lock: wait up to
+    // 5 s for settings.cfg.lock (at quit); otherwise one try. Called with `lock` held.
+    void post_save(bool background, bool wait_for_lock) {
+        if (changed_keys.empty()) {
+            save_pending = false;
+            return;
+        }
+        if (save_in_flight) {
+            save_again = true;
+            return;
+        }
+        {
+            std::lock_guard saver_guard{ saver.mutex };
+            if (!saver.started) {
+                try {
+                    saver.thread = std::thread(saver_main);
+                    saver.started = true;
+                }
+                catch (const std::exception& e) {
+                    fprintf(stderr, "[sp] settings not saved: the save could not start (%s)\n", e.what());
+                    save_pending = true;
+                    save_note = "Settings not saved: see the log";
+                    return;
+                }
+            }
+            saver.keys = changed_keys;
+            saver.values = sp::settings();
+            saver.wait_for_lock = wait_for_lock;
+            saver.has_job = true;
+        }
+        saver.wake.notify_one();
+        save_in_flight = true;
+        save_in_flight_background = background;
+        save_in_flight_keys = changed_keys;
+        save_in_flight_values = sp::settings();
+        save_tried_at = GetTickCount();
+    }
+
+    // The saver thread's result, if there is one. A lock another copy of the game holds is tried
+    // again in the background (retry_settings_save) for 5 s; then, or at once for any other
+    // failure, the tries stop until the menu closes again, the window title says so
+    // (settings_unsaved) and the menu shows the note when it next opens. Only a failure of a save
+    // the player's own close started opens the menu again with the note (once per note); a
+    // background try never does. Called with `lock` held. False if no result was waiting.
+    bool take_save_result() {
+        bool ok = false, busy = false;
+        std::string error;
+        {
+            std::lock_guard saver_guard{ saver.mutex };
+            if (!saver.has_result) {
+                return false;
+            }
+            saver.has_result = false;
+            ok = saver.ok;
+            busy = saver.busy;
+            error = std::move(saver.error);
+        }
+        save_in_flight = false;
+        const bool background = save_in_flight_background;
+        if (changed_keys.empty()) {
+            return true;   // dropped meanwhile (quit)
+        }
+        if (ok) {
+            // Each key written is done if its value has not changed since: only the others are
+            // written again (a key written again with its old value could undo another copy of
+            // the game's newer save).
+            for (const std::string& key : save_in_flight_keys) {
+                if (sp::setting_text(sp::settings(), key) == sp::setting_text(save_in_flight_values, key)) {
+                    changed_keys.erase(std::remove(changed_keys.begin(), changed_keys.end(), key), changed_keys.end());
+                }
+            }
+            if (!changed_keys.empty()) {
+                save_again = true;   // changed while it was written
+            }
+        }
+        if (ok && changed_keys.empty()) {
+            changed_keys.clear();
+            save_again = false;
+            save_pending = false;
+            save_busy = false;
+            save_error_shown.clear();
+            save_error_logged.clear();
+            save_note.clear();
+            quit_note.clear();   // saved after all: no quit warning left to show
+            return true;
+        }
+        if (save_again) {
+            save_again = false;
+            post_save(background, false);
+            return true;
+        }
+        if (ok) {
+            return true;
+        }
+        // Keep the keys: a later try saves them. Each new failure text goes to the log once.
+        const uint32_t now = GetTickCount();
+        if (!save_pending || (busy && !save_busy)) {
+            save_failing_since = now;   // the 5 s grace counts from the first busy try
+        }
+        if (error != save_error_logged) {
+            save_error_logged = error;
+            fprintf(stderr, "[sp] %s\n", sp::log_redact(error).c_str());
+        }
+        save_pending = true;
+        save_busy = busy;
+        save_tried_at = now;
+        if (busy && now - save_failing_since < 5000) {
+            return true;
+        }
+        // Short: the footer holds about 38 characters. The save is tried again on the next close.
+        const std::string shown = busy ? "Not saved: settings.cfg in use" : "Settings not saved: see the log";
+        save_busy = false;   // no more background tries
+        save_note = shown;
+        if (background || shown == save_error_shown) {
+            return true;
+        }
+        save_error_shown = shown;
+        if (!open_flag.load()) {
+            cursor = 0;
+            capture = 0;
+            notice.clear();
+            fps_restart = true;
+            page = 0;
+            open_flag.store(true);
+        }
+        // An open menu keeps its page (a control may be waiting to be set): the note shows on
+        // the settings rows' footer.
+        main_note = shown;
+        return true;
+    }
+
     void close_menu() {
         capture = 0;
         open_flag.store(false);
-        if (!changed_keys.empty()) {
-            std::string error;
-            if (!sp::save_settings(changed_keys, error)) {
-                // Keep the keys: the next close of the menu tries again.
-                fprintf(stderr, "[sp] %s\n", sp::log_redact(error).c_str());
-            }
-            else {
-                changed_keys.clear();
-            }
-        }
+        post_save(false, false);
     }
 
     // The More page's keys. Back and the Back row return to the settings rows.
@@ -943,15 +1144,42 @@ uint32_t sp::menu::last_target() {
     return drawn_into.load(std::memory_order_relaxed);
 }
 
+void sp::menu::close_input() {
+    input_closed.store(true);
+}
+
+void sp::menu::open_quit_warning(const std::string& note) {
+    std::lock_guard guard{ lock };
+    if (!open_flag.load()) {
+        capture = 0;
+        notice.clear();
+        fps_restart = true;
+        open_flag.store(true);
+    }
+    if (capture == 0) {
+        page = 0;
+    }
+    cursor = RowQuit;   // quitting again from here confirms; Resume is a move away
+    quit_note = note;
+    main_note = note;
+}
+
+uint32_t sp::menu::draw_count() {
+    return menu_draws.load(std::memory_order_relaxed);
+}
+
 sp::menu::Result sp::menu::press(Key key) {
     std::lock_guard guard{ lock };
+    if (input_closed.load()) {
+        return Result::None;   // quitting: settings are saved, no edit may follow
+    }
     if (!open_flag.load()) {
         if (key == Key::Toggle) {
             cursor = 0;
             page = 0;
             capture = 0;
             notice.clear();
-            main_note.clear();
+            main_note = !quit_note.empty() ? quit_note : save_pending ? save_note : std::string();
             fps_restart = true;
             open_flag.store(true);
         }
@@ -983,11 +1211,11 @@ sp::menu::Result sp::menu::press(Key key) {
         return Result::None;
     case Key::Up:
         cursor = (cursor + RowCount - 1) % RowCount;
-        main_note.clear();
+        main_note = quit_note;   // the quit warning stays; any other note goes
         return Result::None;
     case Key::Down:
         cursor = (cursor + 1) % RowCount;
-        main_note.clear();
+        main_note = quit_note;
         return Result::None;
     case Key::Left:
         return step(cursor, -1) ? Result::Changed : Result::None;
@@ -1012,12 +1240,115 @@ sp::menu::Result sp::menu::press(Key key) {
             return Result::None;
         }
         if (cursor == RowQuit) {
-            close_menu();
+            // No save here: main.cpp's quit saves (or drops, when the player confirmed it).
+            capture = 0;
+            open_flag.store(false);
             return Result::Quit;
         }
         return step(cursor, 1) ? Result::Changed : Result::None;
     }
     return Result::None;
+}
+
+void sp::menu::retry_settings_save() {
+    std::lock_guard guard{ lock };
+    take_save_result();
+    if (save_pending && save_busy && !save_in_flight && !open_flag.load() && GetTickCount() - save_tried_at >= 250) {
+        post_save(true, false);
+    }
+}
+
+uint32_t sp::menu::setting_change_count() {
+    std::lock_guard guard{ lock };
+    return setting_changes;
+}
+
+bool sp::menu::settings_unsaved() {
+    std::lock_guard guard{ lock };
+    return save_pending && !save_busy;
+}
+
+bool sp::menu::flush_settings() {
+    // At most 7 s: the lock wait (5 s) and the write. The wait is without the menu's lock, which
+    // draw() (graphics thread) takes for every frame; the saver thread does the I/O.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(7);
+    std::unique_lock guard{ lock };
+    bool waited_for_lock = false;
+    for (;;) {
+        take_save_result();
+        if (changed_keys.empty()) {
+            return true;
+        }
+        if (!save_in_flight) {
+            if (waited_for_lock) {
+                break;   // the save that waited for the lock failed
+            }
+            save_again = false;
+            post_save(true, true);
+            waited_for_lock = true;
+            if (!save_in_flight) {
+                return false;   // the saver thread could not start (post_save logged it)
+            }
+        }
+        guard.unlock();
+        bool got = false;
+        {
+            std::unique_lock saver_guard{ saver.mutex };
+            got = saver.done.wait_until(saver_guard, deadline, [] { return saver.has_result; });
+        }
+        guard.lock();
+        if (!got) {
+            fprintf(stderr, "[sp] settings not saved: the disk did not answer in 7 s\n");
+            save_pending = true;
+            save_busy = false;   // the window title says so (settings_unsaved)
+            save_note = "Not saved: the disk does not answer";
+            return false;
+        }
+    }
+    save_pending = true;
+    save_busy = false;   // a later close of the menu starts a fresh 5 s of tries
+    if (save_note.empty()) {
+        save_note = "Settings not saved: see the log";
+    }
+    return false;
+}
+
+void sp::menu::drop_settings() {
+    std::lock_guard guard{ lock };
+    if (!changed_keys.empty()) {
+        fprintf(stderr, "[sp] settings not saved; the player quit again, so the changes are dropped\n");
+    }
+    changed_keys.clear();
+    save_pending = false;
+    save_busy = false;
+    save_again = false;
+}
+
+bool sp::menu::stop_saver() {
+    std::unique_lock saver_guard{ saver.mutex };
+    if (!saver.started) {
+        return true;
+    }
+    saver.stop = true;
+    saver.wake.notify_one();
+    // A save still running (a stalled disk) may take its time: 7 s at most, then the caller ends
+    // the process without the exit-time clean-up.
+    const bool idle = saver.done.wait_for(saver_guard, std::chrono::seconds(7), [] { return !saver.running && !saver.has_job; });
+    saver_guard.unlock();
+    if (!idle) {
+        fprintf(stderr, "[sp] a settings save is still running at exit\n");
+        saver.thread.detach();
+        return false;
+    }
+    saver.thread.join();
+    return true;
+}
+
+void sp::menu::note_if_open(const std::string& note) {
+    std::lock_guard guard{ lock };
+    if (open_flag.load()) {
+        main_note = note;   // the page stays (a control may be waiting to be set)
+    }
 }
 
 void sp::menu::open_with_note(const std::string& note) {
@@ -1027,9 +1358,12 @@ void sp::menu::open_with_note(const std::string& note) {
         capture = 0;
         notice.clear();
         fps_restart = true;
+        page = 0;
         open_flag.store(true);
     }
-    page = 0;
+    else if (capture == 0) {
+        page = 0;   // to the note; a control waiting to be set keeps its page
+    }
     main_note = note;
 }
 
@@ -1068,7 +1402,7 @@ void sp::menu::capture_cancel() {
 
 sp::menu::Result sp::menu::capture_pad(const char* sdl_name) {
     std::lock_guard guard{ lock };
-    if (capture != 1 || page != 1 || view != 0) {
+    if (capture != 1 || page != 1 || view != 0 || input_closed.load()) {
         return Result::None;
     }
     capture = 0;
@@ -1104,7 +1438,7 @@ sp::menu::Result sp::menu::capture_pad(const char* sdl_name) {
 
 sp::menu::Result sp::menu::capture_key(const char* sdl_name) {
     std::lock_guard guard{ lock };
-    if (capture != 2 || page != 1 || view != 1) {
+    if (capture != 2 || page != 1 || view != 1 || input_closed.load()) {
         return Result::None;
     }
     capture = 0;
@@ -1739,6 +2073,7 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     // A redraw of an already patched list: the command found tells which form was used.
     bool sync_form = found.patched ? !found.patched_branch : found.sync != nullptr;
     drawn_at.store(GetTickCount(), std::memory_order_relaxed);
+    menu_draws.fetch_add(1, std::memory_order_relaxed);
     drawn_into.store(found.cimg, std::memory_order_relaxed);
     Writer w{ reinterpret_cast<uint32_t*>(rdram + list_phys), (found.fb_width >= 160 ? (float)found.fb_width : 480.0f) / 480.0f };
 

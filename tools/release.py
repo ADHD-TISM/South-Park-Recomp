@@ -24,12 +24,31 @@ def add(zf, source, name):
         zf.writestr(info, f.read(), compresslevel=9)
 
 
+def write_zip(out, members):
+    # Written whole under a temporary name, then renamed: a stopped or failed run never leaves a
+    # partial zip under the release name.
+    temp = out + '.tmp'
+    try:
+        with zipfile.ZipFile(temp, 'w') as zf:
+            for source, inner in members:
+                add(zf, source, inner)
+        os.replace(temp, out)
+    except BaseException:
+        if os.path.exists(temp):
+            os.remove(temp)
+        raise
+
+
 def main():
     text = open('src/main.cpp', encoding='utf-8').read()
     match = re.search(r'version_string = "([0-9.]+)"', text)
     if not match:
         fail('version_string not found in src/main.cpp')
     version = 'v' + match.group(1)
+    # The tag the release is for, given by hand: a forgotten version bump stops here.
+    if len(sys.argv) != 2 or sys.argv[1] != version:
+        fail('give the release tag, the same as version_string: tools/release.sh %s (got %s)'
+             % (version, ' '.join(sys.argv[1:]) or 'nothing'))
 
     exe = 'build/%s.exe' % NAME
     exe_br = 'build-br/%s.exe' % NAME_BR
@@ -137,39 +156,41 @@ def main():
         for readme in ('release/README.txt', 'release/README.br.txt'):
             if dxil_licence not in open(readme, encoding='utf-8').read().replace('\\', '/'):
                 fail(readme + ' does not name ' + dxil_licence)
-    # One zip per release of the game, each with only its own program: they are separate downloads
-    # (South Park: Recompiled, and South Park: Recompiled (Brazil) in its own GitHub repository).
-    os.makedirs('dist', exist_ok=True)
-    outs = []
-    for name, program, manifest, readme in ((NAME, exe, 'recomplauncher.json', 'release/README.txt'),
-                                            (NAME_BR, exe_br, 'recomplauncher.br.json', 'release/README.br.txt')):
-        json.load(open(manifest, encoding='utf-8'))    # must parse
-        out = 'dist/%s-%s-Windows-x64.zip' % (name, version)
-        with zipfile.ZipFile(out, 'w') as zf:
-            for source, inner in [(program, name + '.exe'), (manifest, 'recomplauncher.json'), (readme, 'README.txt')] + shared:
-                add(zf, source, inner)
-        outs.append(out)
-
     # Own source only: no ROM, no generated game code, no libraries (their commits are in NOTES.md).
     source_files = ['CMakeLists.txt', 'build.bat', 'regen.sh', 'run.sh', 'NOTES.md', 'README.md', '.gitignore',
                     'names.txt', 'southpark.us.toml.in', 'aspMain.us.toml', 'names.br.txt', 'southpark.br.toml.in',
                     'aspMain.br.toml', 'recomplauncher.json', 'recomplauncher.br.json',
                     'release/README.txt', 'release/README.br.txt']
-    for folder in ('src', 'tools', 'patches', 'art', 'licenses'):
-        for base, dirs, names in os.walk(folder):
-            dirs[:] = sorted(d for d in dirs if d not in ('bin', '__pycache__'))
-            for n in sorted(names):
-                source_files.append(os.path.join(base, n).replace('\\', '/'))
+    # Only files git tracks: a ROM, capture or archive left in one of these folders is never packed.
+    tracked = subprocess.run(['git', 'ls-files', '-z', '--', 'src', 'tools', 'patches', 'art', 'licenses'],
+                             capture_output=True, check=True).stdout.decode('utf-8').split('\0')
+    source_files += sorted(f for f in tracked if f)
+    tracked_all = set(subprocess.run(['git', 'ls-files', '-z'], capture_output=True, check=True).stdout.decode('utf-8').split('\0'))
+    # Every input is checked before any zip is written.
+    for source in source_files:
+        if source not in tracked_all:
+            fail(source + ' is not tracked by git')
+        if source.lower().endswith(('.z64', '.n64', '.v64', '.mpk', '.exe', '.pdb', '.dmp',
+                                    '.zip', '.7z', '.rar', '.gz', '.tar', '.xz', '.bz2')):
+            fail('refusing to pack ' + source)
+        text = open(source, 'rb').read()
+        if home in text or home.replace(b'/', b'\\') in text:
+            fail(source + ' holds the path of this PC user folder')
+    manifests = (('recomplauncher.json', 'release/README.txt'), ('recomplauncher.br.json', 'release/README.br.txt'))
+    for manifest, readme in manifests:
+        json.load(open(manifest, encoding='utf-8'))    # must parse
+
+    # One zip per release of the game, each with only its own program: they are separate downloads
+    # (South Park: Recompiled, and South Park: Recompiled (Brazil) in its own GitHub repository).
+    os.makedirs('dist', exist_ok=True)
+    outs = []
+    for (name, program), (manifest, readme) in zip(((NAME, exe), (NAME_BR, exe_br)), manifests):
+        out = 'dist/%s-%s-Windows-x64.zip' % (name, version)
+        write_zip(out, [(program, name + '.exe'), (manifest, 'recomplauncher.json'), (readme, 'README.txt')] + shared)
+        outs.append(out)
     src_out = 'dist/%s-%s-source.zip' % (NAME, version)
-    with zipfile.ZipFile(src_out, 'w') as zf:
-        for source in source_files:
-            if source.lower().endswith(('.z64', '.n64', '.v64', '.mpk', '.exe', '.pdb')):
-                fail('refusing to pack ' + source)
-            text = open(source, 'rb').read()
-            if home in text or home.replace(b'/', b'\\') in text:
-                fail(source + ' holds the path of this PC user folder')
-            add(zf, source, '%s-%s-source/%s' % (NAME, version, source))
-        add(zf, 'lib/N64ModernRuntime/COPYING', '%s-%s-source/LICENSE' % (NAME, version))
+    write_zip(src_out, [(source, '%s-%s-source/%s' % (NAME, version, source)) for source in source_files] +
+              [('lib/N64ModernRuntime/COPYING', '%s-%s-source/LICENSE' % (NAME, version))])
 
     for path in outs + [src_out]:
         digest = hashlib.sha256(open(path, 'rb').read()).hexdigest()
