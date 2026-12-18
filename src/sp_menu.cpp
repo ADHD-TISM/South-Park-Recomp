@@ -28,6 +28,9 @@ namespace {
     // The quit warning (open_quit_warning): kept on the footer while a drop is armed, also when
     // the cursor moves; gone once a setting changes (the next quit warns again) or the quit ends.
     std::string quit_note;
+    std::atomic_bool scale_ready_flag{ true };   // see set_scale_ready
+    uint32_t opens = 0;                         // see open_count, under lock
+    uint32_t drawn_for = 0;                     // opens at the last draw, under lock
     bool fps_restart = false;        // FPS counter: start a new window (menu opened, counter off)
     std::atomic<uint32_t> drawn_at{ 0 };
     std::atomic<uint32_t> drawn_into{ 0 };
@@ -799,6 +802,8 @@ namespace {
             notice.clear();
             fps_restart = true;
             page = 0;
+            scale_ready_flag.store(sp::settings().resolution != "1x");   // only 1x changes scale for the menu
+            opens++;
             open_flag.store(true);
         }
         // An open menu keeps its page (a control may be waiting to be set): the note shows on
@@ -1136,6 +1141,24 @@ bool sp::menu::is_open() {
     return open_flag.load(std::memory_order_relaxed);
 }
 
+void sp::menu::set_scale_ready() {
+    scale_ready_flag.store(true);
+}
+
+bool sp::menu::scale_ready() {
+    return scale_ready_flag.load();
+}
+
+uint32_t sp::menu::open_count() {
+    std::lock_guard guard{ lock };
+    return opens;
+}
+
+bool sp::menu::drawn_this_opening() {
+    std::lock_guard guard{ lock };
+    return drawn_for == opens;
+}
+
 uint32_t sp::menu::last_draw_ms() {
     return drawn_at.load(std::memory_order_relaxed);
 }
@@ -1154,6 +1177,8 @@ void sp::menu::open_quit_warning(const std::string& note) {
         capture = 0;
         notice.clear();
         fps_restart = true;
+        scale_ready_flag.store(sp::settings().resolution != "1x");   // only 1x changes scale for the menu
+        opens++;
         open_flag.store(true);
     }
     if (capture == 0) {
@@ -1181,6 +1206,8 @@ sp::menu::Result sp::menu::press(Key key) {
             notice.clear();
             main_note = !quit_note.empty() ? quit_note : save_pending ? save_note : std::string();
             fps_restart = true;
+            scale_ready_flag.store(sp::settings().resolution != "1x");   // only 1x changes scale for the menu
+            opens++;
             open_flag.store(true);
         }
         return Result::None;
@@ -1359,6 +1386,8 @@ void sp::menu::open_with_note(const std::string& note) {
         notice.clear();
         fps_restart = true;
         page = 0;
+        scale_ready_flag.store(sp::settings().resolution != "1x");   // only 1x changes scale for the menu
+        opens++;
         open_flag.store(true);
     }
     else if (capture == 0) {
@@ -2058,6 +2087,9 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
         return;
     }
     fps_restart = true;
+    if (!scale_ready_flag.load()) {
+        return;
+    }
     Found found;
     int budget = 60000;
     walk(rdram, dl_address, 0, found, budget);
@@ -2074,6 +2106,7 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     bool sync_form = found.patched ? !found.patched_branch : found.sync != nullptr;
     drawn_at.store(GetTickCount(), std::memory_order_relaxed);
     menu_draws.fetch_add(1, std::memory_order_relaxed);
+    drawn_for = opens;
     drawn_into.store(found.cimg, std::memory_order_relaxed);
     Writer w{ reinterpret_cast<uint32_t*>(rdram + list_phys), (found.fb_width >= 160 ? (float)found.fb_width : 480.0f) / 480.0f };
 

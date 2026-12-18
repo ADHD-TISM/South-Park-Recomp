@@ -70,6 +70,15 @@ namespace sp {
         void set_fullscreen(bool fullscreen);
         // GetTickCount() time of the last frame the menu was put into a display list; 0 = never.
         uint32_t last_draw_ms();
+        // Opening at 1x clears this; the menu is not drawn until it is set again (main.cpp sets
+        // it once the render scale for the menu is in use). Set on the window thread; read on
+        // the graphics thread too (sp_render.cpp, the held-frame replay).
+        void set_scale_ready();
+        bool scale_ready();
+        // How many times the menu has been opened. Window thread.
+        uint32_t open_count();
+        // True once the menu has been put into a display list since it was last opened.
+        bool drawn_this_opening();
         // The colour image (frame buffer address) the last drawn menu went into; 0 = none.
         uint32_t last_target();
 

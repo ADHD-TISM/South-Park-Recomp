@@ -238,6 +238,23 @@ static std::string fit_render_memory(RT64::Application* app) {
     return text;
 }
 
+namespace {
+    std::mutex config_mutex;          // pairs each config with its number
+    uint64_t config_number = 0;       // under config_mutex
+}
+std::atomic<uint64_t> sp::renderer::config_applied{ 0 };
+
+uint64_t sp::renderer::push_graphics_config(const ultramodern::renderer::GraphicsConfig& config) {
+    std::lock_guard lock{ config_mutex };
+    ultramodern::renderer::set_graphics_config(config);
+    return ++config_number;
+}
+
+uint64_t sp::renderer::config_requested() {
+    std::lock_guard lock{ config_mutex };
+    return config_number;
+}
+
 void set_application_user_config(RT64::Application* application, const ultramodern::renderer::GraphicsConfig& config) {
     switch (config.res_option) {
         default:
@@ -420,7 +437,13 @@ sp::renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Wi
     app = std::make_unique<RT64::Application>(appCore, appConfig);
 
     // Set initial user config settings based on the current settings.
-    const auto cur_config = ultramodern::renderer::get_graphics_config();
+    ultramodern::renderer::GraphicsConfig cur_config;
+    {
+        std::lock_guard lock{ config_mutex };
+        cur_config = ultramodern::renderer::get_graphics_config();
+        sp::renderer::config_applied.store(config_number);
+    }
+    last_applied = cur_config;
     set_application_user_config(app.get(), cur_config);
     app->userConfig.developerMode = debug;
     // Force gbi depth branches to prevent LODs from kicking in.
@@ -972,7 +995,10 @@ void sp::renderer::RT64Context::update_screen() {
     }
     static const int gate = std::getenv("SP_MENU_GATE") ? std::atoi(std::getenv("SP_MENU_GATE")) : 4;
     bool replay = false;
-    if (have_last_task && updates_since_list >= gate && ultramodern_hold_retrace.load(std::memory_order_relaxed) && sp::menu::is_open()) {
+    // Not while a config change asked for is still queued behind this update (a scale picked in
+    // the menu): the next update, after it, redraws the menu at the new scale.
+    if (have_last_task && updates_since_list >= gate && ultramodern_hold_retrace.load(std::memory_order_relaxed) && sp::menu::is_open() && sp::menu::scale_ready() &&
+        sp::renderer::config_applied.load() >= sp::renderer::config_requested()) {
         // Only while the game's main loop waits for a message (see main_loop_queue); it then
         // stays in its receive until `replaying` is cleared below, after the present.
         {
@@ -998,6 +1024,11 @@ void sp::renderer::RT64Context::update_screen() {
     } replay_end{ replay };
     if (replay) {
         sp::menu::draw(app->core.RDRAM, (uint32_t)last_task.t.data_ptr);
+    }
+    // Not drawn for this opening (it waits for its scale): the list may still hold the menu of
+    // an earlier opening, so it is not replayed. This thread applies configs, so the scale cannot
+    // change before the replay below.
+    if (replay && sp::menu::drawn_this_opening()) {
         app->state->rsp->reset();
         app->interpreter->loadUCodeGBI(last_task.t.ucode & 0x3FFFFFF, last_task.t.ucode_data & 0x3FFFFFF, true);
         app->processDisplayLists(app->core.RDRAM, last_task.t.data_ptr & 0x3FFFFFF, 0, true);
@@ -1024,7 +1055,24 @@ void sp::renderer::RT64Context::shutdown() {
     }
 }
 
-bool sp::renderer::RT64Context::update_config(const ultramodern::renderer::GraphicsConfig& old_config, const ultramodern::renderer::GraphicsConfig& new_config) {
+bool sp::renderer::RT64Context::update_config(const ultramodern::renderer::GraphicsConfig&, const ultramodern::renderer::GraphicsConfig&) {
+    // The newest config with its number, read together: the caller's copy can be older than a
+    // request already counted, and config_applied must name a config really in use.
+    ultramodern::renderer::GraphicsConfig newest;
+    uint64_t number;
+    {
+        std::lock_guard lock{ config_mutex };
+        newest = ultramodern::renderer::get_graphics_config();
+        number = config_number;
+    }
+    const bool changed = apply_config(last_applied, newest);
+    last_applied = newest;
+    // After updateUserConfig: every task this thread takes from now on is drawn with it.
+    config_applied.store(number);
+    return changed;
+}
+
+bool sp::renderer::RT64Context::apply_config(const ultramodern::renderer::GraphicsConfig& old_config, const ultramodern::renderer::GraphicsConfig& new_config) {
     if (old_config == new_config) {
         return false;
     }
@@ -1061,6 +1109,12 @@ bool sp::renderer::RT64Context::update_config(const ultramodern::renderer::Graph
         sp::menu::note_if_open("Too little video memory: drawn lower");   // the footer holds about 38 characters
     }
 
+    // A new render scale: RT64 reads it when its render thread starts a frame, so a frame queued
+    // before (the last menu frame, say) would be drawn at the new one. Let those finish first
+    // (the same wait updateMultisampling makes, from this thread).
+    if (new_config.res_option != old_config.res_option || new_config.ds_option != old_config.ds_option) {
+        app->workloadQueue->waitForWorkloadId(app->state->workloadId);
+    }
     app->updateUserConfig(true);
 
     if (app->userConfig.antialiasing != msaa_before) {

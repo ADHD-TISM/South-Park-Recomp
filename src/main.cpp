@@ -476,6 +476,10 @@ namespace {
 
     ultramodern::renderer::GraphicsConfig make_graphics_config(bool fullscreen);
     bool fullscreen_now = false;
+    // True while the settings menu wants its own render scale (update_gfx). The menu is drawn
+    // into the game's picture, so at 1x its text is blocky: with this set, 1x is drawn at 4x
+    // (make_graphics_config). Cleared on close, while the game may still be held. Window thread.
+    bool menu_scale_wanted = false;
 
     void build_bindings();
     void apply_mouse_settings();
@@ -491,7 +495,7 @@ namespace {
         }
         apply_mouse_settings();
         fullscreen_now = sp::settings().fullscreen;
-        ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
+        sp::renderer::push_graphics_config(make_graphics_config(fullscreen_now));
     }
 
     // Reads `count` bytes of a file from `offset` into `out` (fewer at the end of the file);
@@ -701,8 +705,9 @@ namespace {
         if (sp::menu::is_open()) {
             fprintf(stderr, "[shot] F12 with the settings menu on screen: no screenshot\n");
         }
-        else if (shot_owed || (drawn != 0 && GetTickCount() - drawn < 1000)) {
-            // A wide window: the frame wait below decides, not the clock.
+        else if (shot_owed || (drawn != 0 && GetTickCount() - drawn < 1000) || ultramodern_hold_retrace.load()) {
+            // A wide window: the frame wait below decides, not the clock. Still held: the closed
+            // menu's release waits for its render scale (update_gfx), the old picture is on screen.
             fprintf(stderr, "[shot] F12 just after the settings menu: taken once the game draws again\n");
             shot_owed = true;
             shot_after_tasks = sp::gfx_tasks.load(std::memory_order_relaxed) + 2;
@@ -858,25 +863,63 @@ namespace {
             static bool held = false, gave_up = false;
             static uint32_t opened_at = 0;
             bool open = sp::menu::is_open();
-            if (!open) {
+            // A menu closed and opened again between two of these checks is a new opening too.
+            static uint32_t seen_opens = 0;
+            const bool reopened = sp::menu::open_count() != seen_opens;
+            seen_opens = sp::menu::open_count();
+            if (!open || reopened) {
                 gave_up = false;
             }
-            else if (!held && !gave_up) {
+            if (open && ((!held && !gave_up) || reopened)) {
                 opened_at = GetTickCount();   // the same clock as sp::menu::last_draw_ms()
             }
             // If the menu could not be put into the game's display list for 700 ms, it is not
             // on screen: let the game run, so the player is not left with a frozen picture.
-            if (open && held && GetTickCount() - opened_at > 700 && sp::menu::last_draw_ms() < opened_at) {
+            if (open && held && !gave_up && GetTickCount() - opened_at > 700 && !sp::menu::drawn_this_opening()) {
                 gave_up = true;
                 fprintf(stderr, "[sp] settings menu could not be drawn; the game is not held\n");
             }
             bool want = open && !gave_up;
-            if (want != held) {
-                held = want;
-                if (!want) {
-                    sp::stall_reset.store(true);
+            static uint32_t asked_at = 0;
+            static bool pending = false;
+            if (want && !held) {
+                // Hold first, before the 4x request: the game makes no frame while it is on its way.
+                held = true;
+                ultramodern_hold_retrace.store(true);
+            }
+            if (want != menu_scale_wanted || (want && reopened)) {
+                // Then ask for the scale: 4x for the menu at 1x, and 1x again on release.
+                menu_scale_wanted = want;
+                if (sp::settings().resolution == "1x") {
+                    sp::renderer::push_graphics_config(make_graphics_config(fullscreen_now));
                 }
-                ultramodern_hold_retrace.store(want);
+                if (!pending) {
+                    asked_at = GetTickCount();   // the deadline runs from the first unanswered request
+                }
+                pending = true;
+            }
+            if (pending) {
+                // Release, and let the menu draw, once the graphics thread has put every config
+                // asked for so far in use: neither the menu nor the first resumed frame is drawn at
+                // the other scale, also after the 700 ms give-up. Release after 1 s at most (a renderer
+                // that does not answer delays the game, never stops it); the menu itself is drawn
+                // only once its scale is in use (or after give-up, at whatever scale).
+                const bool applied = sp::renderer::config_applied.load() >= sp::renderer::config_requested();
+                const bool late = GetTickCount() - asked_at > 1000;
+                if (!want && held && (applied || late)) {
+                    if (!applied) {
+                        fprintf(stderr, "[sp] render scale not confirmed in 1 s; game released anyway\n");
+                    }
+                    held = false;
+                    sp::stall_reset.store(true);
+                    ultramodern_hold_retrace.store(false);
+                }
+                if (applied || gave_up) {
+                    sp::menu::set_scale_ready();
+                }
+                if (applied || !held) {
+                    pending = false;   // in use, or the game released (after 1 s)
+                }
             }
         }
         // Some screens are a 4:3 picture laid over a 3D scene that the picture is meant to hide:
@@ -906,7 +949,7 @@ namespace {
             }
             if (wide != wide_now.load(std::memory_order_relaxed)) {
                 wide_now.store(wide, std::memory_order_relaxed);
-                ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
+                sp::renderer::push_graphics_config(make_graphics_config(fullscreen_now));
             }
         }
         // Window shape for the widescreen culling hook (sp_widen_cull). 0 = 4:3 picture.
@@ -963,7 +1006,7 @@ namespace {
                     }
                     fullscreen_now = !fullscreen_now;
                     sp::menu::set_fullscreen(fullscreen_now);
-                    ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
+                    sp::renderer::push_graphics_config(make_graphics_config(fullscreen_now));
                 }
                 else if (event.key.repeat == 0 && event.key.keysym.scancode == SDL_SCANCODE_F12) {
                     screenshot_key();
@@ -2585,7 +2628,8 @@ namespace {
         // A fixed scale goes through Resolution::Original with its multiplier in ds_option.
         // This port never downsamples; set_application_user_config reads ds_option that way.
         config.res_option = set.resolution == "auto" ? Resolution::Auto : Resolution::Original;
-        config.ds_option = set.resolution == "8x" ? 8 : set.resolution == "4x" ? 4 : set.resolution == "2x" ? 2 : 1;
+        // 1x with the menu held: 4x, enough for clean menu text (window size could be 9x at 4K).
+        config.ds_option = set.resolution == "8x" ? 8 : set.resolution == "4x" ? 4 : set.resolution == "2x" ? 2 : set.resolution == "1x" && menu_scale_wanted ? 4 : 1;
         config.wm_option = fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
         const bool wide = wide_now.load(std::memory_order_relaxed);
         config.hr_option = wide ? HUDRatioMode::Full : HUDRatioMode::Original;
@@ -3344,7 +3388,7 @@ int main(int argc, char** argv) {
     fullscreen_now = sp::settings().fullscreen;
     // The game has not run yet (mode 0), so the first config already follows the setting.
     wide_now.store(sp::settings().aspect == "expand", std::memory_order_relaxed);
-    ultramodern::renderer::set_graphics_config(make_graphics_config(fullscreen_now));
+    sp::renderer::push_graphics_config(make_graphics_config(fullscreen_now));
 
     recomp::Configuration cfg{};
     cfg.argc = 0;
