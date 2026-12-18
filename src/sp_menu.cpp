@@ -1508,6 +1508,34 @@ sp::menu::Result sp::menu::capture_key(const char* sdl_name) {
     return Result::Changed;
 }
 
+sp::menu::Result sp::menu::capture_mouse(int button) {
+    std::lock_guard guard{ lock };
+    if (capture != 2 || page != 1 || view != 1 || input_closed.load()) {
+        return Result::None;
+    }
+    capture = 0;
+    const int item = controls_item();
+    if (item < 0 || item >= 18) {
+        return Result::None;
+    }
+    if (button < 0 || button > 2) {
+        notice = "Only the left, middle and right mouse buttons can be used";
+        return Result::None;
+    }
+    if (item >= 14) {
+        notice = "A mouse button cannot move the stick; nothing changed";
+        return Result::None;
+    }
+    std::string& value = sp::settings().bindings[mouse_keys[button]];
+    if (value != sp::action_names[item]) {
+        value = sp::action_names[item];
+        note_change(mouse_keys[button]);
+    }
+    notice = std::string(mouse_labels[MouseLeft + button]) + ": " + action_label(item) +
+        (sp::settings().mouse ? "" : "   (Mouse aim is Off)");
+    return Result::Changed;
+}
+
 namespace {
     // End the port's list and hook it into the game's list: in place of the FullSync (draw,
     // sync, return to the list) or of the top-level EndDL (branch).
@@ -2001,10 +2029,10 @@ namespace {
                 text(value, 1, 1, x + width - 4 - half, y);
             }
             if (capture == 2 && item >= 0 && item < 18) {
-                help = "Press the key for " + action_label(item) + "   (Esc: cancel)";
+                help = (item < 14 ? "Press the key or mouse button for " : "Press the key for ") + action_label(item) + "   (Esc: cancel)";
             }
             else if (item >= 0 && item < 18) {
-                help = "Enter / Cross: press a new key for it";
+                help = item < 14 ? "Enter / Cross: press a new key or mouse button for it" : "Enter / Cross: press a new key for it";
             }
             else if (item >= 18 && item < kb_rows) {
                 help = "Left / Right: change";

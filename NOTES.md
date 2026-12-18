@@ -355,7 +355,7 @@ Iguana / Acclaim, Turok 2 engine.
     cycles a control's action (Nothing, A .. D-pad right); OK then another button swaps the two
     (`capture_pad`); sticks cycle aim / move / nothing and the other stick takes the old role.
     Keyboard view: 18 key rows (OK then a key: that key alone, removed from other actions;
-    `capture_key`) and 6 mouse rows. While it waits, main.cpp passes the next key / pad button /
+    `capture_key`; a mouse button clicked instead takes the action too: `capture_mouse`) and 6 mouse rows. While it waits, main.cpp passes the next key / pad button /
     trigger to the menu; Escape, Back or Guide cancels. Strips: 64 now (0xC10000..0xC50000; the picture follows them); the
     Writer stops before the strips (list area 0xC00000..0xC10000); long lines are split into
     strips side by side (`text_width`, GDI).
@@ -759,6 +759,12 @@ Iguana / Acclaim, Turok 2 engine.
   still moves while held; quit with the menu open (window close and Quit game): exit 0 in
   about 0.4 s; real-key swallow test (held Enter on Resume, fresh Enter, Alt+Enter) passes;
   `tools/chain.sh 4 8000 280 600`: 4 level ends, 0 problem lines.
+- Input fixes from the v0.3.1 hand test (2026-12-18). One Xbox pad switched on 15 s after start was
+  player 1 and player 2, so the menu moved two rows per press: SDL 2.26 reports it from RAWINPUT and from
+  Windows.Gaming.Input (SDL issues 4914, 7948; the off switch SDL_HINT_JOYSTICK_WGI needs 2.28.2).
+  `open_pad` drops the Windows.Gaming.Input copy (and never opens one pad on two ports) and logs each pad with its SDL driver (r = RAWINPUT,
+  w = Windows.Gaming.Input, h = HIDAPI). "frame pipeline stalled" was also logged by Quit game from the
+  settings menu (the menu holds the game): not a stall, fixed with `stall_reset` in both quit paths.
 - Graphics device lost (issue 1, player crash on v0.1.1, 2026-12-09; RT64 patch + `sp::gpu_lost`
   in `src/sp_crash.cpp`). The report's stack (decoded from the v0.1.1 exe) is RT64's "RT64 Buffer"
   thread copying into a mapped upload buffer that is null: D3D12 `Map` failed, which RT64 never

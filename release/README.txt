@@ -68,7 +68,7 @@ version and the licences.
   jump, next gadget, ...). Choose a button; left / right change what it does; Cross, then
   another gamepad button, swaps the two. Each stick can take the other stick's job or none.
 - Keyboard and mouse: each action with its keys. Choose one, press Enter, then the new
-  key. Below them: mouse aim on or off, mouse speed, mouse up and down, mouse buttons.
+  key, or click a mouse button (left, middle or right). Below them: mouse aim on or off, mouse speed, mouse up and down, mouse buttons.
 "Reset" puts the shown view back to the defaults. Circle or Backspace goes back a page.
 The actions follow the game's own CONTROL TYPE (game Options): TO-ROCK (the default: the
 stick looks and turns, the C buttons move) or BROWN-EYE (the stick moves and turns, C up

@@ -212,6 +212,91 @@ namespace {
         sp::menu::open_with_note("Player " + std::to_string(port + 1) + "'s gamepad was disconnected");
     }
 
+    // SDL 2.26 can report one Xbox gamepad twice when it is switched on during the game: once from
+    // its RAWINPUT driver and once from Windows.Gaming.Input (SDL issues 4914 and 7948). It was
+    // then player 1 and player 2, and each press moved the menu two rows. RAWINPUT sees every Xbox
+    // gamepad, so the other copy is the extra one. `driver` is the GUID's byte 14.
+    struct PadId { char driver; uint16_t vendor, product; };
+    constexpr bool extra_copy_of(PadId extra, PadId pad) {
+        // 045E:02FF is Windows' stand-in id for a wired Xbox One pad; a wireless 360 pad has product 0
+        // in Windows.Gaming.Input.
+        return extra.driver == 'w' && pad.driver == 'r' &&
+            ((extra.vendor == pad.vendor && (extra.product == pad.product || extra.product == 0)) ||
+             (pad.vendor == 0x045E && pad.product == 0x02FF));
+    }
+    static_assert(extra_copy_of({ 'w', 0x045E, 0x0B12 }, { 'r', 0x045E, 0x0B12 }));
+    static_assert(extra_copy_of({ 'w', 0x045E, 0x02EA }, { 'r', 0x045E, 0x02FF }));
+    static_assert(!extra_copy_of({ 'r', 0x045E, 0x0B12 }, { 'r', 0x045E, 0x0B12 }));   // two pads of one model
+    static_assert(!extra_copy_of({ 'w', 0x046D, 0xC262 }, { 'r', 0x045E, 0x0B12 }));
+
+    // Gives the gamepad at SDL's device index a port, unless it has one. pads_mutex held.
+    void open_pad(int index) {
+        const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(index);
+        const PadId added{ (char)SDL_JoystickGetDeviceGUID(index).data[14], SDL_JoystickGetDeviceVendor(index), SDL_JoystickGetDeviceProduct(index) };
+        int slot = -1;
+        bool replaces = false;
+        for (int port = 0; port < 4; port++) {
+            if (pads[port] == nullptr) {
+                if (slot < 0) {
+                    slot = port;
+                }
+                continue;
+            }
+            SDL_Joystick* stick = SDL_GameControllerGetJoystick(pads[port]);
+            if (SDL_JoystickInstanceID(stick) == id) {
+                return;
+            }
+            const PadId open{ (char)SDL_JoystickGetGUID(stick).data[14], SDL_JoystickGetVendor(stick), SDL_JoystickGetProduct(stick) };
+            if (extra_copy_of(added, open)) {
+                static SDL_JoystickID logged = -1;
+                if (std::exchange(logged, id) != id) {
+                    fprintf(stderr, "[pad] port %d's gamepad was reported twice: the second copy is not used\n", port + 1);
+                }
+                return;
+            }
+            if (!replaces && extra_copy_of(open, added)) {
+                slot = port;   // the copy on this port goes, once the better one is open
+                replaces = true;
+            }
+        }
+        if (slot < 0) {
+            return;
+        }
+        SDL_GameController* pad = SDL_GameControllerOpen(index);
+        fprintf(stderr, "[pad] port %d: %s (%04X:%04X, driver %c)%s\n", slot + 1, pad != nullptr ? "gamepad connected" : SDL_GetError(),
+            added.vendor, added.product, added.driver > ' ' ? added.driver : '-', replaces ? ", reported twice" : "");
+        if (pad == nullptr) {
+            return;
+        }
+        if (replaces) {
+            SDL_GameControllerClose(pads[slot]);
+        }
+        pads[slot] = pad;
+        pad_used_at[slot].store(0);   // a pad that arrives is not in use yet
+        // Port 1 also carries the keyboard and mouse: its hold stays.
+        if (slot != 0) {
+            held_back[slot] = 0;
+            swallow_ports.fetch_and(~(1u << slot));
+        }
+    }
+
+    // Window thread: a gamepad arrived (SDL_CONTROLLERDEVICEADDED). Every device is looked at, not
+    // the event's index: another pad that arrived before the event was read can have moved it.
+    void pads_added() {
+        // SP_NOPAD: scripted runs leave the gamepad alone (no input, no rumble).
+        if (std::getenv("SP_NOPAD") != nullptr) {
+            return;
+        }
+        std::lock_guard pad_lock{ pads_mutex };
+        SDL_LockJoysticks();
+        for (int i = 0; i < SDL_NumJoysticks(); i++) {
+            if (SDL_IsGameController(i)) {
+                open_pad(i);
+            }
+        }
+        SDL_UnlockJoysticks();
+    }
+
     uint64_t pack_motion(int32_t x, int32_t y) {
         return ((uint64_t)(uint32_t)x << 32) | (uint32_t)y;
     }
@@ -644,6 +729,7 @@ namespace {
             if (!quit_with_settings_saved()) {
                 break;
             }
+            sp::stall_reset.store(true);   // the menu held the game: not a stall
             ultramodern_hold_retrace.store(false);
             ultramodern::quit();
             break;
@@ -745,7 +831,8 @@ namespace {
 
     // SP_MENU_SCRIPT="ms:key;ms:key;..." (test aid): menu keys at times from the first call.
     // Keys: toggle, up, down, left, right, ok, back, shot (F12); also pad=NAME and key=NAME, a
-    // gamepad button or keyboard key (SDL names) for the CONTROLS page while it waits for one.
+    // gamepad button or keyboard key (SDL names) for the CONTROLS page while it waits for one;
+    // mouse=N clicks mouse button N.
     void run_menu_script() {
         struct Step { uint32_t ms; sp::menu::Key key; std::string capture; };
         static const std::vector<Step> steps = [] {
@@ -769,7 +856,7 @@ namespace {
                             out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), entry.second, {} });
                         }
                     }
-                    if (name.rfind("pad=", 0) == 0 || name.rfind("key=", 0) == 0 || name == "shot") {
+                    if (name.rfind("pad=", 0) == 0 || name.rfind("key=", 0) == 0 || name.rfind("mouse=", 0) == 0 || name == "shot") {
                         out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), sp::menu::Key::Ok, name });
                     }
                 }
@@ -787,6 +874,13 @@ namespace {
             if (step.capture == "shot") {
                 fprintf(stderr, "[sp] menu script at %u ms: F12\n", step.ms);
                 screenshot_key();
+            }
+            else if (step.capture[0] == 'm') {   // mouse=1..5: a click, through the event queue
+                SDL_Event click{};
+                click.type = SDL_MOUSEBUTTONDOWN;
+                click.button.button = (Uint8)std::atoi(step.capture.c_str() + 6);
+                SDL_PushEvent(&click);
+                fprintf(stderr, "[sp] menu script at %u ms: %s\n", step.ms, step.capture.c_str());
             }
             else if (!step.capture.empty()) {
                 const std::string name = step.capture.substr(4);
@@ -972,6 +1066,7 @@ namespace {
                 if (!quit_with_settings_saved()) {
                     break;
                 }
+                sp::stall_reset.store(true);   // the menu may have held the game: not a stall
                 ultramodern_hold_retrace.store(false);
                 ultramodern::quit();
                 break;
@@ -1111,6 +1206,13 @@ namespace {
                 }
                 break;
             case SDL_MOUSEBUTTONDOWN:
+                // The CONTROLS page waits for a key: a mouse button can take the action too.
+                if (sp::menu::capturing() == 2) {
+                    if (sp::menu::capture_mouse(event.button.button - SDL_BUTTON_LEFT) == sp::menu::Result::Changed) {
+                        apply_live_settings();
+                    }
+                    break;
+                }
                 if (event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT) {
                     const unsigned bit = 1u << (event.button.button - SDL_BUTTON_LEFT);
                     if (mouse_captured.load()) {
@@ -1147,24 +1249,9 @@ namespace {
                     release_mouse();
                 }
                 break;
-            case SDL_CONTROLLERDEVICEADDED: {
-                std::lock_guard pad_lock{ pads_mutex };
-                for (int port = 0; port < 4; port++) {
-                    auto& pad = pads[port];
-                    // SP_NOPAD: scripted runs leave the gamepad alone (no input, no rumble).
-                    if (pad == nullptr && std::getenv("SP_NOPAD") == nullptr) {
-                        pad = SDL_GameControllerOpen(event.cdevice.which);
-                        pad_used_at[port].store(0);   // a pad that arrives is not in use yet
-                        // Port 1 also carries the keyboard and mouse: its hold stays.
-                        if (port != 0) {
-                            held_back[port] = 0;
-                            swallow_ports.fetch_and(~(1u << port));
-                        }
-                        break;
-                    }
-                }
+            case SDL_CONTROLLERDEVICEADDED:
+                pads_added();
                 break;
-            }
             case SDL_CONTROLLERDEVICEREMOVED: {
                 menu_latches.erase(event.cdevice.which);
                 trigger_armed.erase(event.cdevice.which);
