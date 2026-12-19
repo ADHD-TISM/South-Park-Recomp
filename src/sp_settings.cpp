@@ -21,6 +21,9 @@ namespace {
         for (const auto& entry : sp::binding_defaults()) {
             s.bindings[entry.first] = entry.second;
         }
+        for (const auto& entry : sp::binding_defaults(true)) {
+            s.bindings["modern_" + entry.first] = entry.second;
+        }
         return s;
     }
     sp::Settings current = make_defaults();
@@ -93,6 +96,12 @@ namespace {
         "# Frame rate: original (30) or display (interpolate up to the monitor rate; experimental).\n"
         "framerate = original\n"
         "\n"
+        "# Control style: n64 (the game's own aiming and walking) or modern (the right stick and the mouse turn the\n"
+        "# view directly, walking starts and stops at once). Each style has its own keys and buttons (below).\n"
+        "control_style = modern\n"
+        "# Modern only: no (push up to look up) or yes (push up to look down).\n"
+        "modern_invert_look = no\n"
+        "\n"
         "# Gamepad sticks: twin (left stick moves, right stick aims) or n64 (left stick is the analog stick).\n"
         "sticks = twin\n"
         "\n"
@@ -143,7 +152,7 @@ sp::Settings& sp::settings() {
     return current;
 }
 
-const std::vector<std::pair<std::string, std::string>>& sp::binding_defaults() {
+const std::vector<std::pair<std::string, std::string>>& sp::binding_defaults(bool modern) {
     static const std::vector<std::pair<std::string, std::string>> table = {
         { "key_a", "x" }, { "key_b", "c" }, { "key_z", "z, space" }, { "key_start", "return" },
         { "key_l", "q" }, { "key_r", "e" },
@@ -157,7 +166,40 @@ const std::vector<std::pair<std::string, std::string>>& sp::binding_defaults() {
         { "pad_d_up", "dpup" }, { "pad_d_down", "dpdown" }, { "pad_d_left", "dpleft" }, { "pad_d_right", "dpright" },
         { "mouse_left", "z" }, { "mouse_right", "r" }, { "mouse_middle", "a" },
     };
-    return table;
+    // Modern: WASD walks, Space or Cross jumps, left click or R2 fires, right click or L2 is the
+    // other fire mode (and the zoom), Q / E, the wheel or L1 / R1 change the weapon.
+    static const std::vector<std::pair<std::string, std::string>> modern_table = {
+        { "key_a", "e" }, { "key_b", "q" }, { "key_z", "z, left ctrl" }, { "key_start", "return" },
+        { "key_l", "x" }, { "key_r", "space" },
+        { "key_c_up", "w" }, { "key_c_down", "s" }, { "key_c_left", "a" }, { "key_c_right", "d" },
+        { "key_d_up", "f" }, { "key_d_down", "g" }, { "key_d_left", "r" }, { "key_d_right", "t" },
+        { "key_stick_up", "up" }, { "key_stick_down", "down" },
+        { "key_stick_left", "left" }, { "key_stick_right", "right" },
+        { "pad_a", "rightshoulder, y" }, { "pad_b", "leftshoulder" }, { "pad_z", "righttrigger" },
+        { "pad_start", "start" }, { "pad_l", "b" }, { "pad_r", "a" },
+        { "pad_c_up", "" }, { "pad_c_down", "" }, { "pad_c_left", "" }, { "pad_c_right", "" },
+        { "pad_d_up", "dpup, lefttrigger" }, { "pad_d_down", "dpdown" }, { "pad_d_left", "dpleft" }, { "pad_d_right", "dpright" },
+        { "mouse_left", "z" }, { "mouse_right", "d_up" }, { "mouse_middle", "a" },
+    };
+    return modern ? modern_table : table;
+}
+
+std::string sp::control_key(const Settings& values, const std::string& name) {
+    return (values.control_style == "modern" ? "modern_" : "") + name;
+}
+
+void sp::reset_bindings(Settings& values, bool gamepad, void (*note)(const char* key)) {
+    for (const auto& entry : binding_defaults(values.control_style == "modern")) {
+        const std::string key = control_key(values, entry.first);
+        if ((entry.first.rfind("pad_", 0) == 0) == gamepad && values.bindings[key] != entry.second) {
+            values.bindings[key] = entry.second;
+            note(key.c_str());
+        }
+    }
+}
+
+std::string sp::setting_key(const std::string& assignment) {
+    return lower(trim(assignment.substr(0, assignment.find('='))));
 }
 
 const char* const sp::action_names[18] = {
@@ -187,7 +229,7 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         error = "Setting needs the form key=value: " + assignment;
         return false;
     }
-    std::string key = lower(trim(assignment.substr(0, equals)));
+    std::string key = setting_key(assignment);
     std::string value = lower(trim(assignment.substr(equals + 1)));
     auto bad_value = [&] {
         error = "Bad value for setting \"" + key + "\": " + value;
@@ -237,6 +279,18 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
             return bad_value();
         }
         current.framerate = value;
+    }
+    else if (key == "control_style") {
+        if (!one_of(value, { "n64", "modern" })) {
+            return bad_value();
+        }
+        current.control_style = value;
+    }
+    else if (key == "modern_invert_look") {
+        if (!one_of(value, { "yes", "no", "true", "false", "1", "0" })) {
+            return bad_value();
+        }
+        current.modern_invert_look = value == "yes" || value == "true" || value == "1";
     }
     else if (key == "sticks") {
         if (!one_of(value, { "twin", "n64" })) {
@@ -342,7 +396,7 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         }
         current.mouse_invert_y = one_of(value, { "yes", "true", "1" });
     }
-    else if (key.rfind("mouse_", 0) == 0 && current.bindings.count(key) != 0) {
+    else if ((key.rfind("mouse_", 0) == 0 || key.rfind("modern_mouse_", 0) == 0) && current.bindings.count(key) != 0) {
         // One N64 action per mouse button.
         bool known = value == "none";
         for (int i = 0; i < 14 && !known; i++) {
@@ -579,6 +633,8 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
         return false;
     }
     if (read == ReadResult::Missing) {
+        // A new player starts with Modern. A file without the style is an older player's: N64, as before.
+        current.control_style = "modern";
         std::ostringstream body;
         body << default_file;
         body << "\n# Controls. Up to 4 names per line, separated by commas.\n"
@@ -591,8 +647,13 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
                 "#        always use a (Cross), b (Circle), start, the D-pad and the sticks.\n"
                 "# mouse_*: one N64 button per mouse button (a, b, z, start, l, r, c_up, c_down,\n"
                 "#        c_left, c_right, d_up, d_down, d_left, d_right, or none).\n";
+        body << "#\n# The N64 style's controls.\n";
         for (const auto& entry : binding_defaults()) {
             body << entry.first << " = " << entry.second << "\n";
+        }
+        body << "\n# The Modern style's controls: modern_ before the same names.\n";
+        for (const auto& entry : binding_defaults(true)) {
+            body << "modern_" << entry.first << " = " << entry.second << "\n";
         }
         std::string publish_error;
         if (!publish(path, join_lines(split_lines(body.str()), true), false, publish_error)) {
@@ -649,6 +710,8 @@ std::string sp::setting_text(const Settings& values, const std::string& key) {
     if (key == "filter") return values.filter;
     if (key == "aspect") return values.aspect;
     if (key == "framerate") return values.framerate;
+    if (key == "control_style") return values.control_style;
+    if (key == "modern_invert_look") return values.modern_invert_look ? "yes" : "no";
     if (key == "sticks") return values.sticks;
     if (key == "invert_look") return values.invert_look ? "yes" : "no";
     if (key == "api") return values.api;

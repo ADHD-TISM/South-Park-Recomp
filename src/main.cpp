@@ -51,7 +51,7 @@
 
 #include "recomp_overlays.inl"   // RecompiledFuncs/ or RecompiledFuncs.br/, see CMakeLists.txt
 
-static const std::string version_string = "0.3.1";
+static const std::string version_string = "0.3.2";
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 // Holds back the game's retrace message (events.cpp in ultramodern).
@@ -168,6 +168,15 @@ namespace {
     }
     std::atomic_int turn_percent{ 100 }, look_percent{ 100 };   // turn_sensitivity, look_sensitivity
     std::atomic_int deadzone_percent{ 15 };                      // deadzone
+    // control_style = modern: sp::read_modern_input turns the view, so get_input leaves the N64
+    // stick at rest in play.
+    std::atomic_bool modern_on{ false }, modern_invert{ false };
+    std::atomic_bool modern_look_hold{ false };   // a key went to the settings menu: look keys held now do not count
+    std::atomic_int wheel_steps{ 0 };   // mouse wheel steps not yet pressed as next / previous weapon
+    // The last controller read of each port in play (game thread; the runtime reads controllers
+    // on another game thread than the player update): N64 buttons, and the test scripts' stick.
+    std::atomic<uint16_t> modern_buttons[4]{};
+    std::atomic<float> modern_script_x{ 0.0f }, modern_script_y{ 0.0f };
     // The game's own stick dead zone: it zeroes each axis below 5 of 80 (funcs_13.c).
     constexpr float game_stick_dead = 5.0f / 80.0f;
     std::atomic_bool log_verbose{ false };                       // log_level = verbose
@@ -719,6 +728,7 @@ namespace {
         if (sp::menu::is_open()) {
             std::lock_guard snapshot_lock{ key_snapshot_mutex };
             swallow_ports.fetch_or(0xFu);
+            modern_look_hold.store(true);
             key_snapshot.menu_open = true;
         }
         switch (sp::menu::press(key)) {
@@ -832,7 +842,7 @@ namespace {
     // SP_MENU_SCRIPT="ms:key;ms:key;..." (test aid): menu keys at times from the first call.
     // Keys: toggle, up, down, left, right, ok, back, shot (F12); also pad=NAME and key=NAME, a
     // gamepad button or keyboard key (SDL names) for the CONTROLS page while it waits for one;
-    // mouse=N clicks mouse button N.
+    // mouse=N clicks mouse button N; move=x,y moves the mouse and wheel=1 or -1 turns its wheel.
     void run_menu_script() {
         struct Step { uint32_t ms; sp::menu::Key key; std::string capture; };
         static const std::vector<Step> steps = [] {
@@ -856,7 +866,7 @@ namespace {
                             out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), entry.second, {} });
                         }
                     }
-                    if (name.rfind("pad=", 0) == 0 || name.rfind("key=", 0) == 0 || name.rfind("mouse=", 0) == 0 || name == "shot") {
+                    if (name.rfind("pad=", 0) == 0 || name.rfind("key=", 0) == 0 || name.rfind("mouse=", 0) == 0 || name.rfind("move=", 0) == 0 || name.rfind("wheel=", 0) == 0 || name == "shot") {
                         out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), sp::menu::Key::Ok, name });
                     }
                 }
@@ -874,6 +884,20 @@ namespace {
             if (step.capture == "shot") {
                 fprintf(stderr, "[sp] menu script at %u ms: F12\n", step.ms);
                 screenshot_key();
+            }
+            else if (step.capture.rfind("move=", 0) == 0) {   // move=x,y: mouse motion, as if captured
+                int x = 0, y = 0;
+                std::sscanf(step.capture.c_str() + 5, "%d,%d", &x, &y);
+                mouse_captured.store(true);
+                add_mouse_motion(x, y);
+                fprintf(stderr, "[sp] menu script at %u ms: %s\n", step.ms, step.capture.c_str());
+            }
+            else if (step.capture[0] == 'w') {   // wheel=1 or -1
+                SDL_Event wheel{};
+                wheel.type = SDL_MOUSEWHEEL;
+                wheel.wheel.y = std::atoi(step.capture.c_str() + 6);
+                SDL_PushEvent(&wheel);
+                fprintf(stderr, "[sp] menu script at %u ms: %s\n", step.ms, step.capture.c_str());
             }
             else if (step.capture[0] == 'm') {   // mouse=1..5: a click, through the event queue
                 SDL_Event click{};
@@ -1243,6 +1267,12 @@ namespace {
             case SDL_MOUSEBUTTONUP:
                 if (event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT) {
                     mouse_buttons.fetch_and(~(1u << (event.button.button - SDL_BUTTON_LEFT)));
+                }
+                break;
+            case SDL_MOUSEWHEEL:
+                if (mouse_captured.load(std::memory_order_relaxed) && event.wheel.y != 0) {
+                    int steps = wheel_steps.load(std::memory_order_relaxed);   // get_input uses them up meanwhile
+                    while (!wheel_steps.compare_exchange_weak(steps, std::clamp(steps + (event.wheel.y > 0 ? 1 : -1), -4, 4), std::memory_order_relaxed)) {}
                 }
                 break;
             case SDL_MOUSEMOTION:
@@ -1765,6 +1795,8 @@ namespace {
         turn_percent.store(sp::settings().turn_sensitivity, std::memory_order_relaxed);
         look_percent.store(sp::settings().look_sensitivity, std::memory_order_relaxed);
         deadzone_percent.store(sp::settings().deadzone, std::memory_order_relaxed);
+        modern_on.store(sp::settings().control_style == "modern", std::memory_order_relaxed);
+        modern_invert.store(sp::settings().modern_invert_look, std::memory_order_relaxed);
         if (log_verbose.exchange(sp::settings().log_verbose) != sp::settings().log_verbose) {
             fprintf(stderr, "[log] level %s\n", sp::settings().log_verbose ? "verbose" : "normal");
             if (sp::settings().log_verbose) {
@@ -1780,9 +1812,10 @@ namespace {
     // know is reported and left out. Call with pads_mutex held once the game runs.
     void build_bindings() {
         const auto& table = sp::settings().bindings;
+        auto find = [&table](const std::string& name) { return table.find(sp::control_key(sp::settings(), name)); };
         for (int i = 0; i < BindCount; i++) {
             key_binds[i].clear();
-            auto it = table.find(std::string("key_") + bind_names[i]);
+            auto it = find(std::string("key_") + bind_names[i]);
             for (const std::string& name : split_names(it != table.end() ? it->second : std::string())) {
                 SDL_Scancode code = (SDL_Scancode)resolve_key_name(name.c_str());
                 if (code == SDL_SCANCODE_ESCAPE || code == SDL_SCANCODE_F11 || code == SDL_SCANCODE_F12) {
@@ -1801,7 +1834,7 @@ namespace {
         }
         for (int i = 0; i < bind_button_count; i++) {
             pad_binds[i].clear();
-            auto it = table.find(std::string("pad_") + bind_names[i]);
+            auto it = find(std::string("pad_") + bind_names[i]);
             for (const std::string& name : split_names(it != table.end() ? it->second : std::string())) {
                 SDL_GameControllerButton button = SDL_GameControllerGetButtonFromString(name.c_str());
                 SDL_GameControllerAxis trigger = SDL_GameControllerGetAxisFromString(name.c_str());
@@ -1825,7 +1858,7 @@ namespace {
         const char* const mouse_keys[3] = { "mouse_left", "mouse_middle", "mouse_right" };
         for (int m = 0; m < 3; m++) {
             mouse_actions[m] = -1;
-            auto it = table.find(mouse_keys[m]);
+            auto it = find(mouse_keys[m]);
             for (int i = 0; it != table.end() && i < bind_button_count; i++) {
                 if (it->second == bind_names[i]) {
                     mouse_actions[m] = i;
@@ -2104,6 +2137,14 @@ namespace {
         return true;
     }
 
+    // Modern controls apply: the style is on and the game is in play (mode 13).
+    bool modern_play() {
+        if (!modern_on.load(std::memory_order_relaxed) || sp::rdram_base == nullptr) {
+            return false;
+        }
+        return std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(sp::rdram_base + sp::ram::mode)).load(std::memory_order_relaxed) == 13;
+    }
+
     bool get_input(int controller_num, uint16_t* buttons, float* x, float* y) {
         if (controller_num < 0 || controller_num > 3) {
             return false;
@@ -2120,9 +2161,11 @@ namespace {
         std::lock_guard pad_lock{ pads_mutex };
         SDL_GameController* controller = no_pads ? nullptr : pads[controller_num];
         if (controller_num != 0 && controller == nullptr && controller_num >= forced_ports()) {
+            modern_buttons[controller_num].store(0, std::memory_order_relaxed);
             return false;
         }
         uint16_t b = 0;
+        uint16_t stick_c = 0;   // the C buttons pressed by a stick (Modern reads that stick itself)
         float fx = 0.0f, fy = 0.0f;
 
         // Port 1's keys come from the window thread's copy (key_snapshot), never from SDL's own
@@ -2149,6 +2192,7 @@ namespace {
             }
         }
         if (menu_open) {
+            modern_buttons[controller_num].store(0, std::memory_order_relaxed);
             *buttons = 0;
             *x = 0.0f;
             *y = 0.0f;
@@ -2286,10 +2330,11 @@ namespace {
                 if (btn(SDL_CONTROLLER_BUTTON_START)) b |= BTN_START;
             }
             else {
-                if (cy < -0.5f) b |= BTN_CU;
-                if (cy > 0.5f) b |= BTN_CD;
-                if (cx < -0.5f) b |= BTN_CL;
-                if (cx > 0.5f) b |= BTN_CR;
+                if (cy < -0.5f) stick_c |= BTN_CU;
+                if (cy > 0.5f) stick_c |= BTN_CD;
+                if (cx < -0.5f) stick_c |= BTN_CL;
+                if (cx > 0.5f) stick_c |= BTN_CR;
+                b |= stick_c;
             }
             // The aim stick's dead zone (deadzone, default 15 %): a round one, so a diagonal
             // push is let through as soon as a straight one of the same length. Past it the push
@@ -2319,6 +2364,12 @@ namespace {
             if (reaches_game(pad_x, pad_y)) {
                 pad_used_at[controller_num].store(std::max<uint32_t>(SDL_GetTicks(), 1), std::memory_order_relaxed);
             }
+        }
+
+        // Modern controls in play: the sticks, mouse and arrow keys go to read_modern_input.
+        const bool modern = in_menu == 0 && modern_play();
+        if (modern) {
+            fx = fy = 0.0f;
         }
 
         // turn_sensitivity / look_sensitivity: scale the gamepad and keyboard stick in gameplay
@@ -2361,6 +2412,24 @@ namespace {
         if (controller_num == 0) {
             pad_reads++;
             apply_pad_script(b, fx, fy);
+            if (modern) {
+                modern_script_x.store(std::exchange(fx, 0.0f), std::memory_order_relaxed);
+                modern_script_y.store(std::exchange(fy, 0.0f), std::memory_order_relaxed);
+                // One wheel step is one press of next / previous weapon: 2 reads down, 2 up.
+                static int wheel_reads = 0, wheel_way = 0;
+                if (wheel_reads == 0) {
+                    const int steps = wheel_steps.load(std::memory_order_relaxed);
+                    wheel_way = steps > 0 ? 1 : steps < 0 ? -1 : 0;
+                    wheel_steps.fetch_sub(wheel_way, std::memory_order_relaxed);
+                    wheel_reads = wheel_way != 0 ? 4 : 0;
+                }
+                if (wheel_reads > 0 && wheel_reads-- > 2) {
+                    b |= wheel_way > 0 ? BTN_B : BTN_A;   // up: previous, down: next
+                }
+            }
+            else {
+                wheel_steps.store(0, std::memory_order_relaxed);
+            }
             apply_autoplay(b, fx, fy);
             apply_start(b, fy);
             record_pad(b, fx, fy);
@@ -2455,7 +2524,7 @@ namespace {
         // TYPE decides what looks: TO-ROCK looks with the stick, so its up and down flip;
         // BROWN-EYE moves with the stick and looks with C up (down) and C down (up), so those
         // two swap instead (below the mouse, so mouse buttons bound to them swap as well).
-        const int layout = sp::control_type(controller_num);
+        const int layout = modern ? 0 : sp::control_type(controller_num);
         const bool invert_now = invert_look_now.load(std::memory_order_relaxed) && sp::rdram_base != nullptr && in_menu == 0;
         if (invert_now && layout == 0) {
             fy = -fy;
@@ -2474,7 +2543,7 @@ namespace {
             static uint32_t last_epoch = 0;
             const uint32_t epoch_before = mouse_epoch.load(std::memory_order_acquire);
             const bool captured = mouse_captured.load(std::memory_order_acquire);
-            uint64_t motion = mouse_motion.exchange(0, std::memory_order_acq_rel);
+            uint64_t motion = modern ? 0 : mouse_motion.exchange(0, std::memory_order_acq_rel);
             const uint32_t epoch_after = mouse_epoch.load(std::memory_order_acquire);
             if (epoch_before != last_epoch || epoch_after != epoch_before) {
                 last_epoch = epoch_after;
@@ -2613,10 +2682,20 @@ namespace {
             }
         }
 
+        modern_buttons[controller_num].store((uint16_t)(b & ~stick_c), std::memory_order_relaxed);
         *buttons = b;
         *x = std::max(-1.0f, std::min(1.0f, fx));
         *y = std::max(-1.0f, std::min(1.0f, fy));
         return true;
+    }
+
+    // A stick past the round dead zone, 0 at its edge and 1 at full push.
+    void past_dead_zone(float& x, float& y) {
+        const float dead = std::max(deadzone_percent.load(std::memory_order_relaxed), 5) / 100.0f;
+        const float magnitude = std::sqrt(x * x + y * y);
+        const float scale = magnitude > dead ? std::min((magnitude - dead) / (1.0f - dead), 1.0f) / magnitude : 0.0f;
+        x *= scale;
+        y *= scale;
     }
 
     void set_rumble(int controller_num, bool rumble) {
@@ -3198,6 +3277,81 @@ namespace {
         }
         return finish("ROM checked and copied");
     }
+}
+
+bool sp::read_modern_input(int port, ModernInput& in) {
+    if (!modern_play() || std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(rdram_base + ram::menu_depth)).load(std::memory_order_relaxed) != 0) {
+        return false;
+    }
+    {
+        // Our settings menu is open and the game runs on behind it (it could not be drawn in time), or
+        // the menu just closed: the player stands still, as with get_input's neutral controls. The
+        // style stays Modern, so the view stays too.
+        std::lock_guard snapshot_lock{ key_snapshot_mutex };
+        if (sp::menu::is_open() || key_snapshot.menu_open) {
+            return true;
+        }
+    }
+    constexpr float degree = 3.14159265f / 180.0f;
+    const float look_up = modern_invert.load(std::memory_order_relaxed) ? -1.0f : 1.0f;
+    float look_x = 0.0f, look_y = 0.0f;   // right and up
+    {
+        std::lock_guard pad_lock{ pads_mutex };   // also guards the bindings
+        if (SDL_GameController* pad = pads[port]) {
+            auto stick = [pad](int which, float& x, float& y) {
+                if (which != 0) {
+                    x = SDL_GameControllerGetAxis(pad, which == 1 ? SDL_CONTROLLER_AXIS_LEFTX : SDL_CONTROLLER_AXIS_RIGHTX) / 32767.0f;
+                    y = -SDL_GameControllerGetAxis(pad, which == 1 ? SDL_CONTROLLER_AXIS_LEFTY : SDL_CONTROLLER_AXIS_RIGHTY) / 32767.0f;
+                    past_dead_zone(x, y);
+                }
+            };
+            stick(pad_c_stick, in.move_x, in.move_y);
+            stick(pad_aim_stick, look_x, look_y);
+        }
+        if (port == 0) {
+            std::lock_guard snapshot_lock{ key_snapshot_mutex };
+            // As in get_input: Return does not count with Alt held or after Alt+Enter, and a key held
+            // when the settings menu closed (Enter on Resume) counts only once it was let go.
+            static bool held_back[4] = {};
+            const bool hold = modern_look_hold.exchange(false);
+            auto look = [hold](int which) {
+                const bool down = key_snapshot.focused && std::any_of(key_binds[which].begin(), key_binds[which].end(),
+                    [](SDL_Scancode code) { return key_snapshot.keys[code] != 0 && !(key_snapshot.skip_return && code == SDL_SCANCODE_RETURN); });
+                bool& held = held_back[which - BindStickUp];
+                held = down && (held || hold);
+                return down && !held ? 1.0f : 0.0f;
+            };
+            look_x += look(BindStickRight) - look(BindStickLeft);
+            look_y += look(BindStickUp) - look(BindStickDown);
+        }
+    }
+    if (port == 0) {
+        look_x += modern_script_x.load(std::memory_order_relaxed);
+        look_y += modern_script_y.load(std::memory_order_relaxed);
+    }
+    if (in.move_x == 0.0f && in.move_y == 0.0f) {   // keys, or buttons set to walk
+        const uint16_t held = modern_buttons[port].load(std::memory_order_relaxed);
+        in.move_x = (float)((held & BTN_CR) != 0) - (float)((held & BTN_CL) != 0);
+        in.move_y = (float)((held & BTN_CU) != 0) - (float)((held & BTN_CD) != 0);
+    }
+    // A small push turns slowly, a full one at 270 degrees a second (N64: 243 at most).
+    auto curve = [](float v) { v = std::clamp(v, -1.0f, 1.0f); return std::copysign(std::pow(std::fabs(v), 1.7f), v); };
+    in.yaw_rate = curve(look_x) * 270.0f * degree * turn_percent.load(std::memory_order_relaxed) / 100.0f;
+    in.pitch_rate = curve(look_y) * look_up * 170.0f * degree * look_percent.load(std::memory_order_relaxed) / 100.0f;
+    if (port == 0) {
+        // Motion from before a menu, a cutscene or a new capture does not turn the view.
+        static uint32_t last_read = 0, last_epoch = 0;
+        const uint32_t now = SDL_GetTicks(), epoch = mouse_epoch.load(std::memory_order_acquire);
+        const uint64_t motion = mouse_motion.exchange(0, std::memory_order_acq_rel);
+        const bool fresh = now - std::exchange(last_read, now) < 250 && std::exchange(last_epoch, epoch) == epoch;
+        if (fresh && mouse_captured.load(std::memory_order_acquire)) {
+            // Speed 50: 0.06 degrees for each count of the mouse, whatever the frame rate.
+            const float k = mouse_speed.load(std::memory_order_relaxed) * 0.0012f * degree;
+            in.yaw_step = (float)(int32_t)(motion >> 32) * k;
+            in.pitch_step = (float)(int32_t)(uint32_t)motion * k * (mouse_invert.load(std::memory_order_relaxed) ? 1.0f : -1.0f);
+        }
+    }
+    return true;
 }
 
 int main(int argc, char** argv) {

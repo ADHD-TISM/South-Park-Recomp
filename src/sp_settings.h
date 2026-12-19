@@ -20,6 +20,10 @@ namespace sp {
         std::string filter = "sharp";      // sharp (sharp bilinear), bilinear, nearest, fsr (FSR 1): scaling to the window
         std::string aspect = "original";   // original (4:3), expand (fill the window)
         std::string framerate = "original"; // original (30), display (interpolate to the monitor)
+        // n64 (the game's own aiming and walking) or modern (sp_modern.cpp). n64 here is for a settings.cfg
+        // without the line (v0.3.1 and older); a new file says modern (load_settings).
+        std::string control_style = "n64";
+        bool modern_invert_look = false;   // modern: push up to look down
         std::string sticks = "twin";       // twin (left = move, right = aim), n64 (left = analog)
         bool invert_look = false;          // false: push up to look down (original). true: push up to look up
         std::string api = "auto";          // auto, d3d12, vulkan
@@ -44,7 +48,8 @@ namespace sp {
         // Log detail: false normal; true verbose (player 1's gamepad changes and a frame-rate
         // line once a second, for a bug report).
         bool log_verbose = false;
-        // Controls: one entry per name in binding_defaults(). Values are key or gamepad
+        // Controls: one entry per name in binding_defaults() for each control style, N64's under the
+        // name itself and Modern's under "modern_" + name (control_key). Values are key or gamepad
         // control names, lower case, separated by commas. main.cpp turns them into codes.
         std::map<std::string, std::string> bindings;
     };
@@ -54,11 +59,19 @@ namespace sp {
     // Every control that can be rebound, with its default: key_* for the keyboard (SDL key
     // names), pad_* for gamepad buttons and triggers (SDL gamepad names), mouse_* for mouse
     // buttons (the value is one N64 action: a, b, z, start, l, r, c_up, ..., d_right, or none).
-    const std::vector<std::pair<std::string, std::string>>& binding_defaults();
+    const std::vector<std::pair<std::string, std::string>>& binding_defaults(bool modern = false);
 
     // The 14 N64 buttons in binding order (a, b, z, start, l, r, c_up, c_down, c_left, c_right,
     // d_up, d_down, d_left, d_right); key_* adds stick_up/down/left/right after them.
     extern const char* const action_names[18];
+    // The name in "name = value", as apply_setting reads it.
+    std::string setting_key(const std::string& assignment);
+    // The key in `bindings` and settings.cfg of control `name` (key_a, pad_r, ...) in the style in use.
+    // Each style keeps its own controls: a switch changes none. Test: tests/control_style_test.cpp.
+    std::string control_key(const Settings& values, const std::string& name);
+    // The gamepad's (or the keyboard and mouse's) controls of the style in use back to its defaults.
+    // `note` gets each changed key.
+    void reset_bindings(Settings& values, bool gamepad, void (*note)(const char* key));
     // The stick roles in force: "left", "right" or "none", with "auto" resolved through `sticks`.
     // A stick named for both roles is the N64 stick only (the C role is then "none").
     std::string resolved_pad_stick(const Settings& s);

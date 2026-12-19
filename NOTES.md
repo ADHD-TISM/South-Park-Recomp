@@ -759,6 +759,24 @@ Iguana / Acclaim, Turok 2 engine.
   still moves while held; quit with the menu open (window close and Quit game): exit 0 in
   about 0.4 s; real-key swallow test (held Enter on Resume, fresh Enter, Alt+Enter) passes;
   `tools/chain.sh 4 8000 280 600`: 4 level ends, 0 problem lines.
+- Modern controls (2026-12-18, user request, for v0.3.2): `control_style = n64 | modern`, "Control style" row,
+  `src/sp_modern.cpp`, hooks in both `.toml.in` files. N64 code behind the sluggish feel, measured with
+  `SP_TRACE_AIM=ms`: the pad block (0x800E3EB0 + n * 0x230) smooths the stick by half per read (+0x18 = 0.5,
+  result in +0x1C / +0x20, func_0022C1F8); func_0022BDA0 (pad to player actions at player + 0xAF4) runs at the end of
+  a frame for the next one; yaw (player + 0x70) and pitch (+0xB60, radians, up is above 0) go through the
+  smoothing step func_0021587C, pitch by 9 % of the gap per frame and back to 0 with the stick; walk speed (+0xB20,
+  +0xB24 sidestep) reaches full in 12 frames (func_00231D50, func_00232290). Modern: the actions are mapped right
+  before the update, the turn is made at once in func_0021587C's hook, walking speeds up 4 times as fast.
+  Frame time: float at 0x800AB698 in 1/15 s. Each style has its own saved controls: N64's under
+  key_* / pad_* / mouse_*, Modern's under modern_ + the same names (`control_key`); a switch converts nothing. Test aids: `SP_MENU_SCRIPT` `move=x,y` and `wheel=1`.
+  Climbing (state 14, func_00234424) keeps the N64 look; climbable triangles have flags 0x18, the first are in 1-2.
+  Default (owner, 2026-12-18): Modern for a new settings.cfg, also one RecompLauncher makes (`config.new`); a file
+  without `control_style` is an older player's and stays N64. Accepted: a player who lost settings.cfg but kept a
+  save starts in Modern.
+  `SP_WARP` and `SP_TRACE_AIM` exist only with
+  `cmake -DSP_TEST_AIDS=ON build`. Settings test: `build.bat control_style_test`, then `build/control_style_test.exe`.
+  Known limit of the frame wait (send_dl): when one frame takes over 200 ms to draw, pictures can still be dropped.
+  `lib/N64Recomp/build` had been deleted: rebuild it with cmake before `regen.sh`.
 - RELEASED v0.3.1 on 2026-12-18, both repositories (USA tag at 1d9503f; Brazil tag in its own
   repository). Windows zips: USA sha256 54db987d..., Brazil 419d6e91..., source 93e85f5a...; VirusTotal 0
   for every file; pkgtest 15/15 each; chain of 4 levels, 0 problem lines. Next: v0.3.2, first item the

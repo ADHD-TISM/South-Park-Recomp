@@ -78,6 +78,19 @@ target_compile_options(${SP_PROGRAM} PRIVATE -mssse3 -msse4.1)
 if (SP_REGION STREQUAL "br")
     target_compile_definitions(${SP_PROGRAM} PRIVATE SP_REGION_BR)
 endif()
+# Test builds only (sp_modern.cpp: SP_WARP, SP_TRACE_AIM): cmake -DSP_TEST_AIDS=ON build.
+# tools/release.py refuses a program that has them.
+option(SP_TEST_AIDS "Test switches that move the player or trace the aim" OFF)
+if (SP_TEST_AIDS)
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/sp_modern.cpp PROPERTIES COMPILE_DEFINITIONS SP_TEST_AIDS)
+endif()
+
+# Settings test, without the game: build.bat control_style_test, then build/control_style_test.exe.
+# The source zip has no tests folder.
+if (EXISTS ${CMAKE_SOURCE_DIR}/tests/control_style_test.cpp)
+    add_executable(control_style_test EXCLUDE_FROM_ALL tests/control_style_test.cpp src/sp_settings.cpp)
+    target_include_directories(control_style_test PRIVATE src)
+endif()
 
 set(SDL2_DIR_WIN ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3)
 

@@ -16,6 +16,14 @@ void sp_vm_region_mapped(uint8_t* rdram, recomp_context* ctx);
  * the half horizontal angle. */
 void sp_widen_cull(recomp_context* ctx);
 
+/* Modern controls (sp_modern.cpp). Player update: before (r16 = player) and after. */
+void sp_modern_player(uint8_t* rdram, recomp_context* ctx);
+void sp_modern_player_end(void);
+/* Entry of the game's "move the angle at r4 toward r5" step. */
+void sp_modern_turn(uint8_t* rdram, recomp_context* ctx);
+/* Before the walk code's speed-up and slow-down calls: f14 = rate. */
+void sp_modern_walk(recomp_context* ctx);
+
 /* Debug print from a hook: label and three values. Prints the first 12 calls per label. */
 void sp_debug3(const char* label, uint32_t a, uint32_t b, uint32_t c);
 

@@ -22,6 +22,17 @@ a copy, so Play does not need your ROM file after that.
 
 Controls
 --------
+There are two control styles (settings menu > Control style). New players start with Modern;
+a settings.cfg from v0.3.1 or older keeps N64 until you switch.
+
+Modern
+  Gamepad: left stick walks, right stick aims, Cross jumps, R2 fires, L2 or the D-pad is
+    the other fire mode (and the zoom), L1 / R1 or Triangle change the weapon, Start pauses.
+  Keyboard and mouse: WASD walks, the mouse or the arrow keys aim, Space jumps, left click
+    or Z fires, right click or F is the other fire mode, Q / E or the wheel change the
+    weapon, Enter pauses. Click in the window to capture the mouse; Escape lets it go.
+
+N64 (and what is the same in both)
 Gamepad (up to 4, ports 1 to 4 in connection order). Buttons are named the PlayStation way;
 on an Xbox pad Cross = A, Circle = B, Square = X, Triangle = Y, L1/R1 = LB/RB, L2/R2 = LT/RT,
 Select = Back. Default mapping to the N64 controller:
@@ -64,6 +75,11 @@ frame-rate line each second to the log, for a bug report (up to 15 MB an hour: a
 logs\southpark.log instead of Copy log; set it back afterwards); "About" shows the
 version and the licences.
 
+"Control style" switches between N64 (the game's own aiming and walking) and Modern. In
+Modern the mouse and the right stick turn the view at once, the view stays where you
+aim, and walking starts and stops quickly. Each style keeps its own keys and buttons; the
+Controls page shows and changes those of the style in use.
+
 "Controls" opens the Controls page. The switch at its top shows one of two views:
 - Gamepad: a picture of a gamepad with what each button does in the game beside it (fire,
   jump, next gadget, ...). Choose a button; left / right change what it does; Cross, then
@@ -93,7 +109,8 @@ auto, or a monitor's name or part of it, as the log lists them at start), log_le
 (normal or verbose; "Log detail" in the menu).
 Any option also works on the command line:  --set aspect=expand
 
-Controls can be changed there too: key_a, key_b, key_z, key_start, key_l, key_r, key_c_up,
+Controls can be changed there too (the Modern style's have modern_ before the name, as in
+modern_key_a): key_a, key_b, key_z, key_start, key_l, key_r, key_c_up,
 key_c_down, key_c_left, key_c_right, key_d_up, key_d_down, key_d_left, key_d_right,
 key_stick_up, key_stick_down, key_stick_left, key_stick_right take up to 4 key names each
 (for example: key_a = x, left shift). pad_a, pad_b, pad_z, pad_start, pad_l, pad_r,

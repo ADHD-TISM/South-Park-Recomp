@@ -37,10 +37,10 @@ namespace {
     int cursor = 0;
     std::vector<std::string> changed_keys;
 
-    enum Row { RowResume, RowControls, RowVolume, RowWindow, RowAspect, RowResolution, RowFilter, RowMsaa, RowFramerate, RowSticks, RowLook, RowTurnSpeed, RowLookSpeed, RowFps, RowMore, RowQuit, RowCount };
+    enum Row { RowResume, RowControls, RowVolume, RowWindow, RowAspect, RowResolution, RowFilter, RowMsaa, RowFramerate, RowStyle, RowSticks, RowLook, RowTurnSpeed, RowLookSpeed, RowFps, RowMore, RowQuit, RowCount };
     const char* const labels[RowCount] = {
         "Resume", "Controls", "Volume", "Window mode", "Picture shape", "Render resolution", "Picture filter", "Anti-aliasing",
-        "Frame rate", "Gamepad sticks", "Look up and down", "Turn speed", "Look speed", "FPS counter", "More", "Quit game",
+        "Frame rate", "Control style", "Gamepad sticks", "Look up and down", "Turn speed", "Look speed", "FPS counter", "More", "Quit game",
     };
     int page = 0;   // 0 the settings rows, 1 the CONTROLS page, 2 the More page, 3 About
 
@@ -164,7 +164,10 @@ namespace {
         case RowSticks:
             if (set.pad_stick != "auto" || set.pad_c_stick != "auto") return "Custom";
             return set.sticks == "n64" ? "N64 layout" : "Twin stick";
-        case RowLook: return set.invert_look ? "Up looks up" : "Original";
+        case RowStyle: return set.control_style == "modern" ? "Modern" : "N64";
+        case RowLook:
+            if (set.control_style == "modern") return set.modern_invert_look ? "Up looks down" : "Up looks up";
+            return set.invert_look ? "Up looks up" : "Original";
         case RowTurnSpeed: return std::to_string(set.turn_sensitivity) + " %";
         case RowLookSpeed: return std::to_string(set.look_sensitivity) + " %";
         case RowFps: return set.fps_counter ? "On" : "Off";
@@ -241,6 +244,10 @@ namespace {
             set.framerate = set.framerate == "display" ? "original" : "display";
             note_change("framerate");
             return true;
+        case RowStyle:
+            set.control_style = set.control_style == "modern" ? "n64" : "modern";
+            note_change("control_style");
+            return true;
         case RowSticks:
             set.sticks = set.sticks == "n64" ? "twin" : "n64";
             note_change("sticks");
@@ -253,6 +260,11 @@ namespace {
             }
             return true;
         case RowLook:
+            if (set.control_style == "modern") {
+                set.modern_invert_look = !set.modern_invert_look;
+                note_change("modern_invert_look");
+                return true;
+            }
             set.invert_look = !set.invert_look;
             note_change("invert_look");
             return true;
@@ -295,8 +307,10 @@ namespace {
     // turns. BROWN-EYE: C up/down look down/up, C left/right sidestep, stick moves and turns.
     // invert_look swaps the look directions the way get_input (main.cpp) does.
     std::string action_label(int action) {
-        const int layout = sp::control_type(0);
-        const bool invert = sp::settings().invert_look;
+        // Modern controls walk and look the same way in both of the game's layouts.
+        const bool modern = sp::settings().control_style == "modern";
+        const int layout = modern ? 0 : sp::control_type(0);
+        const bool invert = modern ? !sp::settings().modern_invert_look : sp::settings().invert_look;   // up looks up
         switch (action) {
         case 0: return "Next kid/gadget";
         case 1: return "Previous kid/gadget";
@@ -323,6 +337,7 @@ namespace {
 
     // The game's CONTROL TYPE by its Options name.
     const char* layout_name() {
+        if (sp::settings().control_style == "modern") return "Modern";
         return sp::control_type(0) == 0 ? "TO-ROCK" : "BROWN-EYE";
     }
 
@@ -376,7 +391,11 @@ namespace {
     // Keyboard and mouse rows: the 18 key_* actions, then these.
     enum MouseRow { MouseAim, MouseSpeed, MouseUp, MouseLeft, MouseMiddle, MouseRight, MouseRowCount };
     const char* const mouse_labels[MouseRowCount] = { "Mouse aim", "Mouse speed", "Mouse up", "Left click", "Middle click", "Right click" };
-    const char* const mouse_keys[3] = { "mouse_left", "mouse_middle", "mouse_right" };
+    // The settings key of mouse button 0 left, 1 middle, 2 right, in the control style in use.
+    std::string mouse_key(int button) {
+        const char* const names[3] = { "mouse_left", "mouse_middle", "mouse_right" };
+        return sp::control_key(sp::settings(), names[button]);
+    }
     constexpr int kb_rows = 18 + MouseRowCount;
 
     int controls_count() {
@@ -411,7 +430,7 @@ namespace {
     }
 
     std::string pad_key(int action) {
-        return std::string("pad_") + sp::action_names[action];
+        return sp::control_key(sp::settings(), std::string("pad_") + sp::action_names[action]);
     }
 
     // The N64 actions a gamepad control does now (indexes into action_names).
@@ -466,7 +485,7 @@ namespace {
         if (item.source[0] == '@') {
             // The N64 stick and the C buttons do different things in the two layouts.
             std::string role = role_of(item.source + 1);
-            const bool to_rock = sp::control_type(0) == 0;
+            const bool to_rock = sp::settings().control_style == "modern" || sp::control_type(0) == 0;
             if (role == "aim") return to_rock ? "Look, turn" : "Move, turn";
             if (role == "c") return to_rock ? "Move, sidestep" : "Look, sidestep";
             return "Nothing";
@@ -539,7 +558,7 @@ namespace {
     std::string kb_value_text(int row) {
         const sp::Settings& set = sp::settings();
         if (row < 18) {
-            auto it = set.bindings.find(std::string("key_") + sp::action_names[row]);
+            auto it = set.bindings.find(sp::control_key(set, std::string("key_") + sp::action_names[row]));
             return pretty_keys(it != set.bindings.end() ? it->second : std::string());
         }
         switch (row - 18) {
@@ -547,7 +566,7 @@ namespace {
         case MouseSpeed: return std::to_string(set.mouse_sensitivity);
         case MouseUp: return set.mouse_invert_y ? "Looks down" : "Looks up";
         default: {
-            auto it = set.bindings.find(mouse_keys[row - 18 - MouseLeft]);
+            auto it = set.bindings.find(mouse_key(row - 18 - MouseLeft));
             return action_name_text(it != set.bindings.end() ? it->second : std::string());
         }
         }
@@ -569,14 +588,14 @@ namespace {
             note_change("mouse_invert_y");
             break;
         default: {
-            std::string& value = set.bindings[mouse_keys[row - MouseLeft]];
+            std::string& value = set.bindings[mouse_key(row - MouseLeft)];
             int at = -1;
             for (int i = 0; i < 14; i++) {
                 if (value == sp::action_names[i]) at = i;
             }
             int next = ((at + 1) + dir + 15) % 15 - 1;
             value = next < 0 ? "none" : sp::action_names[next];
-            note_change(mouse_keys[row - MouseLeft]);
+            note_change(mouse_key(row - MouseLeft).c_str());
             break;
         }
         }
@@ -584,14 +603,7 @@ namespace {
 
     void reset_view() {
         sp::Settings& set = sp::settings();
-        for (const auto& entry : sp::binding_defaults()) {
-            const std::string& key = entry.first;
-            bool mine = view == 0 ? key.rfind("pad_", 0) == 0 : (key.rfind("key_", 0) == 0 || key.rfind("mouse_", 0) == 0);
-            if (mine && set.bindings[key] != entry.second) {
-                set.bindings[key] = entry.second;
-                note_change(key.c_str());
-            }
-        }
+        sp::reset_bindings(set, view == 0, note_change);
         if (view == 0) {
             set.pad_stick = "auto";
             set.pad_c_stick = "auto";
@@ -1491,7 +1503,7 @@ sp::menu::Result sp::menu::capture_key(const char* sdl_name) {
     }
     auto& table = sp::settings().bindings;
     for (int i = 0; i < 18; i++) {
-        const std::string key = std::string("key_") + sp::action_names[i];
+        const std::string key = sp::control_key(sp::settings(), std::string("key_") + sp::action_names[i]);
         std::vector<std::string> names = split_list(table[key]), kept;
         for (const std::string& other : names) {
             if (key_resolver(other.c_str()) != code) kept.push_back(other);
@@ -1526,10 +1538,11 @@ sp::menu::Result sp::menu::capture_mouse(int button) {
         notice = "A mouse button cannot move the stick; nothing changed";
         return Result::None;
     }
-    std::string& value = sp::settings().bindings[mouse_keys[button]];
+    const std::string key = mouse_key(button);
+    std::string& value = sp::settings().bindings[key];
     if (value != sp::action_names[item]) {
         value = sp::action_names[item];
-        note_change(mouse_keys[button]);
+        note_change(key.c_str());
     }
     notice = std::string(mouse_labels[MouseLeft + button]) + ": " + action_label(item) +
         (sp::settings().mouse ? "" : "   (Mouse aim is Off)");
@@ -2163,9 +2176,9 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     }
 
     const float left = 70.0f, right = 410.0f, top = 22.0f, bottom = 338.0f;
-    const float row_top = 56.0f, row_pitch = 15.6f;   // 16 rows above the footer at 308
+    const float row_top = 55.0f, row_pitch = 14.8f;   // 17 rows above the footer at 308
     draw_panel(w, left, top, right, bottom);
-    draw_focus(w, left + 8, row_top + cursor * row_pitch - 2.2f, right - 8, row_top + cursor * row_pitch + 14.2f);
+    draw_focus(w, left + 8, row_top + cursor * row_pitch - 1.4f, right - 8, row_top + cursor * row_pitch + 13.4f);
 
     int slot = 0;
     auto text = [&](const std::string& s, int align, int font, float x, float y) {

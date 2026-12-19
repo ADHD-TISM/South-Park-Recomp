@@ -31,6 +31,62 @@ func = "func_0025B77C"
 before_vram = 0x0025C250
 text = "sp_widen_cull(ctx);"
 
+[[patches.hook]]            # Modern controls (sp_modern.cpp): before each player's update, r16 = player
+func = "func_0023574C"
+before_vram = 0x002357B4
+text = "sp_modern_player(rdram, ctx);"
+
+[[patches.hook]]            # after it (also reached without an update)
+func = "func_0023574C"
+before_vram = 0x002357BC
+text = "sp_modern_player_end();"
+
+[[patches.hook]]            # the game's "move an angle toward a target" step
+func = "func_002158AC"
+before_vram = 0x002158AC
+text = "sp_modern_turn(rdram, ctx);"
+
+# Modern controls: the walk and fall code's speed-up and slow-down calls (f14 = rate)
+[[patches.hook]]
+func = "func_00231E1C"
+before_vram = 0x00231FB0
+text = "sp_modern_walk(ctx);"
+
+[[patches.hook]]
+func = "func_00231E1C"
+before_vram = 0x00231FC8
+text = "sp_modern_walk(ctx);"
+
+[[patches.hook]]
+func = "func_00231E1C"
+before_vram = 0x002320B8
+text = "sp_modern_walk(ctx);"
+
+[[patches.hook]]
+func = "func_00231E1C"
+before_vram = 0x002320D0
+text = "sp_modern_walk(ctx);"
+
+[[patches.hook]]
+func = "func_0023235C"
+before_vram = 0x0023246C
+text = "sp_modern_walk(ctx);"
+
+[[patches.hook]]
+func = "func_0023235C"
+before_vram = 0x00232484
+text = "sp_modern_walk(ctx);"
+
+[[patches.hook]]
+func = "func_0023235C"
+before_vram = 0x00232554
+text = "sp_modern_walk(ctx);"
+
+[[patches.hook]]
+func = "func_0023235C"
+before_vram = 0x0023256C
+text = "sp_modern_walk(ctx);"
+
 # Debug hooks. sp_debug3 prints the first 40 calls per label and keeps the last 600
 # events in a ring that the SP_DUMP_AT dump prints. Cheap enough to leave in.
 

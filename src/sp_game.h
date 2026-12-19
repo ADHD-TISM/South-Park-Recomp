@@ -18,6 +18,7 @@ namespace sp {
 #ifdef SP_REGION_BR
     #define SP_FUNC_GAME_MAIN func_00209C68
     #define SP_FUNC_LEVEL_END func_00407AD4
+    #define SP_FUNC_MAP_CONTROLS func_0022BE18
     constexpr uint32_t main_size = 0xC3000;
     constexpr uint32_t paged_size = 0x16EA0;
     constexpr uint32_t bss_start = 0xC4000, bss_end = 0x120000; // physical
@@ -57,6 +58,7 @@ namespace sp {
 #else
     #define SP_FUNC_GAME_MAIN func_00209C34
     #define SP_FUNC_LEVEL_END func_004078AC
+    #define SP_FUNC_MAP_CONTROLS func_0022BDA0
     constexpr uint32_t main_size = 0xC1C00;
     constexpr uint32_t paged_size = 0x16F10;
     constexpr uint32_t bss_start = 0xC2000, bss_end = 0x11E000; // physical
@@ -115,6 +117,16 @@ namespace sp {
 
     // AI interrupt model, called once per VI (sp_os.cpp).
     void audio_vi_tick();
+
+    // Modern controls (control_style = modern): what player port + 1 asks for right now, read when
+    // the game is about to move that player (sp_modern.cpp). False: not in this style, or not in
+    // play. Rates are radians a second, steps (the mouse) radians; right and up are above 0.
+    struct ModernInput {
+        float move_x = 0.0f, move_y = 0.0f;   // -1..1: sidestep right, walk forward
+        float yaw_rate = 0.0f, pitch_rate = 0.0f;
+        float yaw_step = 0.0f, pitch_step = 0.0f;
+    };
+    bool read_modern_input(int port, ModernInput& in);   // main.cpp, game thread
 
     // Print the recent sp_debug3 events (sp_os.cpp).
     void dump_debug_ring();

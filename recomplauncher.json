@@ -30,7 +30,8 @@
     {
       "id": "main",
       "format": "ini",
-      "file": [{ "path": "{data}/settings.cfg" }]
+      "file": [{ "path": "{data}/settings.cfg" }],
+      "new": { "control_style": "modern" }
     }
   ],
   "settings": [
@@ -128,6 +129,15 @@
       "defaults": { "volume": "100" }
     },
     {
+      "id": "control_style", "label": "Control style", "group": "Controls",
+      "help": "Modern: the mouse and the right stick turn the view at once, walking starts and stops quickly, and the keys and buttons follow newer games (WASD, Space or Cross jumps, left click or R2 fires). N64: the game's own controls. Each style keeps its own keys and buttons.",
+      "choices": [
+        { "label": "N64", "set": { "control_style": "n64" } },
+        { "label": "Modern", "set": { "control_style": "modern" } }
+      ],
+      "defaults": { "control_style": "n64" }
+    },
+    {
       "id": "sticks", "label": "Gamepad sticks", "group": "Controls",
       "help": "Twin stick: the left stick moves (the N64's C buttons) and the right stick aims. N64 layout: the left stick is the N64 stick, the right stick is the C buttons.",
       "choices": [
@@ -143,7 +153,18 @@
         { "label": "Original (up looks down)", "set": { "invert_look": "no" } },
         { "label": "Up looks up", "set": { "invert_look": "yes" } }
       ],
-      "defaults": { "invert_look": "no" }
+      "defaults": { "invert_look": "no" },
+      "when": { "control_style": "n64" }
+    },
+    {
+      "id": "modern_invert_look", "label": "Look up and down", "group": "Controls",
+      "help": "Which way the right stick and the arrow keys look. Menus are not affected.",
+      "choices": [
+        { "label": "Up looks up", "set": { "modern_invert_look": "no" } },
+        { "label": "Up looks down", "set": { "modern_invert_look": "yes" } }
+      ],
+      "defaults": { "modern_invert_look": "no" },
+      "when": { "control_style": "modern" }
     },
     {
       "id": "turn_sensitivity", "label": "Turn speed", "group": "Controls",
@@ -222,7 +243,7 @@
         { "label": "Nothing", "set": { "mouse_left": "none" } }
       ],
       "defaults": { "mouse_left": "z" },
-      "when": { "mouse": "on" }
+      "when": { "mouse": "on", "control_style": "n64" }
     },
     {
       "id": "mouse_right", "label": "Right mouse button", "group": "Controls", "advanced": true,
@@ -236,7 +257,7 @@
         { "label": "Nothing", "set": { "mouse_right": "none" } }
       ],
       "defaults": { "mouse_right": "r" },
-      "when": { "mouse": "on" }
+      "when": { "mouse": "on", "control_style": "n64" }
     },
     {
       "id": "mouse_middle", "label": "Middle mouse button", "group": "Controls", "advanced": true,
@@ -250,7 +271,7 @@
         { "label": "Nothing", "set": { "mouse_middle": "none" } }
       ],
       "defaults": { "mouse_middle": "a" },
-      "when": { "mouse": "on" }
+      "when": { "mouse": "on", "control_style": "n64" }
     },
     {
       "id": "keys", "label": "Keyboard", "group": "Controls",
@@ -278,7 +299,79 @@
           { "label": "Stick right", "key": "key_stick_right" }
         ]
       },
-      "defaults": { "key_a": "X", "key_b": "C", "key_z": "Z, Space", "key_start": "Return", "key_l": "Q", "key_r": "E", "key_c_up": "I", "key_c_down": "K", "key_c_left": "J", "key_c_right": "L", "key_d_up": "T", "key_d_down": "G", "key_d_left": "F", "key_d_right": "H", "key_stick_up": "Up, W", "key_stick_down": "Down, S", "key_stick_left": "Left, A", "key_stick_right": "Right, D" }
+      "defaults": { "key_a": "X", "key_b": "C", "key_z": "Z, Space", "key_start": "Return", "key_l": "Q", "key_r": "E", "key_c_up": "I", "key_c_down": "K", "key_c_left": "J", "key_c_right": "L", "key_d_up": "T", "key_d_down": "G", "key_d_left": "F", "key_d_right": "H", "key_stick_up": "Up, W", "key_stick_down": "Down, S", "key_stick_left": "Left, A", "key_stick_right": "Right, D" },
+      "when": { "control_style": "n64" }
+    },
+    {
+      "id": "modern_mouse_left", "label": "Left mouse button", "group": "Controls", "advanced": true,
+      "help": "What it does while the mouse is captured. The in-game menu offers every action.",
+      "choices": [
+        { "label": "Fire", "set": { "modern_mouse_left": "z" } },
+        { "label": "Other fire mode / zoom", "set": { "modern_mouse_left": "d_up" } },
+        { "label": "Jump", "set": { "modern_mouse_left": "r" } },
+        { "label": "Next kid/gadget", "set": { "modern_mouse_left": "a" } },
+        { "label": "Previous kid/gadget", "set": { "modern_mouse_left": "b" } },
+        { "label": "Nothing", "set": { "modern_mouse_left": "none" } }
+      ],
+      "defaults": { "modern_mouse_left": "z" },
+      "when": { "mouse": "on", "control_style": "modern" }
+    },
+    {
+      "id": "modern_mouse_right", "label": "Right mouse button", "group": "Controls", "advanced": true,
+      "help": "What it does while the mouse is captured. The in-game menu offers every action.",
+      "choices": [
+        { "label": "Fire", "set": { "modern_mouse_right": "z" } },
+        { "label": "Other fire mode / zoom", "set": { "modern_mouse_right": "d_up" } },
+        { "label": "Jump", "set": { "modern_mouse_right": "r" } },
+        { "label": "Next kid/gadget", "set": { "modern_mouse_right": "a" } },
+        { "label": "Previous kid/gadget", "set": { "modern_mouse_right": "b" } },
+        { "label": "Nothing", "set": { "modern_mouse_right": "none" } }
+      ],
+      "defaults": { "modern_mouse_right": "d_up" },
+      "when": { "mouse": "on", "control_style": "modern" }
+    },
+    {
+      "id": "modern_mouse_middle", "label": "Middle mouse button", "group": "Controls", "advanced": true,
+      "help": "What it does while the mouse is captured. The in-game menu offers every action.",
+      "choices": [
+        { "label": "Fire", "set": { "modern_mouse_middle": "z" } },
+        { "label": "Other fire mode / zoom", "set": { "modern_mouse_middle": "d_up" } },
+        { "label": "Jump", "set": { "modern_mouse_middle": "r" } },
+        { "label": "Next kid/gadget", "set": { "modern_mouse_middle": "a" } },
+        { "label": "Previous kid/gadget", "set": { "modern_mouse_middle": "b" } },
+        { "label": "Nothing", "set": { "modern_mouse_middle": "none" } }
+      ],
+      "defaults": { "modern_mouse_middle": "a" },
+      "when": { "mouse": "on", "control_style": "modern" }
+    },
+    {
+      "id": "modern_keys", "label": "Keyboard", "group": "Controls",
+      "help": "Up to 2 keys per action, for player 1. Escape opens the settings menu; F11 switches fullscreen.",
+      "bindings": {
+        "separator": ", ", "max": 2,
+        "actions": [
+          { "label": "Next kid/gadget", "key": "modern_key_a" },
+          { "label": "Previous kid/gadget", "key": "modern_key_b" },
+          { "label": "Fire", "key": "modern_key_z" },
+          { "label": "Pause", "key": "modern_key_start" },
+          { "label": "Not used (L)", "key": "modern_key_l" },
+          { "label": "Jump", "key": "modern_key_r" },
+          { "label": "Move forward", "key": "modern_key_c_up" },
+          { "label": "Move back", "key": "modern_key_c_down" },
+          { "label": "Sidestep left", "key": "modern_key_c_left" },
+          { "label": "Sidestep right", "key": "modern_key_c_right" },
+          { "label": "Other fire mode / zoom (up)", "key": "modern_key_d_up" },
+          { "label": "Fire mode / zoom (down)", "key": "modern_key_d_down" },
+          { "label": "Fire mode / zoom (left)", "key": "modern_key_d_left" },
+          { "label": "Fire mode / zoom (right)", "key": "modern_key_d_right" },
+          { "label": "Look up", "key": "modern_key_stick_up" },
+          { "label": "Look down", "key": "modern_key_stick_down" },
+          { "label": "Turn left", "key": "modern_key_stick_left" },
+          { "label": "Turn right", "key": "modern_key_stick_right" }
+        ]
+      },
+      "defaults": { "modern_key_a": "E", "modern_key_b": "Q", "modern_key_z": "Z, Left Ctrl", "modern_key_start": "Return", "modern_key_l": "X", "modern_key_r": "Space", "modern_key_c_up": "W", "modern_key_c_down": "S", "modern_key_c_left": "A", "modern_key_c_right": "D", "modern_key_d_up": "F", "modern_key_d_down": "G", "modern_key_d_left": "R", "modern_key_d_right": "T", "modern_key_stick_up": "Up", "modern_key_stick_down": "Down", "modern_key_stick_left": "Left", "modern_key_stick_right": "Right" },
+      "when": { "control_style": "modern" }
     }
   ],
   "saves": ["{data}/controllerpak.mpk", "{data}/settings.cfg"],

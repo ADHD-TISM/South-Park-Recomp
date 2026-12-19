@@ -73,6 +73,8 @@ def main():
     home = os.path.expanduser('~').replace('\\', '/').encode()
     if home in data or home.replace(b'/', b'\\') in data:
         fail('the program holds the path of this PC user folder')
+    if b'SP_WARP' in data or b'SP_TRACE_AIM' in data:
+        fail('a program is a test build: cmake -DSP_TEST_AIDS=OFF build (and build-br), then build')
 
     # The DXC pair must be v1.10.2611 from tools/fetch_dxc.py (the sums it checks), in both
     # build folders: RT64's v1.7.2212 dxil.dll may not be redistributed.
