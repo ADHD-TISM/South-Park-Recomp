@@ -927,6 +927,31 @@ static void widen_backdrop(uint8_t* rdram, uint32_t dl_address, float widen) {
     }
 }
 
+namespace {
+    std::atomic<uint32_t> render_backlog_max{ 0 }, present_backlog_max{ 0 };
+    std::atomic<uint32_t> frame_wait_timeouts{ 0 };   // send_dl's wait gave up (200 ms)
+}
+
+// log_level = verbose: how far the picture is behind the game. Graphics thread (it alone
+// advances state->workloadId and state->presentId).
+static void note_backlog(RT64::Application* app) {
+    uint64_t drawn = 0, shown = 0;
+    {
+        std::scoped_lock lock(app->workloadQueue->workloadIdMutex);
+        drawn = app->workloadQueue->workloadId;
+    }
+    {
+        std::scoped_lock lock(app->presentQueue->completedPresentIdMutex);
+        shown = app->presentQueue->completedPresentId;
+    }
+    const uint32_t render = (uint32_t)(app->state->workloadId - drawn);
+    const uint32_t present = (uint32_t)(app->state->presentId - shown);
+    uint32_t old = render_backlog_max.load();
+    while (render > old && !render_backlog_max.compare_exchange_weak(old, render)) {}
+    old = present_backlog_max.load();
+    while (present > old && !present_backlog_max.compare_exchange_weak(old, present)) {}
+}
+
 void sp::renderer::RT64Context::send_dl(const OSTask* task) {
     // Widescreen: repeat flat backdrop grids (star sky) out to the window edges.
     static const bool backdrop_off = std::getenv("SP_NO_BACKDROP_WIDEN") != nullptr;
@@ -979,6 +1004,23 @@ void sp::renderer::RT64Context::send_dl(const OSTask* task) {
     app->interpreter->loadUCodeGBI(task->t.ucode & 0x3FFFFFF, task->t.ucode_data & 0x3FFFFFF, true);
     app->processDisplayLists(app->core.RDRAM, task->t.data_ptr & 0x3FFFFFF, 0, true);
     sp_debug3("dl end", (uint32_t)task->t.data_ptr, 0, 0);
+    note_backlog(app.get());
+    // At most one game frame waits to be drawn behind the one RT64 is drawing: hold the game here
+    // until the frame before this one is drawn (200 ms at most). Without it, on a GPU slower than
+    // the game, the game ran up to 3 frames ahead and RT64's present thread skipped every other
+    // picture (a newer present was always waiting): with 40 ms of extra drawing time, 12 pictures
+    // a second at 24 game frames. With it every frame is shown (24 a second); the time from pad
+    // read to drawn frame is the same either way, and on a fast GPU nothing changes (measured with
+    // a slowed render thread, 2026-12-18).
+    {
+        const uint64_t want = app->state->workloadId > 1 ? app->state->workloadId - 1 : 0;
+        std::unique_lock lock(app->workloadQueue->workloadIdMutex);
+        const bool drawn = app->workloadQueue->workloadIdCondition.wait_for(lock, std::chrono::milliseconds(200),
+            [&] { return app->workloadQueue->workloadId >= want || !app->workloadQueue->threadsRunning; });
+        if (!drawn) {
+            frame_wait_timeouts.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
 }
 
 void sp::renderer::RT64Context::update_screen() {
@@ -1047,6 +1089,7 @@ void sp::renderer::RT64Context::update_screen() {
     }
     // The present reads the frame the replay drew, still with the main loop waiting.
     app->updateScreen();
+    note_backlog(app.get());
 }
 
 void sp::renderer::RT64Context::shutdown() {
@@ -1158,6 +1201,18 @@ void sp::renderer::RT64Context::send_dummy_workload(uint32_t) {
 
 std::unique_ptr<ultramodern::renderer::RendererContext> sp::renderer::create_render_context(uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode) {
     return std::make_unique<sp::renderer::RT64Context>(rdram, window_handle, developer_mode);
+}
+
+uint32_t sp::take_render_backlog() {
+    return render_backlog_max.exchange(0);
+}
+
+uint32_t sp::take_present_backlog() {
+    return present_backlog_max.exchange(0);
+}
+
+uint32_t sp::take_frame_wait_timeouts() {
+    return frame_wait_timeouts.exchange(0);
 }
 
 uint64_t sp::presented_pictures() {

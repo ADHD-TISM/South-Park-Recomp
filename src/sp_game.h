@@ -137,6 +137,12 @@ namespace sp {
     // Pictures the renderer has shown (swap chain presents, Match display's in-between pictures
     // included) since start (sp_render.cpp). With gfx_tasks, feeds the FPS counter.
     uint64_t presented_pictures();
+    // The most frames handed to the renderer but not yet drawn (render) and not yet fully shown
+    // (present) since the last read; reading resets them (sp_render.cpp). For log_level = verbose.
+    uint32_t take_render_backlog();
+    uint32_t take_present_backlog();
+    // How often send_dl's wait for the previous frame gave up (200 ms) since the last read.
+    uint32_t take_frame_wait_timeouts();
 
     // Put a thread context in FR=1 FPU mode (sp_os.cpp).
     void enable_fr_mode(uint8_t* rdram, recomp_context* ctx);

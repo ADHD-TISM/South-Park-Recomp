@@ -915,9 +915,16 @@ namespace {
             if (since == 0 || now - since >= 1000) {
                 const uint32_t tasks = sp::gfx_tasks.load(std::memory_order_relaxed);
                 const uint64_t shown = sp::presented_pictures();
-                if (since != 0) {
-                    fprintf(stderr, "[stats] %u ms: game %u frames, shown %llu pictures in %u ms\n", now,
-                        tasks - tasks_then, (unsigned long long)(shown - shown_then), now - since);
+                if (since == 0) {
+                    // Just switched on: the backlog figures cover only the time verbose is on.
+                    sp::take_render_backlog();
+                    sp::take_present_backlog();
+                    sp::take_frame_wait_timeouts();
+                }
+                else {
+                    fprintf(stderr, "[stats] %u ms: game %u frames, shown %llu pictures in %u ms; backlog render %u present %u; waits over 200 ms %u\n", now,
+                        tasks - tasks_then, (unsigned long long)(shown - shown_then), now - since,
+                        sp::take_render_backlog(), sp::take_present_backlog(), sp::take_frame_wait_timeouts());
                 }
                 since = now;
                 tasks_then = tasks;
