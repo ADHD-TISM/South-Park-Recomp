@@ -123,10 +123,9 @@ namespace {
         "pad_stick = auto\n"
         "pad_c_stick = auto\n"
         "\n"
-        "# Turn and look speed of the gamepad and keyboard stick, in percent (10 to 200). Below 100\n"
-        "# turns and looks slower; above 100 a gamepad stick reaches the game's top speed with a\n"
-        "# smaller push (never faster). Looking applies to player 1 with the TO-ROCK layout (the\n"
-        "# game's default), where the stick looks.\n"
+        "# How fast the gamepad and keyboard stick turns and looks up and down, in percent (10 to 200).\n"
+        "# Modern style: 200 is twice as fast. N64 style: below 100 slower, above 100 a stick reaches the game's top\n"
+        "# speed with a smaller push, never faster, and look_sensitivity is for player 1 with TO-ROCK.\n"
         "turn_sensitivity = 100\n"
         "look_sensitivity = 100\n"
         "\n"
@@ -139,9 +138,10 @@ namespace {
         "# Log detail: normal, or verbose (adds a frame-rate line once a second to logs\\southpark.log,\n"
         "# and player 1's gamepad changes to logs\\southpark.pad.log, for a bug report; up to about\n"
         "# 15 MB an hour of play: set it back afterwards).\n"
+        "# Verbose also records the graphics card's last steps (Direct3D 12, from the next start), which can cost some speed.\n"
         "log_level = normal\n"
         "\n"
-        "# Mouse: on (a click in the window captures the mouse; it then aims like the N64 stick;\n"
+        "# Mouse: on (a click in the window captures the mouse; it then aims: directly in the Modern style, like the N64 stick in N64;\n"
         "# Escape lets it go) or off. Sensitivity 1 to 100. mouse_invert_y = yes: mouse up looks down.\n"
         "mouse = on\n"
         "mouse_sensitivity = 50\n"
@@ -198,10 +198,6 @@ void sp::reset_bindings(Settings& values, bool gamepad, void (*note)(const char*
     }
 }
 
-std::string sp::setting_key(const std::string& assignment) {
-    return lower(trim(assignment.substr(0, assignment.find('='))));
-}
-
 const char* const sp::action_names[18] = {
     "a", "b", "z", "start", "l", "r", "c_up", "c_down", "c_left", "c_right",
     "d_up", "d_down", "d_left", "d_right", "stick_up", "stick_down", "stick_left", "stick_right",
@@ -229,7 +225,7 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         error = "Setting needs the form key=value: " + assignment;
         return false;
     }
-    std::string key = setting_key(assignment);
+    std::string key = lower(trim(assignment.substr(0, equals)));
     std::string value = lower(trim(assignment.substr(equals + 1)));
     auto bad_value = [&] {
         error = "Bad value for setting \"" + key + "\": " + value;

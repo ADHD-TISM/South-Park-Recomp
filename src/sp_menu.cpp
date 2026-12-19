@@ -535,6 +535,29 @@ namespace {
         }
     }
 
+    // The action whose key list names mouse button `button` (RecompLauncher's Keyboard row takes a
+    // click): it then does that, not what its own row says. -1: none. `remove`: take it out of every list.
+    int action_of_click(int button, bool remove = false) {
+        const char* const names[3] = { "mouse left", "mouse middle", "mouse right" };
+        auto& table = sp::settings().bindings;
+        int action = -1;
+        for (int i = 0; i < 14; i++) {
+            const std::string key = sp::control_key(sp::settings(), std::string("key_") + sp::action_names[i]);
+            std::vector<std::string> kept = split_list(table[key]);
+            const auto end = std::remove(kept.begin(), kept.end(), names[button]);
+            if (end == kept.end()) {
+                continue;
+            }
+            action = i;
+            if (remove) {
+                kept.erase(end, kept.end());
+                table[key] = join_list(kept);
+                note_change(key.c_str());
+            }
+        }
+        return action;
+    }
+
     std::string pretty_keys(const std::string& list) {
         std::vector<std::string> names = split_list(list);
         for (std::string& name : names) {
@@ -566,6 +589,9 @@ namespace {
         case MouseSpeed: return std::to_string(set.mouse_sensitivity);
         case MouseUp: return set.mouse_invert_y ? "Looks down" : "Looks up";
         default: {
+            if (const int action = action_of_click(row - 18 - MouseLeft); action >= 0) {
+                return action_label(action);
+            }
             auto it = set.bindings.find(mouse_key(row - 18 - MouseLeft));
             return action_name_text(it != set.bindings.end() ? it->second : std::string());
         }
@@ -589,8 +615,8 @@ namespace {
             break;
         default: {
             std::string& value = set.bindings[mouse_key(row - MouseLeft)];
-            int at = -1;
-            for (int i = 0; i < 14; i++) {
+            int at = action_of_click(row - MouseLeft, true);
+            for (int i = 0; i < 14 && at < 0; i++) {
                 if (value == sp::action_names[i]) at = i;
             }
             int next = ((at + 1) + dir + 15) % 15 - 1;
@@ -1538,6 +1564,7 @@ sp::menu::Result sp::menu::capture_mouse(int button) {
         notice = "A mouse button cannot move the stick; nothing changed";
         return Result::None;
     }
+    action_of_click(button, true);
     const std::string key = mouse_key(button);
     std::string& value = sp::settings().bindings[key];
     if (value != sp::action_names[item]) {

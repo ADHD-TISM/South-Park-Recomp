@@ -64,8 +64,6 @@ namespace sp {
     // The 14 N64 buttons in binding order (a, b, z, start, l, r, c_up, c_down, c_left, c_right,
     // d_up, d_down, d_left, d_right); key_* adds stick_up/down/left/right after them.
     extern const char* const action_names[18];
-    // The name in "name = value", as apply_setting reads it.
-    std::string setting_key(const std::string& assignment);
     // The key in `bindings` and settings.cfg of control `name` (key_a, pad_r, ...) in the style in use.
     // Each style keeps its own controls: a switch changes none. Test: tests/control_style_test.cpp.
     std::string control_key(const Settings& values, const std::string& name);

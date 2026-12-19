@@ -112,6 +112,14 @@ namespace sp {
     // the process with gpu_lost_exit_code (in recomplauncher.json). Does not return. Any thread.
     constexpr int gpu_lost_exit_code = 6;
     [[noreturn]] void gpu_lost(const char* where, uint32_t code, uint32_t reason);
+    // gpu_lost leaves this file in the logs folder: the next run then records the card's last steps
+    // (RT64's renderDeviceTrace), so a second report says where the card stopped.
+    inline const wchar_t* const gpu_lost_file = L"gpu-lost.txt";
+    // Set by main before the renderer starts: record the card's last steps in this run. The renderer
+    // clears it if it has no record (Vulkan).
+    inline std::atomic_bool gpu_trace{ false };
+    // Writes that record to the log, if this run has one (sp_render.cpp).
+    void gpu_log_last_steps();
     // RDRAM base, for crash reports. Set at boot.
     extern uint8_t* rdram_base;
 

@@ -197,13 +197,97 @@ index 4857f22..24f2154 100644
  
      NLOHMANN_JSON_SERIALIZE_ENUM(UserConfiguration::Upscale2D, {
 diff --git a/src/d3d12/rt64_d3d12.cpp b/src/d3d12/rt64_d3d12.cpp
-index b5f04de..b170140 100644
+index b5f04de..a7649e4 100644
 --- a/src/d3d12/rt64_d3d12.cpp
 +++ b/src/d3d12/rt64_d3d12.cpp
-@@ -40,6 +40,16 @@ extern "C" {
+@@ -4,6 +4,8 @@
+ 
+ #include "rt64_d3d12.h"
+ 
++#include <iterator>
++
+ #include <unordered_set>
+ 
+ #ifdef __clang__
+@@ -40,6 +42,91 @@ extern "C" {
  #endif
  
  namespace RT64 {
++    // South Park port: the record D3D12 kept for renderDeviceTrace, to the log: for each command list the
++    // card had started and not finished, the steps around the one it stopped at, and a bad address if any.
++    static ID3D12Device *tracedDevice = nullptr;
++    static void logLastSteps() {
++        ID3D12Device *d3d = tracedDevice;
++        ID3D12DeviceRemovedExtendedData *record = nullptr;
++        if ((d3d == nullptr) || FAILED(d3d->QueryInterface(IID_PPV_ARGS(&record)))) {
++            return;
++        }
++
++        static const char *const names[] = { "SetMarker", "BeginEvent", "EndEvent", "DrawInstanced", "DrawIndexedInstanced", "ExecuteIndirect",
++            "Dispatch", "CopyBufferRegion", "CopyTextureRegion", "CopyResource", "CopyTiles", "ResolveSubresource", "ClearRenderTargetView",
++            "ClearUnorderedAccessView", "ClearDepthStencilView", "ResourceBarrier", "ExecuteBundle", "Present", "ResolveQueryData" };
++        // The steps around number `done` of a command list.
++        auto print = [](const char *what, const D3D12_AUTO_BREADCRUMB_NODE *node, UINT done) {
++            fprintf(stderr, "[gpu] %s %u of %u:", what, done, node->BreadcrumbCount);
++            // The history is a ring of the last 65536 steps.
++            const UINT oldest = (node->BreadcrumbCount > 65536) ? node->BreadcrumbCount - 65536 : 0;
++            for (UINT i = std::max((done > 6) ? done - 6 : 0, oldest); (i < done + 3) && (i < node->BreadcrumbCount); i++) {
++                const UINT op = UINT(node->pCommandHistory[i % 65536]);
++                fprintf(stderr, "%s", (i == done) ? " | not done:" : "");
++                if (op < std::size(names)) {
++                    fprintf(stderr, " %s", names[op]);
++                }
++                else {
++                    fprintf(stderr, " op %u", op);
++                }
++            }
++            fprintf(stderr, "\n");
++        };
++
++        D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT steps = {};
++        int stopped = 0, waiting = 0, finished = 0;
++        const HRESULT res = record->GetAutoBreadcrumbsOutput(&steps);
++        if (FAILED(res)) {
++            fprintf(stderr, "[gpu] no record of the last steps: 0x%08lX\n", res);
++        }
++        else {
++            for (const D3D12_AUTO_BREADCRUMB_NODE *node = steps.pHeadAutoBreadcrumbNode; node != nullptr; node = node->pNext) {
++                const UINT done = (node->pLastBreadcrumbValue != nullptr) ? *node->pLastBreadcrumbValue : 0;
++                if (node->BreadcrumbCount == 0) {
++                    continue;
++                }
++                else if (done >= node->BreadcrumbCount) {
++                    finished++;
++                }
++                else if (done == 0) {
++                    waiting++;
++                    if (waiting == 1) {
++                        print("a command list not started, or stopped at its first step, 0", node, 0);
++                    }
++                }
++                else if (++stopped <= 8) {
++                    print("a command list stopped after step", node, done);
++                }
++            }
++
++            // Nothing unfinished: the end of the first list shows at least what was drawn.
++            const D3D12_AUTO_BREADCRUMB_NODE *head = steps.pHeadAutoBreadcrumbNode;
++            if ((stopped + waiting == 0) && (head != nullptr) && (head->BreadcrumbCount > 0)) {
++                print("a finished command list, step", head, head->BreadcrumbCount);
++            }
++        }
++
++        D3D12_DRED_PAGE_FAULT_OUTPUT fault = {};
++        const bool hasFault = SUCCEEDED(record->GetPageFaultAllocationOutput(&fault)) && (fault.PageFaultVA != 0);
++        fprintf(stderr, "[gpu] command lists: %d stopped, %d not started, %d finished; bad address: ", stopped, waiting, finished);
++        fprintf(stderr, hasFault ? "0x%llX\n" : "none\n", (unsigned long long)(fault.PageFaultVA));
++        if (hasFault) {
++            fprintf(stderr, "[gpu] at that address: %s memory, %s freed memory\n", (fault.pHeadExistingAllocationNode != nullptr) ? "known" : "no known",
++                (fault.pHeadRecentFreedAllocationNode != nullptr) ? "recently" : "no recently");
++        }
++        record->Release();
++    }
++
 +    // South Park port: reports a failed call if the device is gone, or always if `fatal` (see RenderDeviceLost).
 +    static void checkDeviceLost(D3D12Device *device, const char *where, HRESULT res, bool fatal = false) {
 +        if (FAILED(res)) {
@@ -217,7 +301,7 @@ index b5f04de..b170140 100644
      static const uint32_t ShaderDescriptorHeapSize = 65536;
      static const uint32_t SamplerDescriptorHeapSize = 1024;
      static const uint32_t TargetDescriptorHeapSize = 16384;
-@@ -1274,12 +1284,29 @@ namespace RT64 {
+@@ -1274,12 +1361,29 @@ namespace RT64 {
      bool D3D12SwapChain::present(uint32_t textureIndex, RenderCommandSemaphore **waitSemaphores, uint32_t waitSemaphoreCount) {
          UINT syncInterval = vsyncEnabled ? 1 : 0;
          HRESULT res = d3d->Present(syncInterval, 0);
@@ -248,7 +332,7 @@ index b5f04de..b170140 100644
          }
      }
  
-@@ -1293,13 +1320,18 @@ namespace RT64 {
+@@ -1293,13 +1397,18 @@ namespace RT64 {
  
          for (uint32_t i = 0; i < textureCount; i++) {
              textures[i].releaseTargetHeap();
@@ -269,7 +353,7 @@ index b5f04de..b170140 100644
              return false;
          }
  
-@@ -1340,7 +1372,7 @@ namespace RT64 {
+@@ -1340,7 +1449,7 @@ namespace RT64 {
          assert(textureCount == textures.size());
  
          for (uint32_t i = 0; i < textureCount; i++) {
@@ -278,7 +362,7 @@ index b5f04de..b170140 100644
  
              textures[i].desc.width = width;
              textures[i].desc.height = height;
-@@ -1454,12 +1486,14 @@ namespace RT64 {
+@@ -1454,12 +1563,14 @@ namespace RT64 {
          HRESULT res = device->d3d->CreateCommandAllocator(commandListType, IID_PPV_ARGS(&commandAllocator));
          if (FAILED(res)) {
              fprintf(stderr, "CreateCommandAllocator failed with error code 0x%lX.\n", res);
@@ -293,7 +377,7 @@ index b5f04de..b170140 100644
              return;
          }
  
-@@ -2189,13 +2223,13 @@ namespace RT64 {
+@@ -2189,13 +2300,13 @@ namespace RT64 {
          for (uint32_t i = 0; i < signalSemaphoreCount; i++) {
              D3D12CommandSemaphore *interfaceSemaphore = static_cast<D3D12CommandSemaphore *>(signalSemaphores[i]);
              interfaceSemaphore->semaphoreValue++;
@@ -310,7 +394,7 @@ index b5f04de..b170140 100644
              interfaceFence->fenceValue++;
          }
      }
-@@ -2204,7 +2238,12 @@ namespace RT64 {
+@@ -2204,7 +2315,12 @@ namespace RT64 {
          assert(fence != nullptr);
  
          D3D12CommandFence *interfaceFence = static_cast<D3D12CommandFence *>(fence);
@@ -324,7 +408,7 @@ index b5f04de..b170140 100644
      }
  
      // D3D12Buffer
-@@ -2252,6 +2291,7 @@ namespace RT64 {
+@@ -2252,6 +2368,7 @@ namespace RT64 {
          HRESULT res = device->allocator->CreateResource(&allocationDesc, &resourceDesc, resourceStates, nullptr, &allocation, IID_PPV_ARGS(&d3d));
          if (FAILED(res)) {
              fprintf(stderr, "CreateResource failed with error code 0x%lX.\n", res);
@@ -332,7 +416,7 @@ index b5f04de..b170140 100644
              return;
          }
      }
-@@ -2270,8 +2310,8 @@ namespace RT64 {
+@@ -2270,8 +2387,8 @@ namespace RT64 {
              range.End = readRange->end;
          }
  
@@ -343,7 +427,7 @@ index b5f04de..b170140 100644
          return outputData;
      }
  
-@@ -2363,6 +2403,7 @@ namespace RT64 {
+@@ -2363,6 +2480,7 @@ namespace RT64 {
          HRESULT res = device->allocator->CreateResource(&allocationDesc, &resourceDesc, resourceStates, (desc.optimizedClearValue != nullptr) ? &optimizedClearValue : nullptr, &allocation, IID_PPV_ARGS(&d3d));
          if (FAILED(res)) {
              fprintf(stderr, "CreateResource failed with error code 0x%lX.\n", res);
@@ -351,7 +435,7 @@ index b5f04de..b170140 100644
              return;
          }
  
-@@ -2634,7 +2675,7 @@ namespace RT64 {
+@@ -2634,7 +2752,7 @@ namespace RT64 {
          psoDesc.pRootSignature = rootSignature->rootSignature;
          psoDesc.CS.pShaderBytecode = computeShader->d3d.data();
          psoDesc.CS.BytecodeLength = computeShader->d3d.size();
@@ -360,7 +444,7 @@ index b5f04de..b170140 100644
      }
  
      D3D12ComputePipeline::~D3D12ComputePipeline() {
-@@ -2748,7 +2789,7 @@ namespace RT64 {
+@@ -2748,7 +2866,7 @@ namespace RT64 {
  
          psoDesc.InputLayout = { inputElements.data(), UINT(inputElements.size()) };
  
@@ -369,15 +453,31 @@ index b5f04de..b170140 100644
      }
  
      D3D12GraphicsPipeline::~D3D12GraphicsPipeline() {
-@@ -3162,6 +3203,7 @@ namespace RT64 {
+@@ -3162,6 +3280,23 @@ namespace RT64 {
          HRESULT res;
          UINT adapterIndex = 0;
          IDXGIAdapter1 *adapterOption = nullptr;
 +        bool currentUserChoice = false;
++
++        // South Park port: the record of the card's last steps must be asked for before any device is made.
++        if (renderDeviceTrace) {
++            ID3D12DeviceRemovedExtendedDataSettings *settings = nullptr;
++            res = D3D12GetDebugInterface(IID_PPV_ARGS(&settings));
++            if (SUCCEEDED(res)) {
++                settings->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
++                settings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
++                settings->Release();
++            }
++            else {
++                renderDeviceTrace = false;
++            }
++            fprintf(stderr, "[gpu] record of the card's last steps: %s\n", renderDeviceTrace ? "on" : "not available on this Windows");
++        }
++
          while (renderInterface->dxgiFactory->EnumAdapters1(adapterIndex++, &adapterOption) != DXGI_ERROR_NOT_FOUND) {
              DXGI_ADAPTER_DESC1 adapterDesc;
              adapterOption->GetDesc1(&adapterDesc);
-@@ -3221,8 +3263,12 @@ namespace RT64 {
+@@ -3221,8 +3356,12 @@ namespace RT64 {
              // Pick this adapter and device if it has better feature support than the current one.
              bool preferOverNothing = (adapter == nullptr) || (d3d == nullptr);
              bool preferVideoMemory = adapterDesc.DedicatedVideoMemory > description.dedicatedVideoMemory;
@@ -392,7 +492,7 @@ index b5f04de..b170140 100644
              if (preferOption) {
                  if (d3d != nullptr) {
                      d3d->Release();
-@@ -3248,9 +3294,7 @@ namespace RT64 {
+@@ -3248,9 +3387,7 @@ namespace RT64 {
                      description.driverVersion = adapterVersion.QuadPart;
                  }
  
@@ -403,15 +503,34 @@ index b5f04de..b170140 100644
              }
              else {
                  deviceOption->Release();
-@@ -3263,6 +3307,8 @@ namespace RT64 {
+@@ -3263,6 +3400,15 @@ namespace RT64 {
              return;
          }
  
-+        fprintf(stderr, "RT64: D3D12 device: %s%s\n", description.name.c_str(), currentUserChoice ? " (gpu setting)" : "");
++        fprintf(stderr, "RT64: D3D12 device: %s%s, driver %u.%u.%u.%u\n", description.name.c_str(), currentUserChoice ? " (gpu setting)" : "",
++            uint32_t(description.driverVersion >> 48) & 0xFFFF, uint32_t(description.driverVersion >> 32) & 0xFFFF,
++            uint32_t(description.driverVersion >> 16) & 0xFFFF, uint32_t(description.driverVersion) & 0xFFFF);
++
++        if (renderDeviceTrace) {
++            tracedDevice = d3d;
++            renderDeviceLastSteps = logLastSteps;
++        }
 +
          D3D12MA::ALLOCATOR_DESC allocatorDesc = {};
          allocatorDesc.pDevice = d3d;
          allocatorDesc.pAdapter = adapter;
+@@ -3588,6 +3734,11 @@ namespace RT64 {
+ 
+     void D3D12Device::release() {
+         if (d3d != nullptr) {
++            if (tracedDevice == d3d) {   // Automatic can go on with Vulkan: no record to ask for then
++                renderDeviceLastSteps = nullptr;
++                tracedDevice = nullptr;
++            }
++
+             d3d->Release();
+             d3d = nullptr;
+         }
 diff --git a/src/gbi/rt64_gbi.cpp b/src/gbi/rt64_gbi.cpp
 index 7006549..f9900f0 100644
 --- a/src/gbi/rt64_gbi.cpp
@@ -1042,10 +1161,10 @@ index 9e83151..310e377 100644
          };
  
 diff --git a/src/rhi/rt64_render_interface.h b/src/rhi/rt64_render_interface.h
-index a470113..6edeb3a 100644
+index a470113..b3d9996 100644
 --- a/src/rhi/rt64_render_interface.h
 +++ b/src/rhi/rt64_render_interface.h
-@@ -4,11 +4,61 @@
+@@ -4,11 +4,67 @@
  
  #pragma once
  
@@ -1097,6 +1216,12 @@ index a470113..6edeb3a 100644
 +    // `code`: the failed call's result; `reason`: why the device was removed (D3D12), 0 if it was not or not known.
 +    typedef void (*RenderDeviceLostHandler)(const char *where, uint32_t code, uint32_t reason);
 +    inline std::atomic<RenderDeviceLostHandler> renderDeviceLostHandler{ nullptr };
++
++    // South Park port: set before the device is created, D3D12 keeps a record of the card's last steps
++    // (DRED) and the log gets it when the device is lost. It costs some speed, so it is off by default.
++    inline std::atomic<bool> renderDeviceTrace{ false };
++    // Writes that record to the log; null without one. For the lost handler to call.
++    inline std::atomic<void (*)()> renderDeviceLastSteps{ nullptr };
 +
 +    inline void RenderDeviceLost(const char *where, uint32_t code, uint32_t reason) {
 +        if (RenderDeviceLostHandler handler = renderDeviceLostHandler.load()) {
@@ -1313,7 +1438,7 @@ index 065a701..3688650 100644
  }
 \ No newline at end of file
 diff --git a/src/vulkan/rt64_vulkan.cpp b/src/vulkan/rt64_vulkan.cpp
-index c814269..f54aba0 100644
+index c814269..fffbbeb 100644
 --- a/src/vulkan/rt64_vulkan.cpp
 +++ b/src/vulkan/rt64_vulkan.cpp
 @@ -813,6 +813,7 @@ namespace RT64 {
@@ -1414,12 +1539,17 @@ index c814269..f54aba0 100644
              bool preferDeviceTypeScore = (deviceTypeScore > currentDeviceTypeScore);
              bool preferOption = preferDeviceTypeScore;
              if (preferOption) {
-@@ -3471,6 +3504,10 @@ namespace RT64 {
+@@ -3471,6 +3504,15 @@ namespace RT64 {
              }
          }
  
 +        if (physicalDevice != VK_NULL_HANDLE) {
-+            fprintf(stderr, "RT64: Vulkan device: %s%s\n", description.name.c_str(), (currentDeviceTypeScore >= 100) ? " (gpu setting)" : "");
++            // NVIDIA packs its driver version its own way, AMD as Vulkan does; the raw number is there for the others.
++            const uint32_t driver = uint32_t(description.driverVersion);
++            const bool nvidia = description.vendor == RenderDeviceVendor::NVIDIA;
++            fprintf(stderr, "RT64: Vulkan device: %s%s, driver %u.%u.%u (0x%08X)\n", description.name.c_str(), (currentDeviceTypeScore >= 100) ? " (gpu setting)" : "",
++                nvidia ? (driver >> 22) : VK_VERSION_MAJOR(driver), nvidia ? ((driver >> 14) & 0xFF) : VK_VERSION_MINOR(driver),
++                nvidia ? ((driver >> 6) & 0xFF) : VK_VERSION_PATCH(driver), driver);
 +        }
 +
          if (physicalDevice == VK_NULL_HANDLE) {

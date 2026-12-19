@@ -759,6 +759,13 @@ Iguana / Acclaim, Turok 2 engine.
   still moves while held; quit with the menu open (window close and Quit game): exit 0 in
   about 0.4 s; real-key swallow test (held Enter on Resume, fresh Enter, Alt+Enter) passes;
   `tools/chain.sh 4 8000 280 600`: 4 level ends, 0 problem lines.
+- For v0.3.3 (2026-12-19): the 8 minor points of the v0.3.2 reviews, and more in the log when the graphics card stops.
+  - Log: `[gpu]` line with the picture settings at start, driver version in the `RT64: ... device` line; on a lost
+    device also the time, game mode, level and game frames. With `log_level = verbose`, or when the last run lost the
+    card (`logs\gpu-lost.txt`, removed by a normal end), D3D12 records the card's last steps (DRED, RT64's
+    `renderDeviceTrace`) and the log names the step each unfinished command list stopped at. Test: `SP_GPU_LOST=N` (Windows
+    gives no steps for a device the program removed itself, only after a real hang: 0 lists there is right).
+  - Mouse buttons named in a key list ("mouse left", "mouse middle", "mouse right": RecompLauncher's Keyboard row) work.
 - RELEASED v0.3.2 on 2026-12-18, both repositories (USA tag at 6039eb2; Brazil tag in its own repository): Modern
   controls and frame pacing. Windows zips: USA sha256 071bf54e..., Brazil 153cf70d..., source 00e98ea3...; VirusTotal
   0 for every file; pkgtest 15/15 each; chains of 4 levels in each style and 2 levels in the Brazil program, 0 problem

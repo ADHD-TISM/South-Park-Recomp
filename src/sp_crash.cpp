@@ -679,6 +679,17 @@ bool sp::crash_box_main(int argc, char** argv) {
     return true;
 }
 
+// Seconds since this process started.
+static ULONGLONG process_seconds() {
+    FILETIME start, end, kernel, user, now;
+    if (!GetProcessTimes(GetCurrentProcess(), &start, &end, &kernel, &user)) {
+        return 0;
+    }
+    GetSystemTimeAsFileTime(&now);
+    auto ticks = [](const FILETIME& time) { return ((ULONGLONG)time.dwHighDateTime << 32) | time.dwLowDateTime; };
+    return (ticks(now) - ticks(start)) / 10000000;
+}
+
 void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
     // Several threads find out at about the same time: the first one reports and ends the
     // process. The rest wait here, so none goes on with a null buffer and crashes first.
@@ -689,6 +700,28 @@ void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
     out("[gpu] graphics device lost: %s failed with 0x%08X, device removed reason 0x%08X%s\n", where, code, reason,
         reason == 0x887A0005 ? " (removed)" : reason == 0x887A0006 ? " (hung)" : reason == 0x887A0007 ? " (reset)"
         : reason == 0x887A0020 ? " (driver internal error)" : reason == 0x887A0001 ? " (invalid call)" : reason == 0 ? " (not removed, or not known)" : "");
+    // Where the game was: "after the intro" and the like.
+    if (sp::rdram_base != nullptr) {
+        uint32_t mode, episode, stage;
+        std::memcpy(&mode, sp::rdram_base + sp::ram::mode, 4);
+        std::memcpy(&episode, sp::rdram_base + sp::ram::episode, 4);
+        std::memcpy(&stage, sp::rdram_base + sp::ram::stage, 4);
+        out("[gpu] %llu s after the start, game mode %u, level %u-%u, %u game frames\n",
+            (unsigned long long)process_seconds(), mode, episode, stage, sp::gfx_tasks.load());
+    }
+    if (dump_folder[0] != 0) {
+        wchar_t path[MAX_PATH + 32];
+        _snwprintf_s(path, _TRUNCATE, L"%s\\%s", dump_folder, sp::gpu_lost_file);
+        CreateDirectoryW(dump_folder, nullptr); // there already when the log is in it
+        const HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file != INVALID_HANDLE_VALUE) {
+            static const char text[] = "The graphics card stopped in the last run. The next run writes more about it to southpark.log.\r\n";
+            DWORD written = 0;
+            WriteFile(file, text, sizeof text - 1, &written, nullptr);
+            CloseHandle(file);
+        }
+    }
+    sp::gpu_log_last_steps();   // last: it asks the driver, which may hang (the report's time limit still runs)
     InterlockedExchange64(&gpu_since, 0); // the message box may stay up as long as the player likes
     // RecompLauncher shows its own message for the exit code; a box would block it.
     if (std::getenv("RECOMPLAUNCHER") == nullptr) {

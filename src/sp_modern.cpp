@@ -120,8 +120,24 @@ extern "C" void sp_modern_player(uint8_t* rdram, recomp_context* ctx) {
     }
 #endif
     const int port = MEM_H(pad_index_at, (gpr)(int32_t)player);
+    if (port < 0 || port >= 4) {
+        return;
+    }
+    // Climbing tilts the view up the wall. The N64 code eases it back to the middle after a jump off
+    // it; here it eases back to where the player looked before the climb, unless they look themselves.
+    static float pitch_before[4] = {};
+    static bool after_climb[4] = {};
+    static uint32_t last_update[4] = {};
+    const uint32_t now = SDL_GetTicks();
+    const bool gap = now - std::exchange(last_update[port], now) > 1000;   // another level, or a long pause
     sp::ModernInput in;
-    if (port < 0 || port >= 4 || !sp::read_modern_input(port, in)) {
+    const bool modern = sp::read_modern_input(port, in);
+    const bool climbing = MEM_H(state_at, (gpr)(int32_t)player) == state_climb;
+    if ((gap || !modern) && !climbing) {   // a pause on the wall keeps it
+        after_climb[port] = false;
+        pitch_before[port] = 0.0f;
+    }
+    if (!modern) {
         return;
     }
     // The game's own step from pad to actions, now instead of at the end of the last frame: a
@@ -140,12 +156,8 @@ extern "C" void sp_modern_player(uint8_t* rdram, recomp_context* ctx) {
     write_float(rdram, sidestep_at, player, in.move_x);
     write_float(rdram, walk_at, player, in.move_y);
 
-    // Climbing tilts the view up the wall. The N64 code eases it back to the middle after a jump off
-    // it; here it eases back to where the player looked before the climb, unless they look themselves.
-    static float pitch_before[4] = {};
-    static bool after_climb[4] = {};
     const float pitch = read_float(rdram, pitch_at, player);
-    if (MEM_H(state_at, (gpr)(int32_t)player) == state_climb) {
+    if (climbing) {
         after_climb[port] = true;
         // On a climbable wall the game turns the player to face it, and the look only moves the
         // head: that code (func_00234424) stays in charge, with this look as an N64 stick.

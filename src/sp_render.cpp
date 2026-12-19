@@ -432,6 +432,7 @@ sp::renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Wi
 
     // A lost graphics device (driver reset) ends the game with a message instead of a crash.
     RT64::renderDeviceLostHandler = sp::gpu_lost;
+    RT64::renderDeviceTrace = sp::gpu_trace.load();
 
     // Create the RT64 application.
     app = std::make_unique<RT64::Application>(appCore, appConfig);
@@ -481,6 +482,7 @@ sp::renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Wi
     setup_result = map_setup_result(app->setup(thread_id));
     // Get the API that RT64 chose.
     chosen_api = map_graphics_api(app->chosenGraphicsAPI);
+    sp::gpu_trace = RT64::renderDeviceLastSteps.load() != nullptr;
     if (setup_result != ultramodern::renderer::SetupResult::Success) {
         app = nullptr;
         return;
@@ -1201,6 +1203,12 @@ void sp::renderer::RT64Context::send_dummy_workload(uint32_t) {
 
 std::unique_ptr<ultramodern::renderer::RendererContext> sp::renderer::create_render_context(uint8_t* rdram, ultramodern::renderer::WindowHandle window_handle, bool developer_mode) {
     return std::make_unique<sp::renderer::RT64Context>(rdram, window_handle, developer_mode);
+}
+
+void sp::gpu_log_last_steps() {
+    if (void (*log)() = RT64::renderDeviceLastSteps.load()) {
+        log();
+    }
 }
 
 uint32_t sp::take_render_backlog() {

@@ -93,12 +93,30 @@ int main(int argc, char** argv) {
     sp::settings().control_style = "modern";
     CHECK(bound("key_z") == "z, left ctrl" && bound("pad_z") == "x");
 
+    // A style switch saved into an older player's file adds its line and changes no other.
+    const std::string older = "# my notes\r\nversion = 1\r\nvolume = 40   # quiet\r\nkey_a = v\r\npad_r = dpdown, a\r\n";
+    CHECK(start(older));
+    sp::settings().control_style = "modern";
+    CHECK(sp::save_settings({ "control_style" }, error));
+    std::string saved = contents(file);
+    const size_t line = saved.find("control_style = modern\r\n");
+    CHECK(line != std::string::npos);
+    saved.erase(line, std::string("control_style = modern\r\n").size());
+    CHECK(saved == older);
+
     // A mouse button takes one action only, in either set.
     CHECK(!sp::apply_setting("modern_mouse_left = nonsense", error) && sp::apply_setting("modern_mouse_left = r", error));
 
     if (argc > 1) {
         const std::string old = contents(argv[1]);
         CHECK(!old.empty() && start(old) && sp::settings().control_style == "n64" && contents(file) == old);
+        sp::settings().control_style = "modern";
+        CHECK(sp::save_settings({ "control_style" }, error));
+        std::string switched = contents(file);
+        const size_t at = switched.find("control_style = modern");
+        CHECK(at != std::string::npos);
+        switched.erase(at, switched.find('\n', at) + 1 - at);
+        CHECK(switched == old);
     }
     std::filesystem::remove_all(folder);
     std::puts("ok");

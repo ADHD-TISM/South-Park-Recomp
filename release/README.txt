@@ -60,7 +60,7 @@ Settings menu
 Escape on the keyboard, or Select (Back) or the PS (Guide) button on a gamepad, opens the
 settings menu at any time. Up / down choose a row, left / right change it, Cross or Enter
 selects, Circle or Escape closes. It changes volume, window mode, picture shape, render resolution,
-picture filter, anti-aliasing, frame rate, gamepad sticks and look direction at once, and saves them to
+picture filter, anti-aliasing, frame rate, control style, gamepad sticks and look direction at once, and saves them to
 settings.cfg when it closes. "Quit game" ends the game.
 The game stands still while the menu is open.
 "More" opens a second page: "Test rumble" shakes every connected gamepad for half a
@@ -77,7 +77,9 @@ version and the licences.
 "Control style" switches between N64 (the game's own aiming and walking) and Modern. In
 Modern the mouse and the right stick turn the view at once, the view stays where you
 aim, and walking starts and stops quickly. Each style keeps its own keys and buttons; the
-Controls page shows and changes those of the style in use.
+Controls page shows and changes those of the style in use. Both styles share the rest: the
+sticks' jobs, the dead zone, mouse aim on or off, and all speeds. "Reset" sets the sticks'
+jobs and the mouse settings back for both.
 
 "Controls" opens the Controls page. The switch at its top shows one of two views:
 - Gamepad: a picture of a gamepad with what each button does in the game beside it (fire,
@@ -86,26 +88,30 @@ Controls page shows and changes those of the style in use.
 - Keyboard and mouse: each action with its keys. Choose one, press Enter, then the new
   key, or click a mouse button (left, middle or right). Below them: mouse aim on or off, mouse speed, mouse up and down, mouse buttons.
 "Reset" puts the shown view back to the defaults. Circle or Backspace goes back a page.
-The actions follow the game's own CONTROL TYPE (game Options): TO-ROCK (the default: the
+In the N64 style the actions follow the game's own CONTROL TYPE (game Options): TO-ROCK (the default: the
 stick looks and turns, the C buttons move) or BROWN-EYE (the stick moves and turns, C up
 and C down look). The page names the one in use. With BROWN-EYE, "Look up and down"
-swaps C up and C down, and the mouse's up and down press them.
+swaps C up and C down, and the mouse's up and down press them. The Modern style works the
+same with both; the page then names "Modern".
 
 Saving
 ------
 The game saves to a Controller Pak after a finished level. The pak is the file
 controllerpak.mpk in the data folder (a standard 32 KB pak image).
-In the "save new note?" box the cursor starts on NO: press up, then A.
+In the "save new note?" box the cursor starts on NO: move up, then accept. Gamepad: up, then
+Cross (A on an Xbox pad). Keyboard: Up arrow, then E in the Modern style or X in the N64
+style (unless you changed those keys).
 
 Settings
 --------
 settings.cfg in the data folder, made on the first start, one commented line per option:
 volume, fullscreen, msaa, fxaa (off or on; not with filter fsr, and nearest turns sharp with it), resolution, filter (sharp, fsr, bilinear or nearest), aspect (original or expand = widescreen),
-framerate, sticks, invert_look, api, gpu (auto, nvidia, amd, intel, or part of the card's
+framerate, control_style (modern or n64), modern_invert_look (yes: in the Modern style, push up to
+look down), sticks, invert_look (the N64 style), api, gpu (auto, nvidia, amd, intel, or part of the card's
 name, for PCs with more than one graphics card), fps_counter (on shows game frames and shown
 pictures per second in the top-left corner; also in the in-game menu), monitor (primary,
 auto, or a monitor's name or part of it, as the log lists them at start), log_level
-(normal or verbose; "Log detail" in the menu).
+(normal or verbose; "Log detail" in the menu; verbose can cost some speed).
 Any option also works on the command line:  --set aspect=expand
 
 Controls can be changed there too (the Modern style's have modern_ before the name, as in
@@ -121,9 +127,10 @@ pad_stick (the N64 stick) and pad_c_stick (the C buttons) name a stick: auto (fo
 mouse_invert_y (yes: mouse up looks down), mouse_left, mouse_middle, mouse_right (one N64
 button each: a, b, z, start, l, r, c_up, ..., d_right, or none).
 turn_sensitivity and look_sensitivity (10 to 200, percent; also "Turn speed" and "Look
-speed" in the in-game menu) scale the gamepad and keyboard stick: below 100 slower, above
-100 a gamepad stick reaches the game's top speed with a smaller push (never faster; keys
-already push fully). Look speed applies to player 1 with the TO-ROCK control type.
+speed" in the in-game menu) scale the gamepad and keyboard stick. Modern style: 200 is twice
+as fast, 50 half as fast, for every player. N64 style: below 100 slower, above 100 a gamepad
+stick reaches the game's top speed with a smaller push (never faster; keys already push
+fully), and Look speed applies to player 1 with the TO-ROCK control type.
 deadzone (0 to 50, percent of a full push, default 15): the gamepad aim stick does
 nothing until pushed this far, then moves from slow to full speed over the rest of the
 push (0 and 5 leave only the game's own small dead zone). Raise it if the view creeps on
@@ -135,6 +142,9 @@ Data folder
 "userdata" beside the program. Pass --data <folder> to use another one.
 It holds settings.cfg, controllerpak.mpk, the checked ROM copy and logs\southpark.log.
 If the game fails, send logs\southpark.log with your report.
+If the graphics card stopped (exit code 6), start the game once more: that run records the
+card's last steps (Direct3D 12 only; it can be a little slower), so if it stops again, the log
+says more. gpu-lost.txt in the logs folder turns this on; it goes away after a normal run.
 After a crash the logs folder also holds southpark.dmp, a small memory snapshot (under
 1 MB, about 2 MB after a stack overflow) for finding the cause. It stays on this PC; nothing
 is sent anywhere. It holds folder paths that can show your Windows user name, so send it only

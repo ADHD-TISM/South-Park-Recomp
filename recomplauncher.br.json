@@ -115,7 +115,7 @@
     },
     {
       "id": "log_level", "label": "Log detail", "group": "Game", "advanced": true,
-      "help": "Verbose adds player 1's gamepad presses and stick moves and a frame-rate line each second to the log, for a bug report (up to about 15 MB an hour of play). Set it back afterwards.",
+      "help": "Verbose adds player 1's gamepad presses and stick moves and a frame-rate line each second to the log, for a bug report (up to about 15 MB an hour of play). Set it back afterwards. Verbose can cost some speed, all of it from the next start.",
       "choices": [
         { "label": "Normal", "set": { "log_level": "normal" } },
         { "label": "Verbose", "set": { "log_level": "verbose" } }
@@ -168,13 +168,13 @@
     },
     {
       "id": "turn_sensitivity", "label": "Turn speed", "group": "Controls",
-      "help": "Gamepad stick and keyboard, in percent. Below 100 turns slower. Above 100 a gamepad stick reaches the game's top turning speed with a smaller push; the game never turns faster than that, and keys already push fully. The mouse has its own speed.",
+      "help": "Gamepad stick and keyboard, in percent. Modern: 200 turns twice as fast. N64: below 100 turns slower; above 100 a gamepad stick reaches the game's top turning speed with a smaller push, never faster. The mouse has its own speed.",
       "slider": { "key": "turn_sensitivity", "min": 10, "max": 200, "step": 10, "format": "%.0f" },
       "defaults": { "turn_sensitivity": "100" }
     },
     {
       "id": "look_sensitivity", "label": "Look speed", "group": "Controls",
-      "help": "Looking up and down with the gamepad stick and keyboard, in percent, for player 1 with the game's default TO-ROCK control type (with BROWN-EYE the C buttons look). Above 100 a gamepad stick reaches the top speed with a smaller push.",
+      "help": "Looking up and down with the gamepad stick and keyboard, in percent. Modern: 200 is twice as fast. N64: for player 1 with the game's default TO-ROCK control type; above 100 a gamepad stick reaches the top speed with a smaller push.",
       "slider": { "key": "look_sensitivity", "min": 10, "max": 200, "step": 10, "format": "%.0f" },
       "defaults": { "look_sensitivity": "100" }
     },
@@ -208,7 +208,7 @@
     },
     {
       "id": "mouse", "label": "Mouse aim", "group": "Controls",
-      "help": "On: a click in the game window captures the mouse, which then aims like the N64 stick. Escape lets it go and opens the settings menu.",
+      "help": "On: a click in the game window captures the mouse, which then aims (in the N64 style, like the N64 stick). Escape lets it go and opens the settings menu.",
       "choices": [
         { "label": "On", "set": { "mouse": "on" } },
         { "label": "Off", "set": { "mouse": "off" } }
@@ -275,7 +275,7 @@
     },
     {
       "id": "keys", "label": "Keyboard", "group": "Controls",
-      "help": "Up to 2 keys per N64 button, for player 1. The game moves with the C buttons and aims with the stick. Escape opens the settings menu; F11 switches fullscreen.",
+      "help": "Up to 2 keys or mouse buttons (left, middle, right; not for the stick) per N64 button, for player 1. The game moves with the C buttons and aims with the stick. Escape opens the settings menu; F11 switches fullscreen.",
       "bindings": {
         "separator": ", ", "max": 2,
         "actions": [
@@ -346,7 +346,7 @@
     },
     {
       "id": "modern_keys", "label": "Keyboard", "group": "Controls",
-      "help": "Up to 2 keys per action, for player 1. Escape opens the settings menu; F11 switches fullscreen.",
+      "help": "Up to 2 keys or mouse buttons (left, middle, right; not for looking and turning) per action, for player 1. Escape opens the settings menu; F11 switches fullscreen.",
       "bindings": {
         "separator": ", ", "max": 2,
         "actions": [

@@ -51,7 +51,7 @@
 
 #include "recomp_overlays.inl"   // RecompiledFuncs/ or RecompiledFuncs.br/, see CMakeLists.txt
 
-static const std::string version_string = "0.3.2";
+static const std::string version_string = "0.3.3";
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 // Holds back the game's retrace message (events.cpp in ultramodern).
@@ -1272,7 +1272,7 @@ namespace {
             case SDL_MOUSEWHEEL:
                 if (mouse_captured.load(std::memory_order_relaxed) && event.wheel.y != 0) {
                     int steps = wheel_steps.load(std::memory_order_relaxed);   // get_input uses them up meanwhile
-                    while (!wheel_steps.compare_exchange_weak(steps, std::clamp(steps + (event.wheel.y > 0 ? 1 : -1), -4, 4), std::memory_order_relaxed)) {}
+                    while (!wheel_steps.compare_exchange_weak(steps, std::clamp(steps + std::clamp(event.wheel.y, -4, 4), -4, 4), std::memory_order_relaxed)) {}
                 }
                 break;
             case SDL_MOUSEMOTION:
@@ -1756,6 +1756,9 @@ namespace {
     int pad_aim_stick = 2, pad_c_stick = 1;
     // Mouse buttons (left, middle, right): index into bind_buttons, or -1.
     int mouse_actions[3] = { 2, 0, 5 };
+    // Mouse buttons named in a key_* list (bits as in mouse_buttons): RecompLauncher's Keyboard row
+    // takes a click too.
+    unsigned key_mouse[14] = {};
 
     std::vector<std::string> split_names(const std::string& text) {
         std::vector<std::string> out;
@@ -1815,8 +1818,16 @@ namespace {
         auto find = [&table](const std::string& name) { return table.find(sp::control_key(sp::settings(), name)); };
         for (int i = 0; i < BindCount; i++) {
             key_binds[i].clear();
+            if (i < bind_button_count) {
+                key_mouse[i] = 0;
+            }
             auto it = find(std::string("key_") + bind_names[i]);
             for (const std::string& name : split_names(it != table.end() ? it->second : std::string())) {
+                const int click = name == "mouse left" ? 0 : name == "mouse middle" ? 1 : name == "mouse right" ? 2 : -1;
+                if (click >= 0 && i < bind_button_count) {
+                    key_mouse[i] |= 1u << click;
+                    continue;
+                }
                 SDL_Scancode code = (SDL_Scancode)resolve_key_name(name.c_str());
                 if (code == SDL_SCANCODE_ESCAPE || code == SDL_SCANCODE_F11 || code == SDL_SCANCODE_F12) {
                     fprintf(stderr, "[sp] key_%s: \"%s\" is used by the port (settings menu, fullscreen, screenshot) and cannot be bound\n", bind_names[i], name.c_str());
@@ -1828,7 +1839,7 @@ namespace {
                     key_binds[i].push_back(code);
                 }
             }
-            if (key_binds[i].empty()) {
+            if (key_binds[i].empty() && (i >= bind_button_count || key_mouse[i] == 0)) {
                 fprintf(stderr, "[sp] key_%s has no usable key, so it does nothing on the keyboard (',' and '#' cannot be bound)\n", bind_names[i]);
             }
         }
@@ -1862,6 +1873,12 @@ namespace {
             for (int i = 0; it != table.end() && i < bind_button_count; i++) {
                 if (it->second == bind_names[i]) {
                     mouse_actions[m] = i;
+                }
+            }
+            // Named in a key list, the button does that action and not its own row's.
+            for (int i = 0; i < bind_button_count; i++) {
+                if (key_mouse[i] & (1u << m)) {
+                    mouse_actions[m] = -1;
                 }
             }
         }
@@ -2597,6 +2614,11 @@ namespace {
                         b |= bind_buttons[mouse_actions[m]];
                     }
                 }
+                for (int i = 0; i < bind_button_count; i++) {
+                    if (held & key_mouse[i]) {
+                        b |= bind_buttons[i];
+                    }
+                }
             }
             else {
                 last_mx = last_my = 0.0f;
@@ -3312,14 +3334,15 @@ bool sp::read_modern_input(int port, ModernInput& in) {
             std::lock_guard snapshot_lock{ key_snapshot_mutex };
             // As in get_input: Return does not count with Alt held or after Alt+Enter, and a key held
             // when the settings menu closed (Enter on Resume) counts only once it was let go.
-            static bool held_back[4] = {};
+            static std::array<bool, SDL_NUM_SCANCODES> held_back{};
             const bool hold = modern_look_hold.exchange(false);
-            auto look = [hold](int which) {
-                const bool down = key_snapshot.focused && std::any_of(key_binds[which].begin(), key_binds[which].end(),
-                    [](SDL_Scancode code) { return key_snapshot.keys[code] != 0 && !(key_snapshot.skip_return && code == SDL_SCANCODE_RETURN); });
-                bool& held = held_back[which - BindStickUp];
-                held = down && (held || hold);
-                return down && !held ? 1.0f : 0.0f;
+            for (size_t code = 0; code < held_back.size(); code++) {
+                held_back[code] = key_snapshot.keys[code] != 0 && (held_back[code] || hold);
+            }
+            auto look = [](int which) {
+                const bool down = key_snapshot.focused && std::any_of(key_binds[which].begin(), key_binds[which].end(), [](SDL_Scancode code) {
+                    return key_snapshot.keys[code] != 0 && !held_back[code] && !(key_snapshot.skip_return && code == SDL_SCANCODE_RETURN); });
+                return down ? 1.0f : 0.0f;
             };
             look_x += look(BindStickRight) - look(BindStickLeft);
             look_y += look(BindStickUp) - look(BindStickDown);
@@ -3478,6 +3501,7 @@ int main(int argc, char** argv) {
     }
     recomp::register_config_path(data_dir);
 
+    bool gpu_stopped_before = false;   // gpu-lost.txt was there
     // Settings: file first, then command line and environment overrides. The setup step
     // needs none (and must not write a settings file before the launcher writes its own).
     if (!prepare_mode) {
@@ -3496,6 +3520,19 @@ int main(int argc, char** argv) {
         const char* mode = std::getenv("RECOMPLAUNCHER_MODE");
         if (!fullscreen_given && mode != nullptr && std::strcmp(mode, "bigpicture") == 0) {
             sp::settings().fullscreen = true;
+        }
+        // The picture settings, for a report about the graphics card.
+        {
+            const sp::Settings& set = sp::settings();
+            fprintf(stderr, "[gpu] api %s, resolution %s, msaa %d, fxaa %s, filter %s, aspect %s, framerate %s, fullscreen %s\n", set.api.c_str(),
+                set.resolution.c_str(), set.msaa, set.fxaa ? "on" : "off", set.filter.c_str(), set.aspect.c_str(), set.framerate.c_str(), set.fullscreen ? "yes" : "no");
+            // Verbose, or the card stopped in an earlier run: record its last steps (D3D12; costs some speed).
+            std::error_code ec;
+            gpu_stopped_before = std::filesystem::exists(data_dir / "logs" / sp::gpu_lost_file, ec);
+            if (gpu_stopped_before) {
+                fprintf(stderr, "[gpu] the graphics card stopped in an earlier run\n");
+            }
+            sp::gpu_trace.store(gpu_stopped_before || set.log_verbose);
         }
         // GPU choice: passed to RT64's device pick (D3D12 and Vulkan, runtime patch) through the
         // process environment, read once when the device is created. "auto" leaves RT64's own pick.
@@ -3669,5 +3706,10 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
     timeEndPeriod(1);
 #endif
+    if (gpu_stopped_before && sp::gpu_trace.load()) {
+        // This run had the record on and ended normally: the next one needs no record of the graphics card's steps.
+        std::error_code ec;
+        std::filesystem::remove(data_dir / "logs" / sp::gpu_lost_file, ec);
+    }
     return EXIT_SUCCESS;
 }
