@@ -17,6 +17,19 @@ namespace sp {
 
         // Window thread. Changed: a setting in sp::settings() changed and must be applied.
         Result press(Key key);
+        // The mouse over the open menu, in its 480x360 layout. click: 0 moved (selects the row under
+        // it), 1 left click (as Ok), -1 right click (as Left). Window thread.
+        Result point(float x, float y, int click);
+        // True while the selected row is a number: only there does a held Left / Right repeat.
+        bool on_number();
+        // Changes whenever the menu opens, closes, turns to another page or tab, or starts or ends a
+        // wait for a control; 0 = closed. Window thread.
+        uint32_t place();
+        // Once after an update, for a settings file from before Modern: opens the menu on Control
+        // style. The answer is a chosen style, or the menu closed after it was on screen. Window thread.
+        void ask_control_style();
+        // The menu could not be drawn: a question still open goes away, unanswered.
+        void close_unseen_question();
         // Opens the menu (if closed) on its settings rows with `note` on the footer until the
         // cursor moves: "Player 1's gamepad was disconnected." Window thread.
         void open_with_note(const std::string& note);
@@ -81,6 +94,9 @@ namespace sp {
         uint32_t open_count();
         // True once the menu has been put into a display list since it was last opened.
         bool drawn_this_opening();
+        // The menu has closed, but the game's last picture still has it: the renderer draws that
+        // picture again without it before the game goes on (else the menu flashed up once more).
+        bool erase_owed();
         // The colour image (frame buffer address) the last drawn menu went into; 0 = none.
         uint32_t last_target();
 

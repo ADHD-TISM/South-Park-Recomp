@@ -219,6 +219,8 @@ std::string sp::resolved_pad_c_stick(const Settings& s) {
     return c != "none" && c == resolved_pad_stick(s) ? std::string("none") : c;
 }
 
+static bool style_missing = false;
+
 bool sp::apply_setting(const std::string& assignment, std::string& error) {
     size_t equals = assignment.find('=');
     if (equals == std::string::npos) {
@@ -277,6 +279,7 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         current.framerate = value;
     }
     else if (key == "control_style") {
+        style_missing = false;   // set here, by the file or by --set
         if (!one_of(value, { "n64", "modern" })) {
             return bad_value();
         }
@@ -613,7 +616,12 @@ namespace {
     }
 }
 
+bool sp::control_style_missing() {
+    return style_missing;
+}
+
 bool sp::load_settings(const std::filesystem::path& config_dir, std::string& error) {
+    style_missing = false;
     std::filesystem::path path = config_dir / "settings.cfg";
     settings_path = path;
     std::string text;
@@ -659,6 +667,7 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
         return true;
     }
     bool ok = true;
+    style_missing = true;
     if (has_bom(text)) {
         text.erase(0, 3);
     }
@@ -694,6 +703,10 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
         error = "settings.cfg is from a newer version of the game (format " + std::to_string(file_version) +
             ", this one reads " + std::to_string(settings_version) + "); settings it does not know are "
             "ignored and menu changes will not be saved, so the file is kept";
+    }
+    // A file that takes no save: the question would come back at every start.
+    if (file_version > settings_version || (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_READONLY) != 0) {
+        style_missing = false;
     }
     return ok;
 }

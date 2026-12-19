@@ -1041,7 +1041,8 @@ void sp::renderer::RT64Context::update_screen() {
     bool replay = false;
     // Not while a config change asked for is still queued behind this update (a scale picked in
     // the menu): the next update, after it, redraws the menu at the new scale.
-    if (have_last_task && updates_since_list >= gate && ultramodern_hold_retrace.load(std::memory_order_relaxed) && sp::menu::is_open() && sp::menu::scale_ready() &&
+    const bool erasing = sp::menu::erase_owed();   // just closed: one last redraw, without it
+    if (have_last_task && updates_since_list >= gate && ultramodern_hold_retrace.load(std::memory_order_relaxed) && (erasing || (sp::menu::is_open() && sp::menu::scale_ready())) &&
         sp::renderer::config_applied.load() >= sp::renderer::config_requested()) {
         // Only while the game's main loop waits for a message (see main_loop_queue); it then
         // stays in its receive until `replaying` is cleared below, after the present.
@@ -1072,7 +1073,7 @@ void sp::renderer::RT64Context::update_screen() {
     // Not drawn for this opening (it waits for its scale): the list may still hold the menu of
     // an earlier opening, so it is not replayed. This thread applies configs, so the scale cannot
     // change before the replay below.
-    if (replay && sp::menu::drawn_this_opening()) {
+    if (replay && (erasing || sp::menu::drawn_this_opening())) {
         app->state->rsp->reset();
         app->interpreter->loadUCodeGBI(last_task.t.ucode & 0x3FFFFFF, last_task.t.ucode_data & 0x3FFFFFF, true);
         app->processDisplayLists(app->core.RDRAM, last_task.t.data_ptr & 0x3FFFFFF, 0, true);

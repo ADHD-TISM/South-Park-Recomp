@@ -47,7 +47,7 @@ $env:SP_VOLUME = '50'; $env:SP_NOPAD = '1'; $env:SP_NOACTIVATE = '1'; $env:SP_MO
 $data = Join-Path $test 'recompdata'
 New-Item -ItemType Directory -Force $data | Out-Null
 $cfg = Join-Path $data 'settings.cfg'
-Set-Content -LiteralPath $cfg -Value "aspect = expand`nvolume = 50" -NoNewline
+Set-Content -LiteralPath $cfg -Value "aspect = expand`nvolume = 50`ncontrol_style = n64" -NoNewline
 $cfgBefore = Get-Content -LiteralPath $cfg -Raw
 $env:RECOMPLAUNCHER = '1'; $env:RECOMPLAUNCHER_MODE = 'desktop'; $env:RECOMPLAUNCHER_DATA = $data
 $env:SP_PAD_SCRIPT = '36000:START;36300:-;41000:START;41300:-;47000:START;47300:-;53000:A;53300:-;59000:START;59300:-'

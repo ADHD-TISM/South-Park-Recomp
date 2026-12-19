@@ -690,7 +690,8 @@ namespace {
         const bool warning_drawn = sp::menu::draw_count() - warned_draws >= 2;
         const bool menu_undrawable = GetTickCount() - warned_ms > 700 &&
             (sp::menu::last_draw_ms() == 0 || (int32_t)(sp::menu::last_draw_ms() - warned_ms) < 0);
-        if (warned && changes == warned_at && (warning_drawn || menu_undrawable)) {
+        // 500 ms: the second click of a double click on Quit game does not confirm.
+        if (warned && changes == warned_at && GetTickCount() - warned_ms > 500 && (warning_drawn || menu_undrawable)) {
             sp::menu::drop_settings();
             sp::menu::close_input();
             return true;
@@ -718,7 +719,8 @@ namespace {
     }
 
     // In-game settings menu (sp_menu.cpp).
-    void menu_key(sp::menu::Key key) {
+    template <class Press>
+    void menu_input(Press press) {
         // The key that closes the menu (Enter or A on Resume) is still held when the game reads
         // the controls again, and Enter is also N64 Start: the game's pause menu opened at once.
         // Set before the press, so no read can see the menu closed and the swallow not yet set.
@@ -731,7 +733,7 @@ namespace {
             modern_look_hold.store(true);
             key_snapshot.menu_open = true;
         }
-        switch (sp::menu::press(key)) {
+        switch (press()) {
         case sp::menu::Result::Changed:
             apply_live_settings();
             break;
@@ -782,6 +784,54 @@ namespace {
             break;
         }
     }
+
+    void menu_key(sp::menu::Key key) {
+        menu_input([key] { return sp::menu::press(key); });
+    }
+
+    // A direction held on a gamepad in the settings menu: again after 400 ms, then every 90 ms,
+    // only in the place where it was pressed (sp::menu::place).
+    struct MenuRepeat {
+        sp::menu::Key key{};
+        int control = 0;   // the D-pad button, or 100 + the stick axis
+        uint32_t place = 0, next = 0;
+    };
+    std::map<SDL_JoystickID, MenuRepeat> menu_repeats;
+
+    void menu_pad_direction(sp::menu::Key key, SDL_JoystickID which, int control) {
+        menu_repeats[which] = { key, control, sp::menu::place(), SDL_GetTicks() + 400 };
+        menu_key(key);
+    }
+
+    void stop_menu_repeat(SDL_JoystickID which, int control) {
+        auto it = menu_repeats.find(which);
+        if (it != menu_repeats.end() && it->second.control == control) {
+            menu_repeats.erase(it);
+        }
+    }
+
+    uint32_t menu_key_place = 0;    // where the menu was at the last key press, for held keys
+    bool menu_click_spent = false;  // a click changed the place: the rest of its double click does nothing
+
+    // The mouse in the settings menu: window pixels to the menu's 480x360 layout, which fills the
+    // 4:3 area in the middle of the window. click: as sp::menu::point.
+    void menu_mouse(int x, int y, int click) {
+        int width = 0, height = 0;
+        SDL_GetWindowSize(window, &width, &height);
+        const float scale = std::min(width / 480.0f, height / 360.0f);
+        if (scale <= 0.0f) {
+            return;
+        }
+        const float lx = (x - width / 2.0f) / scale + 240.0f, ly = (y - height / 2.0f) / scale + 180.0f;
+        if (click == 0) {
+            sp::menu::point(lx, ly, 0);
+        }
+        else {
+            menu_input([=] { return sp::menu::point(lx, ly, click); });
+        }
+    }
+
+    bool ask_control_style = false;   // set at start: the settings file is from before Modern
 
     // F12 just after the menu closed: the game was held, and the picture on screen (presents
     // repeat it) still has the menu. Taken once the game has drawn 2 new frames and 2 more
@@ -842,7 +892,8 @@ namespace {
     // SP_MENU_SCRIPT="ms:key;ms:key;..." (test aid): menu keys at times from the first call.
     // Keys: toggle, up, down, left, right, ok, back, shot (F12); also pad=NAME and key=NAME, a
     // gamepad button or keyboard key (SDL names) for the CONTROLS page while it waits for one;
-    // mouse=N clicks mouse button N; move=x,y moves the mouse and wheel=1 or -1 turns its wheel.
+    // mouse=N, mouse=N,x,y or mouse=N,x,y,2 (the second click of a double click) clicks mouse button N; point=x,y puts the pointer on that window pixel;
+    // btn=N presses gamepad button N (SDL's number), btn=-N lets it go; move=x,y moves the mouse and wheel=1 or -1 turns its wheel.
     void run_menu_script() {
         struct Step { uint32_t ms; sp::menu::Key key; std::string capture; };
         static const std::vector<Step> steps = [] {
@@ -866,7 +917,7 @@ namespace {
                             out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), entry.second, {} });
                         }
                     }
-                    if (name.rfind("pad=", 0) == 0 || name.rfind("key=", 0) == 0 || name.rfind("mouse=", 0) == 0 || name.rfind("move=", 0) == 0 || name.rfind("wheel=", 0) == 0 || name == "shot") {
+                    if (name.rfind("pad=", 0) == 0 || name.rfind("key=", 0) == 0 || name.rfind("mouse=", 0) == 0 || name.rfind("move=", 0) == 0 || name.rfind("wheel=", 0) == 0 || name.rfind("point=", 0) == 0 || name.rfind("btn=", 0) == 0 || name == "shot") {
                         out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), sp::menu::Key::Ok, name });
                     }
                 }
@@ -892,6 +943,20 @@ namespace {
                 add_mouse_motion(x, y);
                 fprintf(stderr, "[sp] menu script at %u ms: %s\n", step.ms, step.capture.c_str());
             }
+            else if (step.capture.rfind("point=", 0) == 0) {
+                SDL_Event motion{};
+                motion.type = SDL_MOUSEMOTION;
+                std::sscanf(step.capture.c_str() + 6, "%d,%d", &motion.motion.x, &motion.motion.y);
+                SDL_PushEvent(&motion);
+            }
+            else if (step.capture[0] == 'b') {   // btn=N
+                const int button = std::atoi(step.capture.c_str() + 4);
+                SDL_Event press{};
+                press.type = button < 0 ? SDL_CONTROLLERBUTTONUP : SDL_CONTROLLERBUTTONDOWN;
+                press.cbutton.button = (Uint8)std::abs(button);
+                SDL_PushEvent(&press);
+                fprintf(stderr, "[sp] menu script at %u ms: %s\n", step.ms, step.capture.c_str());
+            }
             else if (step.capture[0] == 'w') {   // wheel=1 or -1
                 SDL_Event wheel{};
                 wheel.type = SDL_MOUSEWHEEL;
@@ -899,10 +964,13 @@ namespace {
                 SDL_PushEvent(&wheel);
                 fprintf(stderr, "[sp] menu script at %u ms: %s\n", step.ms, step.capture.c_str());
             }
-            else if (step.capture[0] == 'm') {   // mouse=1..5: a click, through the event queue
+            else if (step.capture[0] == 'm') {   // mouse=1..5 or mouse=1,x,y: a click, through the event queue
                 SDL_Event click{};
                 click.type = SDL_MOUSEBUTTONDOWN;
                 click.button.button = (Uint8)std::atoi(step.capture.c_str() + 6);
+                int clicks = 1;
+                std::sscanf(step.capture.c_str() + 6, "%*d,%d,%d,%d", &click.button.x, &click.button.y, &clicks);
+                click.button.clicks = (Uint8)clicks;
                 SDL_PushEvent(&click);
                 fprintf(stderr, "[sp] menu script at %u ms: %s\n", step.ms, step.capture.c_str());
             }
@@ -927,6 +995,11 @@ namespace {
             recomp::start_game(sp::game_id, "");
         }
         run_menu_script();
+        // About 2 s into the intro, once the game draws.
+        if (ask_control_style && !sp::menu::is_open() && sp::gfx_tasks.load(std::memory_order_relaxed) >= 60) {
+            ask_control_style = false;
+            sp::menu::ask_control_style();
+        }
         // log_level = verbose: game frames and pictures shown in the last second.
         {
             static uint32_t since = 0, tasks_then = 0;
@@ -1003,6 +1076,7 @@ namespace {
             if (open && held && !gave_up && GetTickCount() - opened_at > 700 && !sp::menu::drawn_this_opening()) {
                 gave_up = true;
                 fprintf(stderr, "[sp] settings menu could not be drawn; the game is not held\n");
+                sp::menu::close_unseen_question();
             }
             bool want = open && !gave_up;
             static uint32_t asked_at = 0;
@@ -1031,7 +1105,7 @@ namespace {
                 // only once its scale is in use (or after give-up, at whatever scale).
                 const bool applied = sp::renderer::config_applied.load() >= sp::renderer::config_requested();
                 const bool late = GetTickCount() - asked_at > 1000;
-                if (!want && held && (applied || late)) {
+                if (!want && held && ((applied && !sp::menu::erase_owed()) || late)) {
                     if (!applied) {
                         fprintf(stderr, "[sp] render scale not confirmed in 1 s; game released anyway\n");
                     }
@@ -1042,7 +1116,7 @@ namespace {
                 if (applied || gave_up) {
                     sp::menu::set_scale_ready();
                 }
-                if (applied || !held) {
+                if (want ? applied : !held) {
                     pending = false;   // in use, or the game released (after 1 s)
                 }
             }
@@ -1090,6 +1164,9 @@ namespace {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             arm_triggers_on_new_wait();
+            if (mouse_captured.load(std::memory_order_relaxed) && sp::menu::is_open()) {
+                release_mouse();   // opened by the event before this one
+            }
             switch (event.type) {
             case SDL_QUIT:
                 // Window closed: unsaved menu changes are saved first (or dropped, when the player
@@ -1143,11 +1220,22 @@ namespace {
                     menu_key(sp::menu::Key::Toggle);
                 }
                 else if (sp::menu::is_open()) {
+                    if (event.key.repeat == 0) {
+                        menu_key_place = sp::menu::place();
+                    }
+                    else if (menu_key_place != sp::menu::place()) {
+                        break;   // held since another page
+                    }
                     switch (event.key.keysym.scancode) {
                     case SDL_SCANCODE_UP: case SDL_SCANCODE_W: menu_key(sp::menu::Key::Up); break;
                     case SDL_SCANCODE_DOWN: case SDL_SCANCODE_S: menu_key(sp::menu::Key::Down); break;
-                    case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: menu_key(sp::menu::Key::Left); break;
-                    case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D: menu_key(sp::menu::Key::Right); break;
+                    case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D:
+                        // Held: numbers only (Window mode went in and out of fullscreen 30 times a second).
+                        if (event.key.repeat == 0 || sp::menu::on_number()) {
+                            const bool left = event.key.keysym.scancode == SDL_SCANCODE_LEFT || event.key.keysym.scancode == SDL_SCANCODE_A;
+                            menu_key(left ? sp::menu::Key::Left : sp::menu::Key::Right);
+                        }
+                        break;
                     case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_X:
                         if (event.key.repeat == 0) {
                             menu_key(sp::menu::Key::Ok);
@@ -1192,15 +1280,18 @@ namespace {
                 }
                 else if (sp::menu::is_open()) {
                     switch (event.cbutton.button) {
-                    case SDL_CONTROLLER_BUTTON_DPAD_UP: menu_key(sp::menu::Key::Up); break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: menu_key(sp::menu::Key::Down); break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: menu_key(sp::menu::Key::Left); break;
-                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: menu_key(sp::menu::Key::Right); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_UP: menu_pad_direction(sp::menu::Key::Up, event.cbutton.which, event.cbutton.button); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_DOWN: menu_pad_direction(sp::menu::Key::Down, event.cbutton.which, event.cbutton.button); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_LEFT: menu_pad_direction(sp::menu::Key::Left, event.cbutton.which, event.cbutton.button); break;
+                    case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: menu_pad_direction(sp::menu::Key::Right, event.cbutton.which, event.cbutton.button); break;
                     case SDL_CONTROLLER_BUTTON_A: menu_key(sp::menu::Key::Ok); break;
                     case SDL_CONTROLLER_BUTTON_B: menu_key(sp::menu::Key::Back); break;
                     default: break;
                     }
                 }
+                break;
+            case SDL_CONTROLLERBUTTONUP:
+                stop_menu_repeat(event.cbutton.which, event.cbutton.button);
                 break;
             case SDL_CONTROLLERAXISMOTION:
                 // A trigger pulled while the CONTROLS page waits for a gamepad button. Only a
@@ -1228,20 +1319,41 @@ namespace {
                     int dir = event.caxis.value > 20000 ? 1 : event.caxis.value < -20000 ? -1 : (event.caxis.value > -9000 && event.caxis.value < 9000) ? 0 : held;
                     if (dir != held) {
                         held = dir;
+                        stop_menu_repeat(event.caxis.which, 100 + event.caxis.axis);
                         if (dir != 0 && sp::menu::is_open()) {
                             bool horizontal = event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || event.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTX;
-                            menu_key(horizontal ? (dir > 0 ? sp::menu::Key::Right : sp::menu::Key::Left)
-                                                : (dir > 0 ? sp::menu::Key::Down : sp::menu::Key::Up));
+                            menu_pad_direction(horizontal ? (dir > 0 ? sp::menu::Key::Right : sp::menu::Key::Left)
+                                                          : (dir > 0 ? sp::menu::Key::Down : sp::menu::Key::Up),
+                                event.caxis.which, 100 + event.caxis.axis);
                         }
                     }
                 }
                 break;
-            case SDL_MOUSEBUTTONDOWN:
+            case SDL_MOUSEBUTTONDOWN: {
+                if (menu_click_spent && event.button.clicks > 1) {
+                    if (std::getenv("SP_MENU_DEBUG") != nullptr) {
+                        fprintf(stderr, "[sp] rest of a double click ignored\n");
+                    }
+                    break;
+                }
+                const uint32_t place_before = sp::menu::place();
+                menu_click_spent = false;
                 // The CONTROLS page waits for a key: a mouse button can take the action too.
                 if (sp::menu::capturing() == 2) {
                     if (sp::menu::capture_mouse(event.button.button - SDL_BUTTON_LEFT) == sp::menu::Result::Changed) {
                         apply_live_settings();
                     }
+                    menu_click_spent = sp::menu::place() != place_before;
+                    break;
+                }
+                if (sp::menu::is_open()) {
+                    if (sp::menu::capturing() != 0) {
+                        sp::menu::capture_cancel();   // it waits for a gamepad button
+                    }
+                    else if (event.button.button == SDL_BUTTON_LEFT || event.button.button == SDL_BUTTON_RIGHT) {
+                        menu_mouse(event.button.x, event.button.y, event.button.button == SDL_BUTTON_LEFT ? 1 : -1);
+                    }
+                    menu_click_spent = sp::menu::place() != place_before;
                     break;
                 }
                 if (event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT) {
@@ -1264,12 +1376,19 @@ namespace {
                     }
                 }
                 break;
+            }
             case SDL_MOUSEBUTTONUP:
                 if (event.button.button >= SDL_BUTTON_LEFT && event.button.button <= SDL_BUTTON_RIGHT) {
                     mouse_buttons.fetch_and(~(1u << (event.button.button - SDL_BUTTON_LEFT)));
                 }
                 break;
             case SDL_MOUSEWHEEL:
+                if (sp::menu::is_open()) {
+                    for (int i = std::min(std::abs(event.wheel.y), 4); i > 0; i--) {
+                        menu_key(event.wheel.y > 0 ? sp::menu::Key::Up : sp::menu::Key::Down);
+                    }
+                    break;
+                }
                 if (mouse_captured.load(std::memory_order_relaxed) && event.wheel.y != 0) {
                     int steps = wheel_steps.load(std::memory_order_relaxed);   // get_input uses them up meanwhile
                     while (!wheel_steps.compare_exchange_weak(steps, std::clamp(steps + std::clamp(event.wheel.y, -4, 4), -4, 4), std::memory_order_relaxed)) {}
@@ -1278,6 +1397,9 @@ namespace {
             case SDL_MOUSEMOTION:
                 if (mouse_captured.load(std::memory_order_relaxed)) {
                     add_mouse_motion(event.motion.xrel, event.motion.yrel);
+                }
+                else if (sp::menu::is_open()) {
+                    menu_mouse(event.motion.x, event.motion.y, 0);
                 }
                 break;
             case SDL_WINDOWEVENT:
@@ -1291,6 +1413,7 @@ namespace {
                 break;
             case SDL_CONTROLLERDEVICEREMOVED: {
                 menu_latches.erase(event.cdevice.which);
+                menu_repeats.erase(event.cdevice.which);
                 trigger_armed.erase(event.cdevice.which);
                 int lost_port = -1;
                 uint32_t lost_used = 0;
@@ -1318,6 +1441,14 @@ namespace {
             }
             default:
                 break;
+            }
+        }
+        for (auto& [which, held] : menu_repeats) {
+            if (held.place != 0 && held.place == sp::menu::place() && SDL_TICKS_PASSED(SDL_GetTicks(), held.next)) {
+                held.next = SDL_GetTicks() + 90;
+                if (held.key == sp::menu::Key::Up || held.key == sp::menu::Key::Down || sp::menu::on_number()) {
+                    menu_key(held.key);
+                }
             }
         }
         // The settings menu (opened by a gamepad too) and mouse = off let the mouse go.
@@ -1799,6 +1930,14 @@ namespace {
         look_percent.store(sp::settings().look_sensitivity, std::memory_order_relaxed);
         deadzone_percent.store(sp::settings().deadzone, std::memory_order_relaxed);
         modern_on.store(sp::settings().control_style == "modern", std::memory_order_relaxed);
+        static std::string logged_style;
+        if (logged_style != sp::settings().control_style) {
+            if (!logged_style.empty()) {
+                ask_control_style = false;   // chosen already, in the first 2 s
+            }
+            logged_style = sp::settings().control_style;
+            fprintf(stderr, "[sp] control style %s\n", logged_style.c_str());
+        }
         modern_invert.store(sp::settings().modern_invert_look, std::memory_order_relaxed);
         if (log_verbose.exchange(sp::settings().log_verbose) != sp::settings().log_verbose) {
             fprintf(stderr, "[log] level %s\n", sp::settings().log_verbose ? "verbose" : "normal");
@@ -3514,6 +3653,7 @@ int main(int argc, char** argv) {
                 exit_error(error);
             }
         }
+        ask_control_style = sp::control_style_missing();
         // RecompLauncher's Big Picture mode: start fullscreen unless the command line says otherwise.
         bool fullscreen_given = std::any_of(setting_overrides.begin(), setting_overrides.end(),
             [](const std::string& s) { return s.rfind("fullscreen", 0) == 0; });

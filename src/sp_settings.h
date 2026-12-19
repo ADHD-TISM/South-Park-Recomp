@@ -80,6 +80,9 @@ namespace sp {
     // read is never replaced: the run uses the defaults, returns false and names the file in
     // `error`. Also false if the defaults file cannot be created, written or closed.
     bool load_settings(const std::filesystem::path& config_dir, std::string& error);
+    // After load_settings: the file was there, and neither it nor an apply_setting since names a
+    // control style (a file from before Modern).
+    bool control_style_missing();
 
     // Write the current values of `keys` back to the file. Other lines, comments and the
     // order stay as they are; a key the file lacks is added at the end. Used by the in-game menu.

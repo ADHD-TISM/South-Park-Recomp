@@ -31,6 +31,7 @@ namespace {
     std::atomic_bool scale_ready_flag{ true };   // see set_scale_ready
     uint32_t opens = 0;                         // see open_count, under lock
     uint32_t drawn_for = 0;                     // opens at the last draw, under lock
+    std::atomic_bool menu_in_list{ false };     // the last display list drawn has the menu in it
     bool fps_restart = false;        // FPS counter: start a new window (menu opened, counter off)
     std::atomic<uint32_t> drawn_at{ 0 };
     std::atomic<uint32_t> drawn_into{ 0 };
@@ -43,6 +44,21 @@ namespace {
         "Frame rate", "Control style", "Gamepad sticks", "Look up and down", "Turn speed", "Look speed", "FPS counter", "More", "Quit game",
     };
     int page = 0;   // 0 the settings rows, 1 the CONTROLS page, 2 the More page, 3 About
+
+    // What the mouse can point at: filled by each draw, for the page (and Controls view) it drew.
+    struct Hit {
+        float x0, y0, x1, y1;
+        int index;             // the page's cursor value
+        sp::menu::Key click;   // what a left click presses
+    };
+    std::vector<Hit> hits;
+    int hits_page = -1, hits_view = -1;
+    bool mouse_hints = false;   // the mouse was used last: the footer names clicks
+    const char* const click_hint = "Click: next   Right click: previous";
+
+    void hit(float x0, float y0, float x1, float y1, int index, sp::menu::Key click = sp::menu::Key::Ok) {
+        hits.push_back({ x0, y0, x1, y1, index, click });
+    }
 
     // The More page: rows that are used less often.
     enum MoreRow { MoreRumble, MoreDeadzone, MoreMonitor, MoreLogDetail, MoreCopyLog, MoreAbout, MoreBack, MoreCount };
@@ -65,6 +81,8 @@ namespace {
     std::vector<std::string> save_in_flight_keys;   // what the running save writes
     sp::Settings save_in_flight_values;
     bool save_again = false;        // the menu closed again while a save ran: one more after it
+    bool asking = false;            // ask_control_style's question is open
+    bool saving_answer = false;     // the running save holds only its answer: a failure is logged, no more
 
     // Settings saves run on a thread of their own (saver_main): a stalled disk never stops the
     // window thread. The window thread hands over the keys and a copy of the settings (post_save)
@@ -829,6 +847,11 @@ namespace {
         // Short: the footer holds about 38 characters. The save is tried again on the next close.
         const std::string shown = busy ? "Not saved: settings.cfg in use" : "Settings not saved: see the log";
         save_busy = false;   // no more background tries
+        if (saving_answer && changed_keys == std::vector<std::string>{ "control_style" }) {
+            changed_keys.clear();   // the style holds for this run; asked again at the next start
+            save_pending = false;
+            return true;
+        }
         save_note = shown;
         if (background || shown == save_error_shown) {
             return true;
@@ -853,6 +876,10 @@ namespace {
     void close_menu() {
         capture = 0;
         open_flag.store(false);
+        saving_answer = std::exchange(asking, false) && drawn_for == opens;
+        if (saving_answer) {
+            note_change("control_style");
+        }
         post_save(false, false);
     }
 
@@ -1110,6 +1137,12 @@ namespace {
         void color(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
             cmd(0xFA000000, ((uint32_t)r << 24) | ((uint32_t)g << 16) | ((uint32_t)b << 8) | a);
         }
+        // The scissor: only what is drawn, never the whole screen. RT64 widens a 3D scene for
+        // widescreen only if the scene spans every scissor of the picture, and the game's own leaves
+        // out the edges: a full one here stretched the scene while the menu was open.
+        void clip(float x0, float y0, float x1, float y1) {
+            cmd(0xED000000 | (fx(x0) << 12) | fx(y0), (fx(x1) << 12) | fx(y1));
+        }
         void fill_mode() {
             cmd(0xFCFFFFFF, 0xFFFDF6FB); // combine: colour and alpha = primitive
         }
@@ -1201,6 +1234,10 @@ uint32_t sp::menu::last_draw_ms() {
     return drawn_at.load(std::memory_order_relaxed);
 }
 
+bool sp::menu::erase_owed() {
+    return menu_in_list.load() && !open_flag.load();
+}
+
 uint32_t sp::menu::last_target() {
     return drawn_into.load(std::memory_order_relaxed);
 }
@@ -1231,8 +1268,10 @@ uint32_t sp::menu::draw_count() {
     return menu_draws.load(std::memory_order_relaxed);
 }
 
-sp::menu::Result sp::menu::press(Key key) {
-    std::lock_guard guard{ lock };
+// With `lock` held.
+static sp::menu::Result press_locked(sp::menu::Key key) {
+    using sp::menu::Key;
+    using sp::menu::Result;
     if (input_closed.load()) {
         return Result::None;   // quitting: settings are saved, no edit may follow
     }
@@ -1256,6 +1295,9 @@ sp::menu::Result sp::menu::press(Key key) {
     }
     if (capture != 0) {
         return Result::None; // main.cpp sends the next press to capture_pad / capture_key
+    }
+    if (asking && drawn_for != opens) {
+        return Result::None;   // not on screen yet: no answer
     }
     if (page == 1) {
         return controls_press(key);
@@ -1313,6 +1355,67 @@ sp::menu::Result sp::menu::press(Key key) {
         return step(cursor, 1) ? Result::Changed : Result::None;
     }
     return Result::None;
+}
+
+sp::menu::Result sp::menu::press(Key key) {
+    std::lock_guard guard{ lock };
+    mouse_hints = false;
+    return press_locked(key);
+}
+
+sp::menu::Result sp::menu::point(float x, float y, int click) {
+    std::lock_guard guard{ lock };
+    if (input_closed.load() || !open_flag.load() || capture != 0 || hits_page != page || (page == 1 && hits_view != view)) {
+        return Result::None;
+    }
+    for (const Hit& h : hits) {
+        if (x < h.x0 || x >= h.x1 || y < h.y0 || y >= h.y1) {
+            continue;
+        }
+        mouse_hints = true;
+        if (page == 0 && cursor != h.index) {
+            cursor = h.index;
+            main_note = quit_note;
+        }
+        else if (page == 1 && ccursor != h.index) {
+            ccursor = h.index;
+            notice.clear();
+        }
+        else if (page == 2 && mcursor != h.index) {
+            mcursor = h.index;
+            more_note.clear();
+        }
+        return click == 0 ? Result::None : press_locked(click > 0 ? h.click : Key::Left);
+    }
+    return Result::None;
+}
+
+bool sp::menu::on_number() {
+    std::lock_guard guard{ lock };
+    return page == 0 ? cursor == RowVolume || cursor == RowTurnSpeed || cursor == RowLookSpeed
+         : page == 1 ? view == 1 && controls_item() == 18 + MouseSpeed
+         : page == 2 && mcursor == MoreDeadzone;
+}
+
+void sp::menu::ask_control_style() {
+    open_with_note("");
+    std::lock_guard guard{ lock };
+    cursor = RowStyle;
+    asking = true;
+    main_note = "New: choose Modern or N64 controls";
+}
+
+void sp::menu::close_unseen_question() {
+    std::lock_guard guard{ lock };
+    if (asking) {
+        asking = false;
+        open_flag.store(false);
+    }
+}
+
+uint32_t sp::menu::place() {
+    std::lock_guard guard{ lock };
+    return open_flag.load() ? ((opens * 4 + page) * 2 + view) * 3 + capture + 1 : 0;
 }
 
 void sp::menu::retry_settings_save() {
@@ -1639,7 +1742,7 @@ namespace {
         Writer w{ reinterpret_cast<uint32_t*>(rdram + list_phys), (found.fb_width >= 160 ? (float)found.fb_width : 480.0f) / 480.0f };
         w.cmd(0xE7000000, 0);
         w.cmd(0xEF000000 | 0x002CF0, 0x00504240);
-        w.cmd(0xED000000, (w.fx(480.0f) << 12) | w.fx(360.0f));
+        w.clip(4.0f, 3.0f, 126.0f, 16.0f);
         w.fill_mode();
         w.color(0, 0, 0, 150);
         w.rect(4.0f, 3.0f, 126.0f, 16.0f);
@@ -1878,6 +1981,7 @@ namespace {
             y += 14.0f;
         }
         draw_focus(w, left + 8, bottom - 50.2f, left + 120, bottom - 33.8f);
+        hit(left + 8, bottom - 50.2f, left + 120, bottom - 33.8f, 0);
         w.text_mode();
         paint(w, look::title);
         text("Back", -1, 1, left + 18, bottom - 48);
@@ -1906,6 +2010,7 @@ namespace {
         for (int row = 0; row < MoreCount; row++) {
             const float y = row_top + row * row_pitch;
             const bool sel = row == mcursor;
+            hit(left + 8, y - 1.4f, right - 8, y - 1.4f + row_pitch, row);
             paint(w, sel ? look::title : look::text);
             text(more_labels[row], -1, 1, left + 18, y);
             const std::string value = more_value(row);
@@ -1924,7 +2029,9 @@ namespace {
         paint(w, look::faint);
         std::string hint = more_note;
         if (hint.empty()) {
-            hint = mcursor == MoreDeadzone || mcursor == MoreMonitor || mcursor == MoreLogDetail ? "Left / Right: change" : mcursor == MoreBack ? "Enter / Cross: back" : "Enter / Cross: do it";
+            const bool changes = mcursor == MoreDeadzone || mcursor == MoreMonitor || mcursor == MoreLogDetail;
+            hint = mouse_hints ? (changes ? click_hint : mcursor == MoreBack ? "Click: back" : "Click: do it")
+                 : changes ? "Left / Right: change" : mcursor == MoreBack ? "Enter / Cross: back" : "Enter / Cross: do it";
         }
         text(hint, -1, 1, left + 18, bottom - 23);
         text("Esc / Select: close", 1, 1, right - 18 - strip_w / 2.0f, bottom - 23);
@@ -1960,6 +2067,8 @@ namespace {
         text(std::string("Game layout: ") + layout_name(), -1, 1, left + 76, top + 9);
         {
             const float sy0 = top + 6, sy1 = top + 22, sx0 = 262, smid = 322, sx1 = right - 12;
+            hit(sx0, sy0, smid, sy1, 0, sp::menu::Key::Left);
+            hit(smid, sy0, sx1, sy1, 0, sp::menu::Key::Right);
             w.fill_mode();
             if (item == -1) {
                 // Focus: an accent outline round the switch.
@@ -2015,6 +2124,12 @@ namespace {
                     }
                 }
             }
+            const std::vector<int> selectable = pad_selectable();
+            for (int i = 0; i < (int)selectable.size(); i++) {
+                const bool on_right = pad_items[selectable[i]].right;
+                const float y = label_y[selectable[i]] - 1.5f;
+                hit(on_right ? 340.0f : 24.0f, y, on_right ? 456.0f : 140.0f, y + pitch, i + 1);
+            }
             for (int i = 0; i < pad_item_count; i++) {
                 const PadItem& p = pad_items[i];
                 const bool sel = i == item;
@@ -2058,6 +2173,7 @@ namespace {
                 const float x = right_col ? 244.0f : 26.0f, width = 210.0f;
                 // The mouse rows sit one row lower, under their own heading.
                 const float y = row_top + (right_col ? row - kb_rows / 2 : row) * pitch + (row >= 18 ? pitch : 0.0f);
+                hit(x - 2, y - 1.0f, x + width + 2, y - 1.0f + pitch, row + 1);
                 if (sel) bar(x - 2, y - 1.5f, x + width + 2, y + 13.5f);
                 w.text_mode();
                 paint(w, sel ? look::title : look::text);
@@ -2130,6 +2246,8 @@ namespace {
         };
         button(view == 0 ? "Reset gamepad" : "Reset keyboard and mouse", 115, 265, item == 1000);
         button("Back", 275, 365, item == 1001);
+        hit(115, 274, 265, 292, controls_count() - 2);
+        hit(275, 274, 365, 292, controls_count() - 1);
         // Footer: a divider and the fixed-menu note.
         w.fill_mode();
         paint(w, look::divider);
@@ -2146,11 +2264,18 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     // between the check and the FPS counter's use of fps_restart.
     std::lock_guard guard{ lock };
     if (!open_flag.load(std::memory_order_relaxed)) {
+        const bool erase = menu_in_list.exchange(false);
         if (sp::settings().fps_counter) {
-            draw_fps_counter(rdram, dl_address);
+            draw_fps_counter(rdram, dl_address);   // in the menu's place, if this list has it
         }
         else {
             fps_restart = true;
+            Found found;
+            int budget = 60000;
+            if (erase && walk(rdram, dl_address, 0, found, budget) && found.patched) {
+                Writer w{ reinterpret_cast<uint32_t*>(rdram + list_phys), 1.0f };
+                hook_into_list(w, found, !found.patched_branch);   // an empty list in the menu's place
+            }
         }
         return;
     }
@@ -2163,6 +2288,10 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     walk(rdram, dl_address, 0, found, budget);
     static int debug_lines = 0;
     static const bool debug = std::getenv("SP_MENU_DEBUG") != nullptr;
+    static const bool no_draw = std::getenv("SP_MENU_NO_DRAW") != nullptr;   // test aid: a menu that cannot be drawn
+    if (no_draw) {
+        return;
+    }
     if (debug && debug_lines++ < 12) {
         fprintf(stderr, "[sp] menu draw: list %08X sync %d end %d patched %d branch %d width %u budget %d\n", dl_address,
             found.sync != nullptr, found.last_end != nullptr, (int)found.patched, (int)found.patched_branch, found.fb_width, budget);
@@ -2175,14 +2304,18 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     drawn_at.store(GetTickCount(), std::memory_order_relaxed);
     menu_draws.fetch_add(1, std::memory_order_relaxed);
     drawn_for = opens;
+    menu_in_list.store(true);
     drawn_into.store(found.cimg, std::memory_order_relaxed);
     Writer w{ reinterpret_cast<uint32_t*>(rdram + list_phys), (found.fb_width >= 160 ? (float)found.fb_width : 480.0f) / 480.0f };
 
-    // One-cycle mode, blended, no depth, bilinear text; whole-screen scissor.
+    // One-cycle mode, blended, no depth, bilinear text.
     w.cmd(0xE7000000, 0);
     w.cmd(0xEF000000 | 0x002CF0, 0x00504240);
-    w.cmd(0xED000000, (w.fx(480.0f) << 12) | w.fx(360.0f));
+    w.clip(16.0f, 16.0f, 464.0f, 346.0f);   // every page's panel and its shadow
 
+    hits.clear();
+    hits_page = page;
+    hits_view = view;
     if (page == 1) {
         int slot = 0;
         draw_controls(rdram, w, slot);
@@ -2218,6 +2351,7 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     for (int row = 0; row < RowCount; row++) {
         const float y = row_top + row * row_pitch;
         const bool sel = row == cursor;
+        hit(left + 8, y - 1.4f, right - 8, y - 1.4f + row_pitch, row);
         // Quit in a soft red; the rest in the text colour; the row under the cursor in white.
         if (sel) paint(w, look::title);
         else if (row == RowQuit) w.color(255, 120, 120, 255);
@@ -2242,7 +2376,7 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     if (!main_note.empty()) {
         w.color(255, 200, 120, 255);   // a warm colour: something happened
     }
-    text(main_note.empty() ? std::string("Left / Right: change") : main_note, -1, 1, left + 18, bottom - 23);
+    text(!main_note.empty() ? main_note : mouse_hints ? std::string(click_hint) : std::string("Left / Right: change"), -1, 1, left + 18, bottom - 23);
     paint(w, look::faint);
     text("Esc / Select: close", 1, 1, right - 18 - strip_w / 2.0f, bottom - 23);
 

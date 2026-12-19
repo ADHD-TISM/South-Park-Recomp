@@ -759,6 +759,26 @@ Iguana / Acclaim, Turok 2 engine.
   still moves while held; quit with the menu open (window close and Quit game): exit 0 in
   about 0.4 s; real-key swallow test (held Enter on Resume, fresh Enter, Alt+Enter) passes;
   `tools/chain.sh 4 8000 280 600`: 4 level ends, 0 problem lines.
+- The menu flashed up once more after closing (owner, 2026-12-19): it was painted into the held game's newest picture, which
+  the game shows only after its older one. Now that picture is drawn again without the menu before the game goes on
+  (`sp::menu::erase_owed`). Measured at 120 pictures a second: gone 50 ms, back 50 ms, gone before; 0 of 9 closes after,
+  at 30 fps, Match display with the FPS counter, GTX 1080 and 1x.
+- Widescreen stretched while the settings menu was open, or all the time with the FPS counter on (user recording,
+  2026-12-19): both set a full 480x360 scissor, wider than the game's own, and RT64 widens a 3D scene only if it spans
+  every scissor of the picture. Now each sets only its own area (`Writer::clip`). Anything drawn into the game's list
+  must do the same. Checked: main menu and 1-1, both frame rates, FPS counter on, 4:3 at 1x (`zoom.sh`, scratch).
+- Player report on v0.3.2 (2026-12-19, RTX 4070 SUPER, 2560x1440): menu unusable, crash in fullscreen, slow turn and
+  shoot, textures popping with black boxes. The log has no crash, stall or device loss.
+  - Menu (v0.3.3): it ignored the mouse; a held stick or D-pad moved one row. Now `sp::menu::point` (hit boxes recorded by
+    each draw) and a 400 / 90 ms repeat (`menu_repeat`). A held Left / Right key switched Window mode 30 times a second:
+    it now repeats on number rows only.
+  - Slow controls: older settings files stay N64. The menu now opens once on Control style
+    (`sp::menu::ask_control_style`, only if the file has no `control_style`). The log names the style. An unseen
+    question is no answer; an answer that cannot be saved is logged once and asked again at the next start.
+  - `sp::menu::place()` changes with every opening, page, tab or key wait: it ends held directions and the rest of a
+    double click. Test aids: `SP_MENU_NO_DRAW=1`, `mouse=N,x,y,2` in SP_MENU_SCRIPT.
+  - Not reproduced on the GTX 1080 and RX 7900 XTX: the fullscreen crash (13 switches, and 150 in 5 s) and the black
+    boxes (5 level changes, 4 picture setups, 15 still pictures looked at). Needed: the player's picture settings and a screenshot.
 - For v0.3.3 (2026-12-19): the 8 minor points of the v0.3.2 reviews, and more in the log when the graphics card stops.
   - Log: `[gpu]` line with the picture settings at start, driver version in the `RT64: ... device` line; on a lost
     device also the time, game mode, level and game frames. With `log_level = verbose`, or when the last run lost the

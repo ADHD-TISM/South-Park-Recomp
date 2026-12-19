@@ -22,7 +22,8 @@ a copy, so Play does not need your ROM file after that.
 Controls
 --------
 There are two control styles (settings menu > Control style). New players start with Modern;
-a settings.cfg from v0.3.1 or older keeps N64 until you switch.
+a settings.cfg from v0.3.1 or older keeps N64; the first start
+opens the settings menu once to ask.
 
 Modern
   Gamepad: left stick walks, right stick aims, Cross jumps, R2 fires, L2 or the D-pad is
@@ -62,6 +63,8 @@ settings menu at any time. Up / down choose a row, left / right change it, Cross
 selects, Circle or Escape closes. It changes volume, window mode, picture shape, render resolution,
 picture filter, anti-aliasing, frame rate, control style, gamepad sticks and look direction at once, and saves them to
 settings.cfg when it closes. "Quit game" ends the game.
+With the mouse: click a row for its next value, right-click for the one before; the wheel
+moves up and down.
 The game stands still while the menu is open.
 "More" opens a second page: "Test rumble" shakes every connected gamepad for half a
 second; "Dead zone" sets the gamepad aim stick's dead zone (deadzone, below); "Monitor"

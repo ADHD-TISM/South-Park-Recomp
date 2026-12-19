@@ -53,7 +53,15 @@ int main(int argc, char** argv) {
     }
 
     // RecompLauncher's file for a new player.
-    CHECK(start("control_style=modern\n") && bound("key_a") == "e");
+    CHECK(start("volume = 50\n") && sp::control_style_missing());
+    CHECK(!start("version = 99\nvolume = 50\n") && !sp::control_style_missing());
+    CHECK(start("volume = 50\n"));
+    const auto write = std::filesystem::perms::owner_write | std::filesystem::perms::group_write | std::filesystem::perms::others_write;
+    std::filesystem::permissions(file, write, std::filesystem::perm_options::remove);
+    CHECK(sp::load_settings(folder, error) && !sp::control_style_missing());
+    std::filesystem::permissions(file, write, std::filesystem::perm_options::add);
+    CHECK(start("volume = 50\n") && sp::apply_setting(" Control_Style = modern", error) && !sp::control_style_missing());
+    CHECK(start("control_style=modern\n") && bound("key_a") == "e" && !sp::control_style_missing());
 
     // An older player's file: N64, with their controls; Modern's own set beside them.
     CHECK(start("version = 1\nkey_c_up = w\nkey_b = v\n"));
