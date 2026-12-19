@@ -129,7 +129,8 @@ extern "C" void sp_modern_player(uint8_t* rdram, recomp_context* ctx) {
     static bool after_climb[4] = {};
     static uint32_t last_update[4] = {};
     const uint32_t now = SDL_GetTicks();
-    const bool gap = now - std::exchange(last_update[port], now) > 1000;   // another level, or a long pause
+    // Another level starts with the view exactly level; a long pause keeps it where it was.
+    const bool gap = now - std::exchange(last_update[port], now) > 1000 && read_float(rdram, pitch_at, player) == 0.0f;
     sp::ModernInput in;
     const bool modern = sp::read_modern_input(port, in);
     const bool climbing = MEM_H(state_at, (gpr)(int32_t)player) == state_climb;

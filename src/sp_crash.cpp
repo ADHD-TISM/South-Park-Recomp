@@ -246,6 +246,10 @@ namespace {
             if (numbered) {
                 _snprintf_s(number, sizeof(number), _TRUNCATE, "#%02d ", i);
             }
+            // The file the code is in: a system or driver DLL has no names of its own ("Ordinal241").
+            IMAGEHLP_MODULE64 module{};
+            module.SizeOfStruct = sizeof(module);
+            const char* const file_name = SymGetModuleInfo64(process, pc, &module) ? module.ModuleName : "?";
             if (SymFromAddr(process, pc, &disp, sym)) {
                 IMAGEHLP_LINE64 line{};
                 line.SizeOfStruct = sizeof(line);
@@ -259,11 +263,11 @@ namespace {
                     out("%s%s%s+0x%llX (%s:%lu)\n", prefix, number, sym->Name, disp, file, line.LineNumber);
                 }
                 else {
-                    out("%s%s%s+0x%llX\n", prefix, number, sym->Name, disp);
+                    out("%s%s%s!%s+0x%llX\n", prefix, number, file_name, sym->Name, disp);
                 }
             }
             else if (numbered) {
-                out("%s%s%p\n", prefix, number, (void*)pc);
+                out("%s%s%s %p\n", prefix, number, file_name, (void*)pc);
             }
         }
     }

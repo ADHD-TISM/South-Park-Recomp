@@ -148,7 +148,7 @@ It holds settings.cfg, controllerpak-br.mpk, the checked ROM copy and logs\south
 If the game fails, send logs\southpark.log with your report.
 If the graphics card stopped (exit code 6), start the game once more: that run records the
 card's last steps (Direct3D 12 only; it can be a little slower), so if it stops again, the log
-says more. gpu-lost.txt in the logs folder turns this on; it goes away after a normal run.
+says more. gpu-lost.txt in the logs folder turns this on; a normal Direct3D 12 run removes it.
 After a crash the logs folder also holds southpark.dmp, a small memory snapshot (under
 1 MB, about 2 MB after a stack overflow) for finding the cause. It stays on this PC; nothing
 is sent anywhere. It holds folder paths that can show your Windows user name, so send it only

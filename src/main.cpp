@@ -51,7 +51,7 @@
 
 #include "recomp_overlays.inl"   // RecompiledFuncs/ or RecompiledFuncs.br/, see CMakeLists.txt
 
-static const std::string version_string = "0.3.3";
+static const std::string version_string = "0.3.4";
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 // Holds back the game's retrace message (events.cpp in ultramodern).
@@ -810,7 +810,7 @@ namespace {
         }
     }
 
-    uint32_t menu_key_place = 0;    // where the menu was at the last key press, for held keys
+    std::map<SDL_Scancode, uint32_t> menu_key_places;   // where the menu was when each key went down, for held keys
     bool menu_click_spent = false;  // a click changed the place: the rest of its double click does nothing
 
     // The mouse in the settings menu: window pixels to the menu's 480x360 layout, which fills the
@@ -1120,6 +1120,24 @@ namespace {
                     pending = false;   // in use, or the game released (after 1 s)
                 }
             }
+            // For the log, 40 lines each. "Closed" only once the game runs again: a slow disk must not hold it.
+            static bool shown_logged = false;
+            static int menu_lines = 0, size_lines = 0, logged_w = 0, logged_h = 0;
+            if (const bool shown = open || held; shown != shown_logged) {
+                shown_logged = shown;
+                if (menu_lines++ < 40) {
+                    fprintf(stderr, "[sp] settings menu %s at %u ms\n", shown ? "open" : "closed", SDL_GetTicks());
+                }
+            }
+            int width = 0, height = 0;
+            SDL_GetWindowSize(window, &width, &height);
+            if (width != logged_w || height != logged_h) {
+                logged_w = width;
+                logged_h = height;
+                if (size_lines++ < 40) {
+                    fprintf(stderr, "[sp] window %dx%d at %u ms\n", width, height, SDL_GetTicks());
+                }
+            }
         }
         // Some screens are a 4:3 picture laid over a 3D scene that the picture is meant to hide:
         // LEVEL COMPLETE, TOWN SAVED, the unlock box, the save question, the pak screen (game
@@ -1221,9 +1239,9 @@ namespace {
                 }
                 else if (sp::menu::is_open()) {
                     if (event.key.repeat == 0) {
-                        menu_key_place = sp::menu::place();
+                        menu_key_places[event.key.keysym.scancode] = sp::menu::place();
                     }
-                    else if (menu_key_place != sp::menu::place()) {
+                    else if (menu_key_places[event.key.keysym.scancode] != sp::menu::place()) {
                         break;   // held since another page
                     }
                     switch (event.key.keysym.scancode) {
@@ -1443,8 +1461,9 @@ namespace {
                 break;
             }
         }
+        const uint32_t place = sp::menu::place();   // every pass, so no visit to another page is missed
         for (auto& [which, held] : menu_repeats) {
-            if (held.place != 0 && held.place == sp::menu::place() && SDL_TICKS_PASSED(SDL_GetTicks(), held.next)) {
+            if (held.place != 0 && held.place == place && SDL_TICKS_PASSED(SDL_GetTicks(), held.next)) {
                 held.next = SDL_GetTicks() + 90;
                 if (held.key == sp::menu::Key::Up || held.key == sp::menu::Key::Down || sp::menu::on_number()) {
                     menu_key(held.key);
@@ -3641,6 +3660,7 @@ int main(int argc, char** argv) {
     recomp::register_config_path(data_dir);
 
     bool gpu_stopped_before = false;   // gpu-lost.txt was there
+    std::filesystem::file_time_type gpu_lost_time{};   // of that file: another copy of the game may write a new one
     // Settings: file first, then command line and environment overrides. The setup step
     // needs none (and must not write a settings file before the launcher writes its own).
     if (!prepare_mode) {
@@ -3669,6 +3689,7 @@ int main(int argc, char** argv) {
             // Verbose, or the card stopped in an earlier run: record its last steps (D3D12; costs some speed).
             std::error_code ec;
             gpu_stopped_before = std::filesystem::exists(data_dir / "logs" / sp::gpu_lost_file, ec);
+            gpu_lost_time = std::filesystem::last_write_time(data_dir / "logs" / sp::gpu_lost_file, ec);
             if (gpu_stopped_before) {
                 fprintf(stderr, "[gpu] the graphics card stopped in an earlier run\n");
             }
@@ -3849,7 +3870,9 @@ int main(int argc, char** argv) {
     if (gpu_stopped_before && sp::gpu_trace.load()) {
         // This run had the record on and ended normally: the next one needs no record of the graphics card's steps.
         std::error_code ec;
-        std::filesystem::remove(data_dir / "logs" / sp::gpu_lost_file, ec);
+        if (std::filesystem::last_write_time(data_dir / "logs" / sp::gpu_lost_file, ec) == gpu_lost_time) {
+            std::filesystem::remove(data_dir / "logs" / sp::gpu_lost_file, ec);
+        }
     }
     return EXIT_SUCCESS;
 }

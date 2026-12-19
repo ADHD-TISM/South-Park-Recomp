@@ -197,7 +197,7 @@ index 4857f22..24f2154 100644
  
      NLOHMANN_JSON_SERIALIZE_ENUM(UserConfiguration::Upscale2D, {
 diff --git a/src/d3d12/rt64_d3d12.cpp b/src/d3d12/rt64_d3d12.cpp
-index b5f04de..a7649e4 100644
+index b5f04de..c45da5f 100644
 --- a/src/d3d12/rt64_d3d12.cpp
 +++ b/src/d3d12/rt64_d3d12.cpp
 @@ -4,6 +4,8 @@
@@ -519,10 +519,15 @@ index b5f04de..a7649e4 100644
          D3D12MA::ALLOCATOR_DESC allocatorDesc = {};
          allocatorDesc.pDevice = d3d;
          allocatorDesc.pAdapter = adapter;
-@@ -3588,6 +3734,11 @@ namespace RT64 {
+@@ -3588,6 +3734,16 @@ namespace RT64 {
  
      void D3D12Device::release() {
          if (d3d != nullptr) {
++            // South Park port: a reset after the last call that checks for one.
++            if (const HRESULT removed = d3d->GetDeviceRemovedReason(); FAILED(removed)) {
++                RenderDeviceLost("closing", uint32_t(removed), uint32_t(removed));
++            }
++
 +            if (tracedDevice == d3d) {   // Automatic can go on with Vulkan: no record to ask for then
 +                renderDeviceLastSteps = nullptr;
 +                tracedDevice = nullptr;

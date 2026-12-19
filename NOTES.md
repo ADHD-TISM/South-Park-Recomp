@@ -786,6 +786,20 @@ Iguana / Acclaim, Turok 2 engine.
     `renderDeviceTrace`) and the log names the step each unfinished command list stopped at. Test: `SP_GPU_LOST=N` (Windows
     gives no steps for a device the program removed itself, only after a real hang: 0 lists there is right).
   - Mouse buttons named in a key list ("mouse left", "mouse middle", "mouse right": RecompLauncher's Keyboard row) work.
+- For v0.3.4 (2026-12-19): the minor points of the v0.3.3 reviews (the question's text stays, one lock, held keys per key and
+  per visit to a page, click hints per row, gpu-lost.txt of another copy kept, a card reset found at the end), and a
+  data folder that cannot be written and has no `mods` folder no longer crashes the start (N64ModernRuntime patch).
+  - Hang at quit (Codex, 2026-12-19; in v0.3.2, v0.3.3 and likely before): a fullscreen change (F11, menu row) in the same
+    moment as a quit. The graphics thread's SetWindowPos waited for the window thread, which waited in join. Fix:
+    `ultramodern::join_answering_window` (N64ModernRuntime patch) answers sent messages while it waits. Tests (scratch
+    `hunt`): menu row + Quit in one pass: old 8 of 8 hung, new 0 of 32; F11 + close command: v0.3.3 13 of 16, new 0 of 32
+    (D3D12 and Vulkan, both cards). 15 ms apart the old ones quit. Not shown to be the RTX 4070 player's "crash".
+  - Log: `[sp] window WxH at N ms` at each window size change, `settings menu open / closed`, and the DLL's name before
+    each nameless function in a stack (a player's log had only "Ordinal241").
+  - Hunt for the RTX 4070 SUPER report (v0.3.2 program; scripts in scratch `hunt`): 12 level visits with turning in 4 picture
+    setups, 36000 pictures at 60 a second, 0 brief dark blocks (2 false alarms by camera sweeps). 2 x 40 steps of F11, minimise,
+    tiny sizes and restore on the GTX 1080 and RX 7900 XTX: no crash, no hang. Neither fault reproduced.
+  - The black bar in the Chef cutscene is the frame of the glass guard over the food counter: right as it is.
 - RELEASED v0.3.3 on 2026-12-19, both repositories (USA tag at df8d736; Brazil tag in its own repository): mouse in the
   settings menu, widescreen and menu picture faults, the one-time controls question, more in the log. Windows zips: USA
   sha256 973e20b0..., Brazil 83615371..., source f574c97a...; VirusTotal 0 for every file (USA program: 47 engines only);

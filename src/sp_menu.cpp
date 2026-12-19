@@ -82,7 +82,8 @@ namespace {
     sp::Settings save_in_flight_values;
     bool save_again = false;        // the menu closed again while a save ran: one more after it
     bool asking = false;            // ask_control_style's question is open
-    bool saving_answer = false;     // the running save holds only its answer: a failure is logged, no more
+    const char* const style_question = "New: choose Modern or N64 controls";
+    bool saving_answer = false;     // its answer is not saved yet: a failure to save only that is logged, no more
 
     // Settings saves run on a thread of their own (saver_main): a stalled disk never stops the
     // window thread. The window thread hands over the keys and a copy of the settings (post_save)
@@ -264,6 +265,7 @@ namespace {
             return true;
         case RowStyle:
             set.control_style = set.control_style == "modern" ? "n64" : "modern";
+            saving_answer = false;   // a change like any other, unless the question is still open (close_menu)
             note_change("control_style");
             return true;
         case RowSticks:
@@ -812,6 +814,7 @@ namespace {
         }
         if (ok && changed_keys.empty()) {
             changed_keys.clear();
+            saving_answer = false;
             save_again = false;
             save_pending = false;
             save_busy = false;
@@ -873,11 +876,16 @@ namespace {
         return true;
     }
 
+    // The note when the cursor moves: the quit warning and the open question stay, any other goes.
+    std::string kept_note() {
+        return asking && quit_note.empty() ? std::string(style_question) : quit_note;
+    }
+
     void close_menu() {
         capture = 0;
         open_flag.store(false);
-        saving_answer = std::exchange(asking, false) && drawn_for == opens;
-        if (saving_answer) {
+        if (std::exchange(asking, false) && drawn_for == opens) {
+            saving_answer = true;
             note_change("control_style");
         }
         post_save(false, false);
@@ -1269,6 +1277,17 @@ uint32_t sp::menu::draw_count() {
 }
 
 // With `lock` held.
+static uint32_t place_locked() {
+    static uint32_t seen = 0, count = 0;
+    const uint32_t now = open_flag.load() ? ((opens * 4 + page) * 2 + view) * 3 + capture + 1 : 0;
+    if (now != seen) {
+        seen = now;
+        count++;   // back on the same page is another place
+    }
+    return now != 0 ? count : 0;
+}
+
+// With `lock` held.
 static sp::menu::Result press_locked(sp::menu::Key key) {
     using sp::menu::Key;
     using sp::menu::Result;
@@ -1318,11 +1337,11 @@ static sp::menu::Result press_locked(sp::menu::Key key) {
         return Result::None;
     case Key::Up:
         cursor = (cursor + RowCount - 1) % RowCount;
-        main_note = quit_note;   // the quit warning stays; any other note goes
+        main_note = kept_note();
         return Result::None;
     case Key::Down:
         cursor = (cursor + 1) % RowCount;
-        main_note = quit_note;
+        main_note = kept_note();
         return Result::None;
     case Key::Left:
         return step(cursor, -1) ? Result::Changed : Result::None;
@@ -1360,6 +1379,7 @@ static sp::menu::Result press_locked(sp::menu::Key key) {
 sp::menu::Result sp::menu::press(Key key) {
     std::lock_guard guard{ lock };
     mouse_hints = false;
+    place_locked();   // two presses in one batch of events: the page between them counts
     return press_locked(key);
 }
 
@@ -1375,7 +1395,7 @@ sp::menu::Result sp::menu::point(float x, float y, int click) {
         mouse_hints = true;
         if (page == 0 && cursor != h.index) {
             cursor = h.index;
-            main_note = quit_note;
+            main_note = kept_note();
         }
         else if (page == 1 && ccursor != h.index) {
             ccursor = h.index;
@@ -1397,14 +1417,6 @@ bool sp::menu::on_number() {
          : page == 2 && mcursor == MoreDeadzone;
 }
 
-void sp::menu::ask_control_style() {
-    open_with_note("");
-    std::lock_guard guard{ lock };
-    cursor = RowStyle;
-    asking = true;
-    main_note = "New: choose Modern or N64 controls";
-}
-
 void sp::menu::close_unseen_question() {
     std::lock_guard guard{ lock };
     if (asking) {
@@ -1415,7 +1427,7 @@ void sp::menu::close_unseen_question() {
 
 uint32_t sp::menu::place() {
     std::lock_guard guard{ lock };
-    return open_flag.load() ? ((opens * 4 + page) * 2 + view) * 3 + capture + 1 : 0;
+    return place_locked();
 }
 
 void sp::menu::retry_settings_save() {
@@ -1519,8 +1531,8 @@ void sp::menu::note_if_open(const std::string& note) {
     }
 }
 
-void sp::menu::open_with_note(const std::string& note) {
-    std::lock_guard guard{ lock };
+// With `lock` held.
+static void open_locked(const std::string& note) {
     if (!open_flag.load()) {
         cursor = 0;
         capture = 0;
@@ -1535,6 +1547,18 @@ void sp::menu::open_with_note(const std::string& note) {
         page = 0;   // to the note; a control waiting to be set keeps its page
     }
     main_note = note;
+}
+
+void sp::menu::open_with_note(const std::string& note) {
+    std::lock_guard guard{ lock };
+    open_locked(note);
+}
+
+void sp::menu::ask_control_style() {
+    std::lock_guard guard{ lock };
+    open_locked(style_question);
+    cursor = RowStyle;
+    asking = true;
 }
 
 void sp::menu::set_version(const std::string& version) {
@@ -2376,7 +2400,8 @@ void sp::menu::draw(uint8_t* rdram, uint32_t dl_address) {
     if (!main_note.empty()) {
         w.color(255, 200, 120, 255);   // a warm colour: something happened
     }
-    text(!main_note.empty() ? main_note : mouse_hints ? std::string(click_hint) : std::string("Left / Right: change"), -1, 1, left + 18, bottom - 23);
+    const bool does = cursor == RowResume || cursor == RowControls || cursor == RowMore || cursor == RowQuit;
+    text(!main_note.empty() ? main_note : mouse_hints ? (does ? "Click: do it" : click_hint) : does ? "Enter / Cross: do it" : "Left / Right: change", -1, 1, left + 18, bottom - 23);
     paint(w, look::faint);
     text("Esc / Select: close", 1, 1, right - 18 - strip_w / 2.0f, bottom - 23);
 
