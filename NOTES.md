@@ -761,7 +761,7 @@ Iguana / Acclaim, Turok 2 engine.
   `tools/chain.sh 4 8000 280 600`: 4 level ends, 0 problem lines.
 - The menu flashed up once more after closing (owner, 2026-12-19): it was painted into the held game's newest picture, which
   the game shows only after its older one. Now that picture is drawn again without the menu before the game goes on
-  (`sp::menu::erase_owed`). Measured at 120 pictures a second: gone 50 ms, back 50 ms, gone before; 0 of 9 closes after,
+  (`sp::menu::erase_owed`). Measured at 120 pictures a second: gone 50 ms, back 50 ms, gone before; 0 of 34 closes after,
   at 30 fps, Match display with the FPS counter, GTX 1080 and 1x.
 - Widescreen stretched while the settings menu was open, or all the time with the FPS counter on (user recording,
   2026-12-19): both set a full 480x360 scissor, wider than the game's own, and RT64 widens a 3D scene only if it spans
@@ -786,6 +786,10 @@ Iguana / Acclaim, Turok 2 engine.
     `renderDeviceTrace`) and the log names the step each unfinished command list stopped at. Test: `SP_GPU_LOST=N` (Windows
     gives no steps for a device the program removed itself, only after a real hang: 0 lists there is right).
   - Mouse buttons named in a key list ("mouse left", "mouse middle", "mouse right": RecompLauncher's Keyboard row) work.
+- RELEASED v0.3.3 on 2026-12-19, both repositories (USA tag at df8d736; Brazil tag in its own repository): mouse in the
+  settings menu, widescreen and menu picture faults, the one-time controls question, more in the log. Windows zips: USA
+  sha256 973e20b0..., Brazil 83615371..., source f574c97a...; VirusTotal 0 for every file (USA program: 47 engines only);
+  pkgtest 15/15 each; chains of 4 levels in each style and 2 in the Brazil program, 0 problem lines.
 - RELEASED v0.3.2 on 2026-12-18, both repositories (USA tag at 6039eb2; Brazil tag in its own repository): Modern
   controls and frame pacing. Windows zips: USA sha256 071bf54e..., Brazil 153cf70d..., source 00e98ea3...; VirusTotal
   0 for every file; pkgtest 15/15 each; chains of 4 levels in each style and 2 levels in the Brazil program, 0 problem
