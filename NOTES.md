@@ -786,6 +786,10 @@ Iguana / Acclaim, Turok 2 engine.
     `renderDeviceTrace`) and the log names the step each unfinished command list stopped at. Test: `SP_GPU_LOST=N` (Windows
     gives no steps for a device the program removed itself, only after a real hang: 0 lists there is right).
   - Mouse buttons named in a key list ("mouse left", "mouse middle", "mouse right": RecompLauncher's Keyboard row) work.
+- RELEASED v0.3.4: USA 2026-12-19 (tag at 669d60a), Brazil 2026-12-21 (tag in its own repository; held 2 days for a
+  Microsoft `Wacatac.B!ml` flag on VirusTotal that went away by itself). Windows zips: USA sha256 85293014..., Brazil
+  1afc043c..., source 77a8adf9...; VirusTotal 0 for every file; pkgtest 15/15 each; chains of 4 levels in each style and
+  2 in the Brazil program, 0 problem lines.
 - For v0.3.4 (2026-12-19): the minor points of the v0.3.3 reviews (the question's text stays, one lock, held keys per key and
   per visit to a page, click hints per row, gpu-lost.txt of another copy kept, a card reset found at the end), and a
   data folder that cannot be written and has no `mods` folder no longer crashes the start (N64ModernRuntime patch).
