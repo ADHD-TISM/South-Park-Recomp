@@ -93,7 +93,10 @@ namespace {
         "# Picture shape: original (4:3) or expand (fill a wide window; the HUD stays in the centre).\n"
         "aspect = original\n"
         "\n"
-        "# Frame rate: original (30) or display (interpolate up to the monitor rate; experimental).\n"
+        "# Frame rate in play: original (30), native (the game itself updates 60 times a second in story levels), 60, 120\n"
+        "# or 240 (in-between pictures; the game itself stays at 30), or display\n"
+        "# (up to the monitor rate). 60, 120 and 240 are limited to the monitor rate. Menus, cutscenes and the intro\n"
+        "# always run at the game's own rate.\n"
         "framerate = original\n"
         "\n"
         "# Control style: n64 (the game's own aiming and walking) or modern (the right stick and the mouse turn the\n"
@@ -273,7 +276,7 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         current.aspect = value;
     }
     else if (key == "framerate") {
-        if (!one_of(value, { "original", "display" })) {
+        if (!one_of(value, { "original", "native", "60", "120", "240", "display" })) {
             return bad_value();
         }
         current.framerate = value;

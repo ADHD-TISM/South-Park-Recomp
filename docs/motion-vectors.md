@@ -12,7 +12,7 @@ Adding them is a large change inside RT64, not a setting.
 - **Per-vertex velocity.** Each draw keeps a model-space velocity per vertex (`velShorts`, `rt64_workload.h`).
   `GameFrame` fills it by matching a draw's vertices with the previous frame's (`rt64_game_frame.cpp`, near line 684).
   The vertex processor (`rt64_vertex_processor.cpp`) turns it into a world-space velocity with the current and previous world matrices.
-  All of this feeds frame interpolation (`framerate = display`), not the picture.
+  All of this feeds frame interpolation (`framerate` 60, 120, 240 or display), not the picture.
 - **An upscaler interface, and unfinished ray-tracing calls into it.** RT64 ships an abstract `Upscaler`
   interface (`rt64_upscaler.h`) and, under `RT_ENABLED` (not set in this port), host-side calls into it in
   `rt64_framebuffer_renderer.cpp` (near line 693, and 1104 with a per-ray sample jitter; line 380 binds the

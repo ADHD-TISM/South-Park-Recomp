@@ -179,7 +179,7 @@ namespace {
             if (set.filter == "fsr") return msaa + " (FSR: no FXAA)";
             return set.msaa == 0 ? std::string("FXAA") : msaa + " + FXAA";
         }
-        case RowFramerate: return set.framerate == "display" ? "Match display" : "Original 30";
+        case RowFramerate: return set.framerate == "native" ? "Native 60" : set.framerate == "display" ? "Match display" : set.framerate == "60" ? "60" : set.framerate == "120" ? "120" : set.framerate == "240" ? "240" : "Original 30";
         case RowSticks:
             if (set.pad_stick != "auto" || set.pad_c_stick != "auto") return "Custom";
             return set.sticks == "n64" ? "N64 layout" : "Twin stick";
@@ -259,10 +259,14 @@ namespace {
             }
             return true;
         }
-        case RowFramerate:
-            set.framerate = set.framerate == "display" ? "original" : "display";
+        case RowFramerate: {
+            const char* const order[6] = { "original", "native", "60", "120", "240", "display" };
+            const int at = set.framerate == "native" ? 1 : set.framerate == "60" ? 2 : set.framerate == "120" ? 3 : set.framerate == "240" ? 4 :
+                set.framerate == "display" ? 5 : 0;
+            set.framerate = order[(at + dir + 6) % 6];
             note_change("framerate");
             return true;
+        }
         case RowStyle:
             set.control_style = set.control_style == "modern" ? "n64" : "modern";
             saving_answer = false;   // a change like any other, unless the question is still open (close_menu)
@@ -1588,6 +1592,7 @@ int sp::menu::capturing() {
 
 void sp::menu::capture_cancel() {
     std::lock_guard guard{ lock };
+    place_locked();   // the wait counts, also if it began in the same batch of events
     if (capture != 0) {
         capture = 0;
         notice = "Nothing changed";
@@ -1599,6 +1604,7 @@ sp::menu::Result sp::menu::capture_pad(const char* sdl_name) {
     if (capture != 1 || page != 1 || view != 0 || input_closed.load()) {
         return Result::None;
     }
+    place_locked();
     capture = 0;
     const int item = controls_item();
     if (item < 0 || item >= pad_item_count || sdl_name == nullptr) {
@@ -1635,6 +1641,7 @@ sp::menu::Result sp::menu::capture_key(const char* sdl_name) {
     if (capture != 2 || page != 1 || view != 1 || input_closed.load()) {
         return Result::None;
     }
+    place_locked();
     capture = 0;
     const int item = controls_item();
     if (item < 0 || item >= 18 || sdl_name == nullptr) {
@@ -1792,7 +1799,7 @@ namespace {
 #include "sp_controller_art.inc"
     }
     constexpr uint32_t art_phys = strips_phys + max_strips * strip_bytes;   // 0xC50000
-    static_assert(art_phys + art::art_w * art::art_h * 2 <= 0x01000000, "picture must stay in the renderer's 16 MB");
+    static_assert(art_phys + art::art_w * art::art_h * 2 <= 0x00F00000, "picture must stay below the game's texture list (sp_hooks.h)");
     bool art_unpacked = false;
 
     void unpack_art(uint8_t* rdram) {

@@ -444,8 +444,54 @@ extern "C" void osSpTaskStartGo_sp(uint8_t* rdram, recomp_context* ctx) {
 
 // Widescreen culling. 0 = picture is 4:3 (no change). Written by the window thread.
 std::atomic<float> sp::window_aspect{ 0.0f };
+std::atomic_bool sp::native60{ false };
 std::atomic_bool sp::level_end_request{ false };
 std::atomic_bool sp::stall_reset{ false };
+
+// Native 60 (from the 60 FPS prototype, rea\south-park-prototype probe.h, owner-tested 2026-12-20/21). Each main-loop
+// pass the game sets its retraces per update (at least 2, more under load) and makes its step 0.25 a retrace. In story
+// play this sets 1 retrace, so the game updates every retrace (60 a second) with a quarter step. A step that the
+// game's elapsed-time branch set (not 0.25 x retraces) is left alone. Menus, pause, cutscenes, multiplayer and the
+// other modes keep 30.
+extern "C" void sp_native60_frame(uint8_t* rdram) {
+    if (!sp::native60.load(std::memory_order_relaxed)) {
+        return;
+    }
+    auto word = [rdram](uint32_t address) -> uint32_t& { return *reinterpret_cast<uint32_t*>(rdram + (address & 0x7FFFFF)); };
+    auto half = [rdram](uint32_t address) { return *reinterpret_cast<uint16_t*>(rdram + ((address ^ 2) & 0x7FFFFF)); };
+    auto real = [&](uint32_t address) { float value; std::memcpy(&value, &word(address), 4); return value; };
+    auto set_real = [&](uint32_t address, float value) { std::memcpy(&word(address), &value, 4); };
+    namespace ram = sp::ram;
+    const bool story = word(ram::mode) == 13 && word(ram::cutscene) == 0 && word(ram::paused) == 0 && word(ram::menu_depth) == 0 &&
+        word(ram::episode) >= 1 && word(ram::episode) <= 5 && word(ram::stage) >= 1 && word(ram::stage) <= 4;
+    if (!story) {
+        return;
+    }
+    const uint32_t stock = word(ram::retraces);
+    word(ram::retraces) = 1;
+    if (real(ram::step) == 0.25f * static_cast<float>(stock)) {
+        set_real(ram::step, 0.25f);
+    }
+
+    // Held dodgeball: stock wraps the recovery phase from 7.5 to 0.5; quarter steps wrapped from 7.25 to 0.25,
+    // recovering a quarter step early (throws 483 ms apart, not 500). Repeat one quarter step at phase 7.0.
+    static uint32_t previous_player = 0;
+    static bool repeated = false;
+    const uint32_t player = word(ram::player_pointer);
+    if (player < 0x80000000u || player >= 0x807FF000u) {
+        return;
+    }
+    const float phase = real(player + 0x460);
+    if (player != previous_player || phase != 7.0f) {
+        repeated = false;
+    }
+    previous_player = player;
+    if (!repeated && phase == 7.0f && real(ram::step) == 0.25f && half(player + 0xAA8) == 1 && half(player + 0x440) == 0x0BBA &&
+        (word(player + 0xB0C) & 0x2000) != 0) {
+        set_real(player + 0x460, 6.75f);
+        repeated = true;
+    }
+}
 
 // Hook in the camera set-up, func_0025B68C at 0x0025C160. There f21 = fovy (degrees) * aspect
 // and f22 = pi / 360, and the game is about to make f21 the half horizontal angle of its

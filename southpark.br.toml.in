@@ -26,10 +26,25 @@ func = "func_002909C0"
 before_vram = 0x00290A74
 text = "sp_vm_region_mapped(rdram, ctx);"
 
+[[patches.hook]]            # Native 60 (sp_os.cpp): main loop, after the game step is set
+func = "func_002074E0"
+before_vram = 0x0020791C
+text = "sp_native60_frame(rdram);"
+
 [[patches.hook]]            # widescreen: culling frustum follows the window shape
 func = "func_0025B77C"
 before_vram = 0x0025C250
 text = "sp_widen_cull(ctx);"
+
+[[patches.hook]]            # more textures in one picture: the limit (r2, 100 in the game; it skips the rest of a model)
+func = "func_0020ED40"
+before_vram = 0x0020EF18
+text = "ctx->r2 = SP_TEXTURE_LIMIT;"
+
+[[patches.hook]]            # and where their list is (r2)
+func = "func_0020ED40"
+before_vram = 0x0020EF30
+text = "ctx->r2 = SP_TEXTURE_LIST;"
 
 [[patches.hook]]            # Modern controls (sp_modern.cpp): before each player's update, r16 = player
 func = "func_0023574C"

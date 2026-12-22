@@ -16,6 +16,7 @@
 // not under RecompLauncher (it shows its own message), with SP_NOCRASHBOX, or in a scripted run
 // (SP_NOACTIVATE, SP_NOPAD) unless SP_CRASHBOX_TEST takes its text.
 #ifdef _WIN32
+#include <thread>
 #include <Windows.h>
 #include <shellapi.h>
 #include <DbgHelp.h>
@@ -694,6 +695,23 @@ static ULONGLONG process_seconds() {
     return (ticks(now) - ticks(start)) / 10000000;
 }
 
+void sp::limit_exit() {
+    // 15 s: longer than all waits of a normal exit (main.cpp: 2 s and 7 s). Settings are saved before the quit, and the
+    // game, which writes the Controller Pak block by block in place, has stopped long before.
+    std::thread{[] {
+        Sleep(15000);
+        if (gpu_reporter != 0 || reporter != 0) {
+            return;   // a report is on its way or on screen: it ends the process itself
+        }
+        // From another thread: stderr itself may be stuck (a stalled disk).
+        std::thread{[] { fprintf(stderr, "[sp] the exit did not finish in 15 s; the process ends here\n"); }}.detach();
+        Sleep(1000);
+        if (gpu_reporter == 0 && reporter == 0) {
+            TerminateProcess(GetCurrentProcess(), 0);
+        }
+    }}.detach();
+}
+
 void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
     // Several threads find out at about the same time: the first one reports and ends the
     // process. The rest wait here, so none goes on with a null buffer and crashes first.
@@ -744,6 +762,7 @@ void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
 #include <cstdlib>
 #include "sp_game.h"
 void sp::install_crash_handler() {}
+void sp::limit_exit() {}
 void sp::set_crash_dump_folder(const std::filesystem::path&, bool) {}
 bool sp::crash_box_main(int, char**) { return false; }
 void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {

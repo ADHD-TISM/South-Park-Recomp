@@ -15,6 +15,14 @@ void sp_vm_region_mapped(uint8_t* rdram, recomp_context* ctx);
  * set-up (func_0025B68C) when f21 = vertical FOV in degrees * aspect, before it becomes
  * the half horizontal angle. */
 void sp_widen_cull(recomp_context* ctx);
+// Native 60: in the main loop, after the game set its step for this frame (sp_os.cpp).
+void sp_native60_frame(uint8_t* rdram);
+
+/* The game's list of the textures of one picture: 32 bytes each, room for 100. A wide window shows more, and
+ * houses lost their roofs and windows. This one is above the console's 8 MB and the menu's pictures
+ * (sp_menu.cpp, art_phys), below the runtime's heap at 16 MB. */
+#define SP_TEXTURE_LIMIT 300
+#define SP_TEXTURE_LIST ((gpr)(int32_t)0x80F00000)
 
 /* Modern controls (sp_modern.cpp). Player update: before (r16 = player) and after. */
 void sp_modern_player(uint8_t* rdram, recomp_context* ctx);

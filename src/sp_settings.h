@@ -19,7 +19,7 @@ namespace sp {
         std::string resolution = "auto";   // auto (match window), 1x, 2x, 4x, 8x
         std::string filter = "sharp";      // sharp (sharp bilinear), bilinear, nearest, fsr (FSR 1): scaling to the window
         std::string aspect = "original";   // original (4:3), expand (fill the window)
-        std::string framerate = "original"; // original (30), display (interpolate to the monitor)
+        std::string framerate = "original"; // original (30), native (game at 60 in story levels), 60, 120, 240 or display (interpolated)
         // n64 (the game's own aiming and walking) or modern (sp_modern.cpp). n64 here is for a settings.cfg
         // without the line (v0.3.1 and older); a new file says modern (load_settings).
         std::string control_style = "n64";

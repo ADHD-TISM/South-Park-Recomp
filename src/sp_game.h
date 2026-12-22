@@ -51,6 +51,8 @@ namespace sp {
         constexpr uint32_t cheats_on = 0xCF710;
         constexpr uint32_t control_type = 0xCF730;
         constexpr uint32_t player_pointer = 0x800CE358;  // KSEG0
+        constexpr uint32_t retraces = 0xCF870;           // retraces per game update (Native 60 sets 1)
+        constexpr uint32_t step = 0xAB6B8;               // float game step, 0.25 a retrace
         constexpr uint32_t main_loop_queue = 0x800CF888; // KSEG0
         constexpr uint32_t menu_table_save = 0x00416A78; // paged segment
         constexpr uint32_t menu_table_pak = 0x00415EB8;  // paged segment
@@ -91,6 +93,8 @@ namespace sp {
         constexpr uint32_t cheats_on = 0xCD220;
         constexpr uint32_t control_type = 0xCD240;
         constexpr uint32_t player_pointer = 0x800CBE68;  // KSEG0
+        constexpr uint32_t retraces = 0xCD380;           // retraces per game update (Native 60 sets 1)
+        constexpr uint32_t step = 0xAB698;               // float game step, 0.25 a retrace
         constexpr uint32_t main_loop_queue = 0x800CD398; // KSEG0
         constexpr uint32_t menu_table_save = 0x00416A60; // paged segment
         constexpr uint32_t menu_table_pak = 0x00415EA0;  // paged segment
@@ -112,6 +116,9 @@ namespace sp {
     // the process with gpu_lost_exit_code (in recomplauncher.json). Does not return. Any thread.
     constexpr int gpu_lost_exit_code = 6;
     [[noreturn]] void gpu_lost(const char* where, uint32_t code, uint32_t reason);
+    // Call just before ultramodern::quit(): if the exit is not done in 15 s (a graphics driver that never
+    // returns), the process ends anyway.
+    void limit_exit();
     // gpu_lost leaves this file in the logs folder: the next run then records the card's last steps
     // (RT64's renderDeviceTrace), so a second report says where the card stopped.
     inline const wchar_t* const gpu_lost_file = L"gpu-lost.txt";
@@ -141,6 +148,7 @@ namespace sp {
 
     // Window width / height, written by the window thread (main.cpp). 0 until the window exists.
     extern std::atomic<float> window_aspect;
+    extern std::atomic_bool native60;   // frame rate "native": the game updates every retrace in story play (sp_os.cpp)
 
     // Test aid: set to have the game's own level end routine called at the next RSP task
     // (sp_os.cpp). Set by SP_AUTOPLAY in main.cpp.

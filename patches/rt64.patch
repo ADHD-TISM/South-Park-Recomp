@@ -550,8 +550,96 @@ index 7006549..f9900f0 100644
      const GBIInstance   F3DEX2_NON_FIFO_2_06      = { "F3DEX2.NoN.fifo 2.06",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
      const GBIInstance   F3DEX2_NON_FIFO_2_07      = { "F3DEX2.NoN.fifo 2.07",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
      const GBIInstance   F3DEX2_NON_FIFO_2_08      = { "F3DEX2.NoN.fifo 2.08",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } };
+diff --git a/src/hle/rt64_application.cpp b/src/hle/rt64_application.cpp
+index 4e83f71..3d5f33c 100644
+--- a/src/hle/rt64_application.cpp
++++ b/src/hle/rt64_application.cpp
+@@ -474,6 +474,7 @@ namespace RT64 {
+ 
+         // Destroy the render target managers for both the state and the queues and configure them with the new multisampling.
+         // This also implies the destruction of the contents of the framebuffer managers too.
++        workloadQueue->retireTargets(sharedQueueResources->renderTargetManager);
+         sharedQueueResources->updateMultisampling(multisampling);
+         workloadQueue->updateMultisampling();
+         state->updateMultisampling();
+diff --git a/src/hle/rt64_game_frame.cpp b/src/hle/rt64_game_frame.cpp
+index 0b1eb0d..67a653a 100644
+--- a/src/hle/rt64_game_frame.cpp
++++ b/src/hle/rt64_game_frame.cpp
+@@ -186,6 +186,7 @@ namespace RT64 {
+ 
+     struct TransformMatchResult {
+         float positionDifference = FLT_MAX;
++        float rawPositionDifference = FLT_MAX; // South Park: without the velocity prediction
+         float orientationDifference = FLT_MAX;
+         float screenSpaceDifference = FLT_MAX;
+         bool valid = false;
+@@ -234,6 +235,7 @@ namespace RT64 {
+         }
+ 
+         matchResult.positionDifference = hlslpp::length(curPos - prevPos);
++        matchResult.rawPositionDifference = hlslpp::length(curPos - prevTransform[3].xyz);
+ 
+         // Compute the dot product difference between the normalized XYZ vectors of the 3x3 matrices.
+         matchResult.orientationDifference =
+@@ -560,7 +562,22 @@ namespace RT64 {
+             prevRigidBody = (firstPrevWorkloadMap != nullptr) ? &firstPrevWorkloadMap->transforms[indices.second].rigidBody : nullptr;
+ 
+             TransformMatchResult matchResult = computeTransformMatch(curTransform, firstCurViewProj, prevTransform, firstPrevViewProj, prevRigidBody);
+-            if (matchResult.valid) {
++            // South Park: identical models (fences, houses) sit in rows 150+ units apart, and a newly seen one was paired with
++            // another one's old place: one in-between picture drew it there. Level 1 log: pairs at 0-100 units (taken as real),
++            // grid-spaced wrong pairs 130-7400. Applies to all scenes. An unpaired object is drawn unblended, at its true place.
++            // Either distance counts: against the predicted place alone, a fast turn reversal refused the held arm's own pair.
++            // Also kept: a pair that stays put relative to the camera (the held arm: 21-33 units a frame at an 18 degree turn,
++            // so estimated over 100 from about 55-60 degrees a frame; refused, it was drawn unblended and jumped out).
++            const float MaxMatchDistance = 100.0f;
++            const float MaxCameraHeldDistance = 10.0f;
++            bool keep = matchResult.valid && (std::min(matchResult.positionDifference, matchResult.rawPositionDifference) <= MaxMatchDistance);
++            if (matchResult.valid && !keep) {
++                const hlslpp::float3 curCam = hlslpp::mul(curTransform[3], firstCurWorkload.drawData.viewTransforms[firstCurProj.transformsIndex]).xyz;
++                const hlslpp::float3 prevCam = hlslpp::mul(prevTransform[3], firstPrevWorkload.drawData.viewTransforms[firstPrevProj.transformsIndex]).xyz;
++                keep = (float(hlslpp::length(curCam - prevCam)) <= MaxCameraHeldDistance);
++            }
++
++            if (keep) {
+                 matchCandidates.emplace_back(indices.first, indices.second, matchResult.computeDifference());
+             }
+         }
+@@ -577,6 +594,16 @@ namespace RT64 {
+             }
+ 
+             matchTransform(firstCurWorkload, firstPrevWorkload, firstCurWorkloadMap, firstPrevWorkloadMap, candidate.curIndex, candidate.prevIndex, modifiedVelocityBuffer);
++
++            // South Park: camera-held when it moved in the world but stayed put relative to the camera.
++            const hlslpp::float4x4 &heldCur = firstCurWorkload.drawData.worldTransforms[candidate.curIndex];
++            const hlslpp::float4x4 &heldPrev = firstPrevWorkload.drawData.worldTransforms[candidate.prevIndex];
++            const float heldWorld = float(hlslpp::length(heldCur[3].xyz - heldPrev[3].xyz));
++            const float heldCamera = float(hlslpp::length(hlslpp::mul(heldCur[3], firstCurWorkload.drawData.viewTransforms[firstCurProj.transformsIndex]).xyz -
++                hlslpp::mul(heldPrev[3], firstPrevWorkload.drawData.viewTransforms[firstPrevProj.transformsIndex]).xyz));
++            GameFrameMap::TransformMap &heldMap = firstCurWorkloadMap.transforms[candidate.curIndex];
++            heldMap.cameraHeld = (heldWorld > 3.0f) && (heldCamera <= 10.0f) && (heldCamera * 3.0f < heldWorld);
++            heldMap.viewIndex = firstCurProj.transformsIndex;
+         }
+ 
+         if (modifiedVelocityBuffer) {
+diff --git a/src/hle/rt64_game_frame.h b/src/hle/rt64_game_frame.h
+index 936357f..62c97ec 100644
+--- a/src/hle/rt64_game_frame.h
++++ b/src/hle/rt64_game_frame.h
+@@ -53,6 +53,10 @@ namespace RT64 {
+             RigidBody rigidBody;
+             uint32_t prevTransformIndex = 0;
+             bool mapped = false;
++            // South Park: moves with the camera (the held arm). Blended relative to the camera of viewIndex
++            // (TransformProcessor), because the camera blend and a world blend disagree on fast turns.
++            bool cameraHeld = false;
++            uint32_t viewIndex = 0;
+         };
+ 
+         struct TileMap {
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
-index 8579695..9cbeeaf 100644
+index 8579695..5eabd03 100644
 --- a/src/hle/rt64_present_queue.cpp
 +++ b/src/hle/rt64_present_queue.cpp
 @@ -26,6 +26,11 @@ namespace RT64 {
@@ -614,7 +702,7 @@ index 8579695..9cbeeaf 100644
          uint32_t viOriginalRate;
          uint32_t targetRate;
          {
-@@ -108,6 +140,7 @@ namespace RT64 {
+@@ -108,11 +140,13 @@ namespace RT64 {
              presentationMode = ext.sharedResources->enhancementConfig.presentation.mode;
              refreshRate = ext.sharedResources->userConfig.refreshRate;
              filtering = ext.sharedResources->userConfig.filtering;
@@ -622,7 +710,60 @@ index 8579695..9cbeeaf 100644
              viOriginalRate = ext.sharedResources->viOriginalRate;
              targetRate = ext.sharedResources->targetRate;
          }
-@@ -255,7 +288,7 @@ namespace RT64 {
+ 
+         RenderTarget *colorTarget = nullptr;
++        RenderTarget *repeatedTarget = nullptr;
+         int32_t framesToPresent = 1;
+         bool lockedWorkloadMutex = false;
+         InterpolatedFrameCounters &frameCounters = ext.sharedResources->interpolatedFrames[ext.sharedResources->interpolatedFramesIndex];
+@@ -125,7 +159,8 @@ namespace RT64 {
+         
+         // Perform any external write operations indicated by the event.
+         if (!present.fbOperations.empty()) {
+-            const std::scoped_lock lock(screenFbChangePoolMutex);
++            // South Park port: workloadMutex, because the workload queue can be drawing into the same render target.
++            const std::scoped_lock lock(screenFbChangePoolMutex, ext.sharedResources->workloadMutex);
+             {
+                 RenderWorkerExecution workerExecution(ext.presentGraphicsWorker);
+                 fbManager.performOperations(ext.presentGraphicsWorker, &screenFbChangePool, nullptr, ext.shaderLibrary, nullptr,
+@@ -186,6 +221,25 @@ namespace RT64 {
+ 
+                 if (presentFb->interpolationEnabled) {
+                     framesToPresent = frameCounters.count;
++
++                    // South Park port: a second present of the same workload (the game was slow, or its display list came
++                    // just before the retrace of the frame before it), or one after a skipped present. The counters say its interpolated targets are free
++                    // already, so the workload queue draws the next frame into them as soon as this present has shown
++                    // its first picture. Showing them all again was a race of two GPU queues on one texture (black or
++                    // torn pictures, a hung device) and stepped back in time. So show only the last one, once.
++                    std::unique_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
++                    if ((framesToPresent > 1) && (frameCounters.presented > 0)) {
++                        const uint32_t targetCount = usingMSAA ? frameCounters.count : (frameCounters.count - 1);
++                        ext.sharedResources->interpolatedCondition.wait(interpolatedLock, [&]() {
++                            return (frameCounters.available >= targetCount) || frameCounters.skipped;
++                        });
++
++                        if (frameCounters.available > 0) {
++                            repeatedTarget = ext.sharedResources->interpolatedColorTargets[frameCounters.available - 1].get();
++                        }
++
++                        framesToPresent = 1;
++                    }
+                 }
+                 else {
+                     lockedWorkloadMutex = true;
+@@ -210,6 +264,10 @@ namespace RT64 {
+                     colorTarget = nullptr;
+                 }
+ 
++                if (repeatedTarget != nullptr) {
++                    colorTarget = repeatedTarget;
++                }
++
+                 if (!present.paused && (viHistory.top().vi != present.screenVI)) {
+                     viHistory.pushVI(present.screenVI, viFb->width);
+                 }
+@@ -255,7 +313,7 @@ namespace RT64 {
          }
  
          // Create the framebuffers if necessary.
@@ -631,7 +772,7 @@ index 8579695..9cbeeaf 100644
              uint32_t textureCount = ext.swapChain->getTextureCount();
              swapChainFramebuffers.resize(textureCount);
              for (uint32_t i = 0; i < textureCount; i++) {
-@@ -319,6 +352,7 @@ namespace RT64 {
+@@ -319,6 +377,7 @@ namespace RT64 {
                      renderParams.resolutionScale = colorTarget->resolutionScale;
                      renderParams.downsamplingScale = 1;
                      renderParams.filtering = filtering;
@@ -639,7 +780,7 @@ index 8579695..9cbeeaf 100644
                      renderParams.vi = &present.screenVI;
  
                      const bool useDownsampling = (colorTarget->downsampleMultiplier > 1);
-@@ -398,6 +432,9 @@ namespace RT64 {
+@@ -398,6 +457,9 @@ namespace RT64 {
                  RenderCommandSemaphore *waitSemaphore = drawSemaphore.get();
                  presentTimestamp = Timer::current();
                  swapChainValid = ext.swapChain->present(swapChainIndex, &waitSemaphore, 1);
@@ -649,7 +790,7 @@ index 8579695..9cbeeaf 100644
                  presentProfiler.logAndRestart();
              }
          }
-@@ -527,6 +564,8 @@ namespace RT64 {
+@@ -527,6 +589,8 @@ namespace RT64 {
                      threadPresent(present, swapChainValid);
                  }
  
@@ -722,6 +863,37 @@ index c852a16..1f896a9 100644
          if (flushedState) {
              state->loadDrawState();
          }
+diff --git a/src/hle/rt64_rigid_body.cpp b/src/hle/rt64_rigid_body.cpp
+index 3af8e16..87b5f3b 100644
+--- a/src/hle/rt64_rigid_body.cpp
++++ b/src/hle/rt64_rigid_body.cpp
+@@ -18,19 +18,13 @@ namespace RT64 {
+ 
+     void RigidBody::updateLinear(const hlslpp::float4x4 &prevTransform, const hlslpp::float4x4 &curTransform, uint8_t componentInterpolation) {
+         if (componentInterpolation == G_EX_COMPONENT_AUTO) {
+-            const float Epsilon = 1e-6f;
+-            const float VelocityTolerance = 5.0f; // TODO: Make configurable.
+-            const float MagnitudeThreshold = 10.0f; // TODO: Make configurable.
+-            hlslpp::float3 prevPosition = prevTransform[3].xyz;
+-            hlslpp::float3 curPosition = curTransform[3].xyz;
+-            hlslpp::float3 curLinearVelocity = curPosition - prevPosition;
+-            hlslpp::float3 curAcceleration = (curLinearVelocity - linearVelocity);
+-            float prevVelMag = hlslpp::length(linearVelocity);
+-            float curVelMag = hlslpp::length(curLinearVelocity);
+-            float dotCurVel = std::max(hlslpp::dot(linearVelocity / std::max(prevVelMag, Epsilon), curLinearVelocity / std::max(curVelMag, Epsilon))[0], Epsilon);
+-            curVelMag /= dotCurVel;
+-            lerpTranslation = (curVelMag < VelocityTolerance) || (curVelMag / std::max(prevVelMag, Epsilon)) < MagnitudeThreshold;
+-            linearVelocity = curLinearVelocity;
++            // South Park: always blend. Upstream turned blending off for one frame whenever an object started moving or
++            // turned back (velocity from 0, or a reversal, failed its speed-ratio test) while the camera kept blending,
++            // so the held arm jumped out of the picture at a turn start (owner, 2026-12-21; 627 times in a 140 s turn
++            // run). Pairs more than 100 units from both the old and the predicted place are refused in rt64_game_frame.cpp,
++            // unless they stay put relative to the camera.
++            linearVelocity = curTransform[3].xyz - prevTransform[3].xyz;
++            lerpTranslation = true;
+         }
+         else {
+             lerpTranslation = (componentInterpolation == G_EX_COMPONENT_INTERPOLATE);
 diff --git a/src/hle/rt64_rsp.cpp b/src/hle/rt64_rsp.cpp
 index ea0c1ac..c816d54 100644
 --- a/src/hle/rt64_rsp.cpp
@@ -837,16 +1009,74 @@ index cd64c98..0921e9c 100644
          std::vector<interop::float4x4> modViewTransforms;
          std::vector<interop::float4x4> modProjTransforms;
 diff --git a/src/hle/rt64_workload_queue.cpp b/src/hle/rt64_workload_queue.cpp
-index 5b0b726..51d700a 100644
+index 5b0b726..24a943f 100644
 --- a/src/hle/rt64_workload_queue.cpp
 +++ b/src/hle/rt64_workload_queue.cpp
-@@ -121,8 +121,29 @@ namespace RT64 {
+@@ -121,10 +121,101 @@ namespace RT64 {
          framebufferRenderer->updateMultisampling();
      }
  
 -    void WorkloadQueue::threadConfigurationUpdate(WorkloadConfiguration &workloadConfig) {
 -        const std::scoped_lock lock(ext.sharedResources->configurationMutex);
+-        const bool sizeChanged = ext.sharedResources->swapChainSizeChanged;
+-        ext.sharedResources->swapChainSizeChanged = false;
++    void WorkloadQueue::retireTargets(RenderTargetManager &targetManager) {
++        // South Park port: keep the targets for 60 more workloads (about 2 seconds) instead of freeing them now. The GPU
++        // can still use them briefly after a framebuffer reset, although every present and workload that used them has
++        // waited for its fence; freeing them at once made the NVIDIA D3D12 driver hang the device (TDR) some seconds after a
++        // window size change (GTX 1080: 15 of 15 runs; 0 in 12 with the delay; also reported on RTX 4060 and RX 9060 XT).
++        // shortcut: a fixed delay, the GPU work that still uses them is not known; find it if a hang after a resize returns.
++        // The batches are freed by threadConfigurationUpdate only, outside the configuration lock. A batch larger than the
++        // memory limit on its own goes 10 workloads later (logged).
++        if (targetManager.targetMap.empty()) {
++            return;
++        }
++
++        std::scoped_lock<std::mutex> retiredLock(retiredMutex);
++        RetiredBatch &batch = retiredBatches.emplace_back();
++        for (auto &entry : targetManager.targetMap) {
++            RenderTarget *target = entry.second.get();
++            if (target != nullptr) {
++                // Up to 8 bytes a sample for colour (HDR), plus the resolved copy with MSAA; depth has a colour dummy too.
++                const uint64_t pixels = uint64_t(target->width) * target->height;
++                const uint64_t samples = std::max(uint64_t(target->multisampling.sampleCount), uint64_t(1));
++                const bool depth = (target->type == Framebuffer::Type::Depth);
++                batch.bytes += pixels * (depth ? 12 * samples : 8 * (samples + ((samples > 1) ? 1 : 0)));
++            }
++
++            batch.targets.emplace_back(std::move(entry.second));
++        }
++
++        targetManager.destroyAll();
++    }
++
 +    bool WorkloadQueue::threadConfigurationUpdate(WorkloadConfiguration &workloadConfig, uint64_t retirePresentId) {
++        {
++            // Outside the configuration lock: freeing large targets takes time, and the present thread needs that lock.
++            std::scoped_lock<std::mutex> retiredLock(retiredMutex);
++            uint64_t keptBytes = 0;
++            for (RetiredBatch &batch : retiredBatches) {
++                batch.age++;
++                keptBytes += batch.bytes;
++            }
++
++            // The memory check of the port (sp_render.cpp, fit_render_memory) lets the live targets use half the video memory.
++            // Under 1 GB (integrated graphics, which draw in system memory) it checks nothing, and neither does this.
++            const uint64_t vram = ext.device->getDescription().dedicatedVideoMemory;
++            const uint64_t keptLimit = (vram < (uint64_t(1) << 30)) ? UINT64_MAX : (vram / 4);
++            // The size limits free a batch early, but never before it is 10 workloads old (measured: no hang).
++            while (!retiredBatches.empty() && ((retiredBatches.front().age >= 60) ||
++                ((retiredBatches.front().age >= 10) && ((retiredBatches.size() > 2) || (keptBytes > keptLimit))))) {
++                if (retiredBatches.front().age < 60) {
++                    fprintf(stderr, "[gpu] old render targets freed after %u workloads (%u batches, %llu MB kept)\n", retiredBatches.front().age,
++                        uint32_t(retiredBatches.size()), (unsigned long long)(keptBytes >> 20));
++                }
++
++                keptBytes -= retiredBatches.front().bytes;
++                retiredBatches.pop_front();
++            }
++        }
++
 +        std::unique_lock<std::mutex> lock(ext.sharedResources->configurationMutex);
 +
 +        // South Park port: a framebuffer reset (fbConfigChanged, e.g. an aspect switch, or a swap
@@ -856,8 +1086,9 @@ index 5b0b726..51d700a 100644
 +        // wait on the interpolated frame counters could wait forever when no present was ever queued
 +        // for the last batch, while the present thread waited for this very workload.
 +        // The settings are read only after the wait, so a change made during it is not lost.
++        // While a size reset is pending, the targets grow in place (RenderTarget::resize), so the wait covers those workloads too.
 +        bool resetWaited = false;
-+        while ((ext.sharedResources->fbConfigChanged || ext.sharedResources->swapChainSizeChanged) && !resetWaited) {
++        while ((ext.sharedResources->fbConfigChanged || ext.sharedResources->swapChainSizeChanged || sizeResetPending) && !resetWaited) {
 +            lock.unlock();
 +            const bool completed = ext.presentQueue->waitForCompletedPresentId(retirePresentId, threadsRunning);
 +            lock.lock();
@@ -869,10 +1100,25 @@ index 5b0b726..51d700a 100644
 +            resetWaited = true;
 +        }
 +
-         const bool sizeChanged = ext.sharedResources->swapChainSizeChanged;
-         ext.sharedResources->swapChainSizeChanged = false;
++        // South Park port: handle a size change once the size has held for 5 workloads. Until then the targets only grow
++        // (RenderTarget::resize), as they do in play; a reset a frame while the window is dragged kept up to 8 sets alive.
++        if (ext.sharedResources->swapChainSizeChanged) {
++            ext.sharedResources->swapChainSizeChanged = false;
++            sizeResetPending = true;
++            sizeStableWorkloads = 0;
++        }
++        else if (sizeResetPending) {
++            sizeStableWorkloads++;
++        }
++
++        const bool sizeChanged = sizeResetPending && (sizeStableWorkloads >= 5);
++        if (sizeChanged) {
++            sizeResetPending = false;
++        }
  
-@@ -252,14 +273,20 @@ namespace RT64 {
+         // Compute the aspect ratio to be used for the frame.
+         // TODO: Derive aspect ratio source from VI mode.
+@@ -252,21 +343,29 @@ namespace RT64 {
          
          if (ext.sharedResources->fbConfigChanged || sizeChanged) {
              {
@@ -899,7 +1145,17 @@ index 5b0b726..51d700a 100644
              std::scoped_lock<std::mutex> managerLock(ext.sharedResources->managerMutex);
              FramebufferManager &fbManager = ext.sharedResources->framebufferManager;
              RenderTargetManager &targetManager = ext.sharedResources->renderTargetManager;
-@@ -276,6 +303,8 @@ namespace RT64 {
+             renderFramebufferManager->destroyAll();
+-            targetManager.destroyAll();
++
++            retireTargets(targetManager);
+             fbManager.destroyAllTileCopies();
+             ext.sharedResources->fbConfigChanged = false;
++            sizeResetPending = false;   // this reset already rebuilds the targets at the current size
+             ext.sharedResources->interpolatedColorTargets.clear();
+         }
+ 
+@@ -276,6 +375,8 @@ namespace RT64 {
              idleMutex.unlock();
              idleCondition.notify_all();
          }
@@ -908,7 +1164,7 @@ index 5b0b726..51d700a 100644
      }
  
      void WorkloadQueue::threadConfigurationValidate() {
-@@ -858,7 +887,6 @@ namespace RT64 {
+@@ -858,7 +959,6 @@ namespace RT64 {
          uint32_t originalRateForTicks = 0;
          uint32_t displayRateForTicks = 0;
          int processCursor = -1;
@@ -916,7 +1172,7 @@ index 5b0b726..51d700a 100644
          while (threadsRunning) {
              {
                  std::unique_lock<std::mutex> cursorLock(cursorMutex);
-@@ -881,9 +909,14 @@ namespace RT64 {
+@@ -881,9 +981,14 @@ namespace RT64 {
                      continue;
                  }
  
@@ -932,7 +1188,7 @@ index 5b0b726..51d700a 100644
  
                  // FIXME: This is a very hacky way to find out if we need to advance the frame if the workload was paused for the first time.
                  if (!workload.paused || (!gameFrames[curFrameIndex].workloads.empty() && (gameFrames[curFrameIndex].workloads[0] != (uint32_t)processCursor))) {
-@@ -974,12 +1007,6 @@ namespace RT64 {
+@@ -974,12 +1079,6 @@ namespace RT64 {
                      displayFrames = uint32_t((logicalTicks - displayTicks) / workload.viOriginalRate);
                      deltaTimeMs = 1.0f / float(workloadConfig.targetRate);
  
@@ -945,7 +1201,15 @@ index 5b0b726..51d700a 100644
                      assert((logicalTicks > displayTicks) && "Logical ticks must always remain bigger than the display ticks.");
                      assert(((logicalTicks - displayTicks) <= (workloadConfig.targetRate + workload.viOriginalRate)) && "The gap between logical ticks and display ticks can't be bigger than the target rate.");
                      assert((displayFrames > 0) && "At least one display frame must be generated.");
-@@ -1018,6 +1045,10 @@ namespace RT64 {
+@@ -1007,6 +1106,7 @@ namespace RT64 {
+                 }
+ 
+                 InterpolatedFrameCounters &curFrameCounters = ext.sharedResources->interpolatedFrames[ext.sharedResources->interpolatedFramesIndex];
++                InterpolatedFrameCounters &otherFrameCounters = ext.sharedResources->interpolatedFrames[ext.sharedResources->interpolatedFramesIndex ^ 1];
+                 curFrameCounters.skipped = false;
+                 curFrameCounters.presented = 0;
+                 curFrameCounters.available = 0;
+@@ -1018,6 +1118,10 @@ namespace RT64 {
                  const bool usesHDR = ext.sharedResources->renderTargetManager.usesHDR;
                  uint32_t requiredFrames = (usingMSAA && generateInterpolatedFrames) ? displayFrames : (displayFrames - 1);
                  if ((requiredFrames > 0) && (interpolatedTargets.size() < requiredFrames)) {
@@ -956,8 +1220,14 @@ index 5b0b726..51d700a 100644
                      uint32_t previousSize = uint32_t(interpolatedTargets.size());
                      interpolatedTargets.resize(requiredFrames);
                      for (uint32_t i = previousSize; i < requiredFrames; i++) {
-@@ -1062,8 +1093,15 @@ namespace RT64 {
-                             if (useDifferentCounters && (prevFrameCounters.available > 0) && (targetIndex < prevFrameCounters.available)) {
+@@ -1059,12 +1163,21 @@ namespace RT64 {
+                             overrideTarget = interpolatedTargets[targetIndex].get();
+                             overrideModifier = (targetIndex + 1);
+ 
+-                            if (useDifferentCounters && (prevFrameCounters.available > 0) && (targetIndex < prevFrameCounters.available)) {
++                            // South Park port: also check the other set for a second workload with the same present id (RT64 did not):
++                            // the present queue can still be showing that set's targets, and two GPU queues would use one texture.
++                            if (targetIndex < otherFrameCounters.available) {
                                  // Wait until the target has finished presenting if the alternate frame counter (used by the present queue) is making use of this target.
                                  std::unique_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
 +                                // South Park port: this wait no longer cuts a picture from the next frame (RT64's
@@ -970,14 +1240,49 @@ index 5b0b726..51d700a 100644
 +                                // skip at the top of the loop still drops later pictures that are late.
                                  ext.sharedResources->interpolatedCondition.wait(interpolatedLock, [&]() {
 -                                    frameReduction = frameReduction || (prevFrameCounters.presented <= targetIndex);
-                                     return prevFrameCounters.presented > targetIndex;
+-                                    return prevFrameCounters.presented > targetIndex;
++                                    return otherFrameCounters.presented > targetIndex;
                                  });
                              }
+ 
 diff --git a/src/hle/rt64_workload_queue.h b/src/hle/rt64_workload_queue.h
-index e9d7a02..205f4fa 100644
+index e9d7a02..5f6afb5 100644
 --- a/src/hle/rt64_workload_queue.h
 +++ b/src/hle/rt64_workload_queue.h
-@@ -108,7 +108,7 @@ namespace RT64 {
+@@ -5,6 +5,8 @@
+ #pragma once
+ 
+ #include <array>
++#include <deque>
++#include <mutex>
+ 
+ #include "common/rt64_enhancement_configuration.h"
+ #include "common/rt64_profiling_timer.h"
+@@ -90,6 +92,23 @@ namespace RT64 {
+         std::unique_ptr<RSPProcessor> rspProcessor;
+         std::unique_ptr<VertexProcessor> vertexProcessor;
+         std::unique_ptr<RenderTarget> dummyDepthTarget;
++
++        // South Park port: render targets dropped by a framebuffer reset or an MSAA change, freed 60 workloads later
++        // (see retireTargets). Batches younger than 10 workloads stay; older ones also go while there are more than 2 or
++        // they pass a quarter of the video memory. A window size change resets only once the size has held for 5 workloads,
++        // so dragging the window retires one set, not one a frame.
++        bool sizeResetPending = false;
++        uint32_t sizeStableWorkloads = 0;
++        struct RetiredBatch {
++            uint32_t age = 0;
++            uint64_t bytes = 0;
++            std::vector<std::unique_ptr<RenderTarget>> targets;
++        };
++
++        std::deque<RetiredBatch> retiredBatches;
++        std::mutex retiredMutex;
++
++        void retireTargets(RenderTargetManager &targetManager);
+         FramebufferChangePool scratchFbChangePool;
+         ProfilingTimer rendererProfiler = ProfilingTimer(120);
+         ProfilingTimer matchingProfiler = ProfilingTimer(120);
+@@ -108,7 +127,7 @@ namespace RT64 {
          void waitForWorkloadId(uint64_t waitId);
          void setup(const External &ext);
          void updateMultisampling();
@@ -986,6 +1291,32 @@ index e9d7a02..205f4fa 100644
          void threadConfigurationValidate();
          void threadRenderFrame(GameFrame &curFrame, const GameFrame &prevFrame, const WorkloadConfiguration &workloadConfig,
              const DebuggerRenderer &debuggerRenderer, const DebuggerCamera &debuggerCamera, float curFrameWeight, float prevFrameWeight,
+diff --git a/src/render/rt64_framebuffer_renderer.cpp b/src/render/rt64_framebuffer_renderer.cpp
+index c4cf1bf..bb8448c 100644
+--- a/src/render/rt64_framebuffer_renderer.cpp
++++ b/src/render/rt64_framebuffer_renderer.cpp
+@@ -623,8 +623,19 @@ namespace RT64 {
+             case InstanceDrawCall::Type::FillRect: {
+                 const auto &clearRect = drawCall.clearRect;
+                 RenderTarget *chosenTarget = (fbStorage->colorTarget != nullptr) ? fbStorage->colorTarget : fbStorage->depthTarget;
+-                bool rectCoversWholeTarget = (clearRect.rect.left == 0) && (clearRect.rect.top == 0) && (uint32_t(clearRect.rect.right) == chosenTarget->width) && (uint32_t(clearRect.rect.bottom) == chosenTarget->height);
+-                const RenderRect *clearRects = rectCoversWholeTarget ? nullptr : &clearRect.rect;
++                // South Park port: keep the rect inside the target. The game fills one row and column more than
++                // the framebuffer has (481 x 361 on 480 x 359), and D3D12 leaves a clear outside the target undefined.
++                RenderRect rect = clearRect.rect;
++                rect.left = std::max(rect.left, 0);
++                rect.top = std::max(rect.top, 0);
++                rect.right = std::min(rect.right, int32_t(chosenTarget->width));
++                rect.bottom = std::min(rect.bottom, int32_t(chosenTarget->height));
++                if ((rect.left >= rect.right) || (rect.top >= rect.bottom)) {
++                    break;
++                }
++
++                bool rectCoversWholeTarget = (rect.left == 0) && (rect.top == 0) && (uint32_t(rect.right) == chosenTarget->width) && (uint32_t(rect.bottom) == chosenTarget->height);
++                const RenderRect *clearRects = rectCoversWholeTarget ? nullptr : &rect;
+                 uint32_t clearRectCount = rectCoversWholeTarget ? 0 : 1;
+                 if (fbStorage->colorTarget != nullptr) {
+                     worker->commandList->clearColor(0, clearRect.color, clearRects, clearRectCount);
 diff --git a/src/render/rt64_projection_processor.cpp b/src/render/rt64_projection_processor.cpp
 index 10a01cd..49417c4 100644
 --- a/src/render/rt64_projection_processor.cpp
@@ -1113,6 +1444,55 @@ index 9b27c6c..5baa499 100644
  
          ShaderLibrary(bool usesHDR, bool usesHardwareResolve);
          ~ShaderLibrary();
+diff --git a/src/render/rt64_transform_processor.cpp b/src/render/rt64_transform_processor.cpp
+index cd8004d..cadeabb 100644
+--- a/src/render/rt64_transform_processor.cpp
++++ b/src/render/rt64_transform_processor.cpp
+@@ -44,6 +44,32 @@ namespace RT64 {
+                         const hlslpp::float4x4 &curTransform = drawData.worldTransforms[t];
+                         prevMatrix = transformMap.rigidBody.lerp(p.prevFrameWeight, prevTransform, curTransform, true);
+                         curMatrix = transformMap.rigidBody.lerp(p.curFrameWeight, prevTransform, curTransform, true);
++
++                        // South Park: the held arm moves with the camera. RT64 blends the camera component-wise (its basis
++                        // shrinks on a turn) and the arm decomposed in the world, so on a fast turn the two disagree and the
++                        // arm slid out of the picture for an in-between frame (owner, 2026-12-21). Blend it relative to the
++                        // camera instead and place it with the same blended camera the projection processor uses.
++                        // The projection processor ran first for this frame and weights: its blended views are the cameras
++                        // of this picture (modViewTransforms) and of the motion vectors (prevViewTransforms).
++                        const uint32_t vi = transformMap.viewIndex;
++                        if (transformMap.cameraHeld && (vi < drawData.modViewTransforms.size()) && (vi < drawData.prevViewTransforms.size()) && workloadMap.viewProjections[vi].mapped) {
++                            const hlslpp::float4x4 &curView = drawData.viewTransforms[vi];
++                            const hlslpp::float4x4 &prevView = prevDrawData.viewTransforms[workloadMap.viewProjections[vi].prevTransformIndex];
++                            const hlslpp::float4x4 prevHeld = hlslpp::mul(prevTransform, prevView);
++                            const hlslpp::float4x4 curHeld = hlslpp::mul(curTransform, curView);
++                            const float curDet = std::fabs(float(hlslpp::determinant(extract3x3(curView))));
++                            auto placeHeld = [&](float weight, const hlslpp::float4x4 &view, hlslpp::float4x4 &result) {
++                                // A flick near 180 degrees: the component-wise blended view is nearly singular. Keep the world blend.
++                                if (!(std::fabs(float(hlslpp::determinant(extract3x3(view)))) > curDet * 1e-3f)) {
++                                    return;
++                                }
++
++                                result = hlslpp::mul(prevHeld + (curHeld - prevHeld) * weight, hlslpp::inverse(view));
++                            };
++
++                            placeHeld(p.prevFrameWeight, hlslpp::float4x4(drawData.prevViewTransforms[vi]), prevMatrix);
++                            placeHeld(p.curFrameWeight, hlslpp::float4x4(drawData.modViewTransforms[vi]), curMatrix);
++                        }
+                         invMatrix = hlslpp::inverse(curMatrix);
+                         invTMatrix = hlslpp::transpose(invMatrix);
+                         lerpWorldTransforms.emplace_back(curMatrix);
+@@ -74,7 +100,10 @@ namespace RT64 {
+         uploads.clear();
+ 
+         for (uint32_t w : p.curFrame->workloads) {
+-            const bool prevFrameValid = (p.prevFrame != nullptr);
++            // South Park port: the same test as process(). Without "mapped", a workload that was not matched (one frame
++            // after interpolation stops, or one the match skipped) uploaded worldTransforms.size() matrices from the empty
++            // lerp and prev vectors: a read past their memory in the upload thread (crash at the start of a level).
++            const bool prevFrameValid = (p.prevFrame != nullptr) && p.curFrame->frameMap.workloads[w].mapped;
+             Workload &workload = p.workloadQueue->workloads[w];
+             const DrawData &drawData = workload.drawData;
+             DrawBuffers &drawBuffers = workload.drawBuffers;
 diff --git a/src/render/rt64_vi_renderer.cpp b/src/render/rt64_vi_renderer.cpp
 index d597d75..fa7f656 100644
 --- a/src/render/rt64_vi_renderer.cpp

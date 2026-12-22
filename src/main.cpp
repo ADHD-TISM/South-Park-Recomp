@@ -51,7 +51,7 @@
 
 #include "recomp_overlays.inl"   // RecompiledFuncs/ or RecompiledFuncs.br/, see CMakeLists.txt
 
-static const std::string version_string = "0.3.4";
+static const std::string version_string = "0.3.6";
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 // Holds back the game's retrace message (events.cpp in ultramodern).
@@ -348,6 +348,7 @@ namespace {
     }
     // Widescreen applies now: the setting is "expand" and the game is not on a 4:3 screen (below).
     std::atomic_bool wide_now{ false };
+    std::atomic_bool play_now{ false };   // gameplay: the only time the frame rate setting applies (make_graphics_config)
     std::atomic_int rumble_calls{ 0 }, rumble_on_calls{ 0 }; // the game's motor requests so far
     std::atomic_bool game_start_requested = false;
 
@@ -743,6 +744,7 @@ namespace {
             }
             sp::stall_reset.store(true);   // the menu held the game: not a stall
             ultramodern_hold_retrace.store(false);
+            sp::limit_exit();
             ultramodern::quit();
             break;
         case sp::menu::Result::CopyLog:
@@ -1164,8 +1166,13 @@ namespace {
             if (flip_ms > 0) {
                 wide = (SDL_GetTicks() / flip_ms) % 2 == 0;
             }
-            if (wide != wide_now.load(std::memory_order_relaxed)) {
+            // Only gameplay (game mode 13, no cutscene) gets the higher frame rates; the intro movie (20 fps), title,
+            // menus, cutscenes and the level end screens keep their own rate, which looked smoother (owner, 2026-12-21).
+            const bool play = mode == 13 && cutscene == 0;
+            sp::native60.store(sp::settings().framerate == "native", std::memory_order_relaxed);   // read by the game thread
+            if (wide != wide_now.load(std::memory_order_relaxed) || play != play_now.load(std::memory_order_relaxed)) {
                 wide_now.store(wide, std::memory_order_relaxed);
+                play_now.store(play, std::memory_order_relaxed);
                 sp::renderer::push_graphics_config(make_graphics_config(fullscreen_now));
             }
         }
@@ -1194,6 +1201,7 @@ namespace {
                 }
                 sp::stall_reset.store(true);   // the menu may have held the game: not a stall
                 ultramodern_hold_retrace.store(false);
+                sp::limit_exit();
                 ultramodern::quit();
                 break;
             case SDL_KEYDOWN:
@@ -2989,9 +2997,10 @@ namespace {
         config.api_option = set.api == "d3d12" ? GraphicsApi::D3D12 : set.api == "vulkan" ? GraphicsApi::Vulkan : GraphicsApi::Auto;
         config.ar_option = wide ? AspectRatio::Expand : AspectRatio::Original;
         config.msaa_option = set.msaa == 8 ? Antialiasing::MSAA8X : set.msaa == 4 ? Antialiasing::MSAA4X : set.msaa == 2 ? Antialiasing::MSAA2X : Antialiasing::None;
-        config.rr_option = set.framerate == "display" ? RefreshRate::Display : RefreshRate::Original;
+        config.rr_option = !play_now.load(std::memory_order_relaxed) ? RefreshRate::Original : set.framerate == "display" ? RefreshRate::Display :
+            (set.framerate == "60" || set.framerate == "120" || set.framerate == "240") ? RefreshRate::Manual : RefreshRate::Original;
         config.hpfb_option = HighPrecisionFramebuffer::Auto;
-        config.rr_manual_value = 60;
+        config.rr_manual_value = set.framerate == "240" ? 240 : set.framerate == "120" ? 120 : 60;   // RT64 limits it to the monitor rate
         config.filter_option = set.filter == "nearest" ? 0 : set.filter == "bilinear" ? 1 : set.filter == "fsr" ? 3 : 2;
         config.fxaa_option = set.fxaa ? 1 : 0;
         return config;

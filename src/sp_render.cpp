@@ -1,6 +1,7 @@
 // RT64 glue for South Park. Adapted from Zelda64Recomp's rt64_render_context.cpp
 // (texture pack and UI hooks removed).
 #include <chrono>
+#include <thread>
 #include <memory>
 #include <cstring>
 #include <algorithm>
@@ -1096,6 +1097,9 @@ void sp::renderer::RT64Context::update_screen() {
 }
 
 void sp::renderer::RT64Context::shutdown() {
+    if (std::getenv("SP_STALL_QUIT") != nullptr) {   // test aid: a graphics driver that never returns
+        std::this_thread::sleep_for(std::chrono::hours(1));
+    }
     if (app != nullptr) {
         app->end();
     }

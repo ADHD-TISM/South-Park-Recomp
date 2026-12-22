@@ -1,6 +1,6 @@
 # Presented frame rate check: start level 1 by script, turn the camera, grab the window as fast
 # as possible for a few seconds and count how many grabs differ from the one before.
-# Usage: pwsh -File tools\fpscheck.ps1 -Framerate original|display [-Seconds 4]
+# Usage: pwsh -File tools\fpscheck.ps1 -Framerate original|60|120|240|display [-Seconds 4]
 # Prints grabs per second and distinct pictures per second. The grab rate limits what can be
 # seen: distinct pictures per second cannot exceed it.
 param([string]$Framerate = "original", [int]$Seconds = 4)
