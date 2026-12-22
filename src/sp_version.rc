@@ -1,0 +1,45 @@
+// Windows version information for the program (Properties > Details). Keep the version in step with
+// version_string in main.cpp. A program without it looked more suspicious to antivirus heuristics
+// (v0.3.6: Microsoft Wacatac.B!ml on the Brazil build).
+#include <winver.h>
+
+#define SP_VER_NUM 0,3,6,0
+#define SP_VER_STR "0.3.6"
+
+#ifdef SP_REGION_BR
+#define SP_PRODUCT "South Park: Recompiled (Brazil)"
+#define SP_EXE "SouthParkBrazilRecompiled.exe"
+#else
+#define SP_PRODUCT "South Park: Recompiled"
+#define SP_EXE "SouthParkRecompiled.exe"
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION SP_VER_NUM
+PRODUCTVERSION SP_VER_NUM
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "ADHD-TISM"
+            VALUE "FileDescription", SP_PRODUCT
+            VALUE "FileVersion", SP_VER_STR
+            VALUE "InternalName", SP_EXE
+            VALUE "LegalCopyright", "Open source under the GNU GPL v3. No game data included."
+            VALUE "OriginalFilename", SP_EXE
+            VALUE "ProductName", SP_PRODUCT
+            VALUE "ProductVersion", SP_VER_STR
+            VALUE "Comments", "https://github.com/ADHD-TISM/South-Park-Recomp"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
