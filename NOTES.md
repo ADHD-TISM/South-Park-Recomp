@@ -798,6 +798,11 @@ Iguana / Acclaim, Turok 2 engine.
     `renderDeviceTrace`) and the log names the step each unfinished command list stopped at. Test: `SP_GPU_LOST=N` (Windows
     gives no steps for a device the program removed itself, only after a real hang: 0 lists there is right).
   - Mouse buttons named in a key list ("mouse left", "mouse middle", "mouse right": RecompLauncher's Keyboard row) work.
+- RELEASED v0.3.6 on both repositories 2026-12-22 (USA tag at b7e987b; Brazil tag in its own repository). v0.3.5 was
+  never released: its fixes and Native 60 went out together as v0.3.6. Windows zips: USA sha256 902913c4..., Brazil
+  7c7ce2a7..., source d4ea273e...; VirusTotal USA 0/68 and 0/70, Brazil zip 0/67, Brazil program 1/70 (Microsoft
+  Wacatac.B!ml, reported; the notes say so). pkgtest 0 failures each; chains: 4 levels Modern, N64 and Native 60,
+  2 in Brazil, 0 problem lines. Owner hand test passed (USA, Brazil, GTX 1080).
 - RELEASED v0.3.4: USA 2026-12-19 (tag at 669d60a), Brazil 2026-12-21 (tag in its own repository; held 2 days for a
   Microsoft `Wacatac.B!ml` flag on VirusTotal that went away by itself). Windows zips: USA sha256 85293014..., Brazil
   1afc043c..., source 77a8adf9...; VirusTotal 0 for every file; pkgtest 15/15 each; chains of 4 levels in each style and
