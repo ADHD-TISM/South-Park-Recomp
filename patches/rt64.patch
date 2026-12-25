@@ -1684,6 +1684,109 @@ index a470113..b3d9996 100644
      // Interfaces.
  
      struct RenderBufferFormattedView {
+diff --git a/src/shaders/TextureSampler.hlsli b/src/shaders/TextureSampler.hlsli
+index 5164e16..a24bf76 100644
+--- a/src/shaders/TextureSampler.hlsli
++++ b/src/shaders/TextureSampler.hlsli
+@@ -213,6 +213,80 @@ float4 sampleTextureLevel(const RDPTile rdpTile, const GPUTile gpuTile, bool fil
+     }
+ }
+ 
++// Enlarges a 2D rectangle's texture (HUD, map, letters) with crisp, smooth edges: a cubic picture of the nearest 4x4 texels,
++// made twice as steep along the main direction in which their colours (and alpha) differ.
++float4 sampleTextureCrisp(const RDPTile rdpTile, const GPUTile gpuTile, float2 uvCoord, uint tlut, bool canDecodeTMEM) {
++    // As in sampleTextureLevel, the texel at integer uv is centred on it.
++    const int2 base = floor(uvCoord);
++    const float2 f = uvCoord - base;
++    const bool usesTMEM = canDecodeTMEM && gpuTileFlagRawTMEM(gpuTile.flags);
++    float4 texels[16];
++    float weights[16];
++    float4 cubic = 0.0f;
++    float4 mean = 0.0f;
++    float weightSum = 0.0f;
++    // Unrolled: RT64's SPIR-V optimizer (re-spirv) cannot take loops.
++    [unroll]
++    for (int i = 0; i < 16; i++) {
++        const int2 offset = int2(i & 3, i >> 2) - 1;
++        texels[i] = clampWrapMirrorSample(rdpTile, gpuTile, gpuTile.tcScale, base + offset, tlut, usesTMEM, 0);
++
++        // Cubic filter with B = 0.6, C = 0.2: smoother outlines than Catmull-Rom, sharper than a B-spline.
++        const float2 d = abs(f - float2(offset));
++        const float2 inner = ((5.4f * d - 9.6f) * d * d + 4.8f) / 6.0f;
++        const float2 outer = (((-1.8f * d + 9.6f) * d - 16.8f) * d + 9.6f) / 6.0f;
++        const float2 w = select(d < 1.0f, inner, outer);
++        cubic += texels[i] * (w.x * w.y);
++
++        const float falloff = max(1.0f - dot(d, d) / 5.0f, 0.0f);
++        weights[i] = falloff * falloff;
++        mean += texels[i] * weights[i];
++        weightSum += weights[i];
++    }
++
++    mean /= weightSum;
++
++    // Alpha weighs more than the colours together: a white, clear texel beside a black, solid one must not cancel out.
++    float4 axis = float4(0.3f, 0.59f, 0.11f, 2.0f);
++    [unroll]
++    for (int pass = 0; pass < 2; pass++) {
++        float4 next = 0.0f;
++        [unroll]
++        for (int j = 0; j < 16; j++) {
++            const float4 delta = texels[j] - mean;
++            next += delta * (weights[j] * dot(delta, axis));
++        }
++
++        axis = next / (length(next) + 1e-6f);
++    }
++
++    float variance = 0.0f;
++    [unroll]
++    for (int k = 0; k < 16; k++) {
++        const float along = dot(texels[k] - mean, axis);
++        variance += weights[k] * along * along;
++    }
++
++    // The two sides of the edge: averages that lean to the texels farthest along the axis.
++    const float lean = 3.0f / (sqrt(variance / weightSum) + (1.0f / 255.0f));
++    float2 sides = 0.0f;
++    float2 sideWeights = 0.0f;
++    [unroll]
++    for (int m = 0; m < 16; m++) {
++        const float along = dot(texels[m] - mean, axis);
++        const float2 w = weights[m] * exp(clamp(float2(-along, along) * lean, -20.0f, 20.0f));
++        sides += w * along;
++        sideWeights += w;
++    }
++
++    sides /= sideWeights;
++
++    const float position = dot(cubic - mean, axis);
++    const float range = sides.y - sides.x + 1e-5f;
++    const float steep = sides.x + range * saturate(((position - sides.x) / range - 0.5f) * 2.0f + 0.5f);
++    return saturate(cubic + axis * (steep - position));
++}
++
+ float4 sampleTexture(OtherMode otherMode, RenderFlags renderFlags, float2 inputUV, float2 ddxUVx, float2 ddyUVy, const RDPTile rdpTile, const GPUTile gpuTile, bool nextPixelBug) {
+     const bool texturePerspective = (otherMode.textPersp() == G_TP_PERSP);
+     const bool applyCorrection = (!texturePerspective && !renderFlagRect(renderFlags));
+@@ -263,6 +337,17 @@ float4 sampleTexture(OtherMode otherMode, RenderFlags renderFlags, float2 inputU
+     const bool usesHDR = renderFlagUsesHDR(renderFlags);
+     const uint nativeSampler = rdpTile.nativeSampler;
+     const bool flagHasMipmaps = gpuTileFlagHasMipmaps(gpuTile.flags);
++
++    // Rectangles that are enlarged (under 0.75 texels per pixel) and are neither a replacement nor a copy of the framebuffer.
++    // The outer test uses shader constants only, so that re-spirv can drop the block from every other shader.
++    if (renderFlagRect(renderFlags) && renderFlagUpscale2D(renderFlags) && filterBilerp) {
++        const float2 shift = float2(rdpTile.shifts, rdpTile.shiftt);
++        if ((FbParams.resolutionScale.y > 1.0f) && !flagHasMipmaps && !gpuTileFlagHighRes(gpuTile.flags) &&
++            !gpuTileFlagAlphaIsCvg(gpuTile.flags) && (max(length(ddxUVx * shift), length(ddyUVy * shift)) < 0.75f)) {
++            return sampleTextureCrisp(rdpTile, gpuTile, uvCoord, tlut, canDecodeTMEM);
++        }
++    }
++
+     uint numRDPSamples = 0;
+     uint RDPMipLevels[2];
+     RDPMipLevels[0] = 0;
 diff --git a/src/shaders/VideoInterfacePS.hlsl b/src/shaders/VideoInterfacePS.hlsl
 index 065a701..3688650 100644
 --- a/src/shaders/VideoInterfacePS.hlsl
