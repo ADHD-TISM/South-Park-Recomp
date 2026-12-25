@@ -45,6 +45,7 @@
 #include "librecomp/overlays.hpp"
 #include "librecomp/rsp.hpp"
 
+#include "sp_audio.h"
 #include "sp_game.h"
 #include "sp_render.h"
 #include "sp_settings.h"
@@ -59,7 +60,6 @@ static const std::string version_string = "0.3.6";
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 // Holds back the game's retrace message (events.cpp in ultramodern).
 extern std::atomic_bool ultramodern_hold_retrace;
-extern RspUcodeFunc aspMain;
 // The runtime's ROM hash check (librecomp recomp.cpp): XXH3-64 of the .z64 bytes.
 bool check_hash(const std::vector<uint8_t>& rom_data, uint64_t expected_hash);
 
@@ -3162,7 +3162,7 @@ namespace {
                 aud_log--;
                 fprintf(stderr, "[sp] audio task\n");
             }
-            return aspMain;
+            return sp::audio_task(task);
         }
         default:
             fprintf(stderr, "Unknown RSP task type: %" PRIu32 "\n", task->t.type);

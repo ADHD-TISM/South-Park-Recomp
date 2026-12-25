@@ -856,7 +856,7 @@ Iguana / Acclaim, Turok 2 engine.
   Default (owner, 2026-12-18): Modern for a new settings.cfg, also one RecompLauncher makes (`config.new`); a file
   without `control_style` is an older player's and stays N64. Accepted: a player who lost settings.cfg but kept a
   save starts in Modern.
-  `SP_WARP` and `SP_TRACE_AIM` exist only with
+  `SP_WARP`, `SP_TRACE_AIM` and `SP_AUDIO_COMPARE` exist only with
   `cmake -DSP_TEST_AIDS=ON build`. Settings test: `build.bat control_style_test`, then `build/control_style_test.exe`.
   Known limit of the frame wait (send_dl): when one frame takes over 200 ms to draw, pictures can still be dropped.
   `lib/N64Recomp/build` had been deleted: rebuild it with cmake before `regen.sh`.
@@ -1119,6 +1119,14 @@ How the runtime handles it (`recomp.cpp`, `sp_os.cpp`):
 - Idle thread: `func_00209510`. VM thread: `func_00290B10`; page loader: `func_00290BFC`.
 - Graphics: frame buffer 480x360 with 8 MB. Audio microcode: standard aspMain
   (text ROM 0xBAE78, size 0xE20; command table ROM 0xBC4B8), config `aspMain.us.toml`.
+- Sound mixer (2026-12-24): `src/sp_audio.cpp` does the microcode's work in plain C++, bit for bit; the program no longer holds the recompiled
+  microcode (`rsp/aspMain.cpp`). USA and Brazil have the same microcode and the same tables. The resampler's filter table is read from the
+  game's memory (microcode data + 0xC0), not stored in the source. Known differences, all in values that nothing reads or that the microcode takes from
+  its scratch memory: bytes 12 to 15 of the resampler's state, the filter's (command 14) first two history samples after an INIT, and the work
+  buffer, which starts at zero in each task (heard at the end of a sound at most: the resampler reads a few samples past the data, where the
+  microcode finds old bytes). Buffers that overlap (other than a move down) differ too; the sound library sends none.
+  Tests: `build.bat audio_mixer_test`, then `build/audio_mixer_test.exe "South Park (USA).z64" [lists]` (random command lists, both mixers);
+  in a `-DSP_TEST_AIDS=ON` build `SP_AUDIO_COMPARE=1` runs both on each of the game's own tasks and logs the count that differs.
 - 0x002A3420..0x002A5BF8 is a dev-cart debugger stub (0xB1FFxxxx I/O). Stubbed.
 - `0x0026A944` is the game's own memset; libultra calls it too.
 

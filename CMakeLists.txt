@@ -93,20 +93,19 @@ if (WIN32)
     endif()
     target_sources(${SP_PROGRAM} PRIVATE $<TARGET_OBJECTS:sp_version>)
 endif()
-if (EXISTS ${SP_RSP_DIR}/aspMain.cpp)
-    target_sources(${SP_PROGRAM} PRIVATE ${SP_RSP_DIR}/aspMain.cpp)
-endif()
-
 # The RSP vector unit helpers in librecomp use SSSE3 and SSE4.1 intrinsics.
 target_compile_options(${SP_PROGRAM} PRIVATE -mssse3 -msse4.1)
 if (SP_REGION STREQUAL "br")
     target_compile_definitions(${SP_PROGRAM} PRIVATE SP_REGION_BR)
 endif()
-# Test builds only (sp_modern.cpp: SP_WARP, SP_TRACE_AIM; sp_os.cpp: SP_TRACE_STEP): cmake -DSP_TEST_AIDS=ON build.
+# Test builds only (sp_modern.cpp: SP_WARP, SP_TRACE_AIM; sp_os.cpp: SP_TRACE_STEP;
+# sp_audio.cpp: SP_AUDIO_COMPARE): cmake -DSP_TEST_AIDS=ON build.
 # tools/release.py refuses a program that has them.
 option(SP_TEST_AIDS "Test switches that move the player or trace the aim" OFF)
 if (SP_TEST_AIDS)
-    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/sp_modern.cpp ${CMAKE_SOURCE_DIR}/src/sp_os.cpp PROPERTIES COMPILE_DEFINITIONS SP_TEST_AIDS)
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/sp_modern.cpp ${CMAKE_SOURCE_DIR}/src/sp_os.cpp
+        ${CMAKE_SOURCE_DIR}/src/sp_audio.cpp PROPERTIES COMPILE_DEFINITIONS SP_TEST_AIDS)
+    target_sources(${SP_PROGRAM} PRIVATE ${SP_RSP_DIR}/aspMain.cpp)   # sp_audio.cpp compares its mixer with it
 endif()
 
 # Settings test, without the game: build.bat control_style_test, then build/control_style_test.exe.
@@ -114,6 +113,14 @@ endif()
 if (EXISTS ${CMAKE_SOURCE_DIR}/tests/control_style_test.cpp)
     add_executable(control_style_test EXCLUDE_FROM_ALL tests/control_style_test.cpp src/sp_settings.cpp)
     target_include_directories(control_style_test PRIVATE src)
+endif()
+# The sound mixer against the recompiled microcode: build.bat audio_mixer_test, then build/audio_mixer_test.exe <ROM>.
+if (EXISTS ${CMAKE_SOURCE_DIR}/tests/audio_mixer_test.cpp AND EXISTS ${SP_RSP_DIR}/aspMain.cpp)
+    add_executable(audio_mixer_test EXCLUDE_FROM_ALL tests/audio_mixer_test.cpp src/sp_audio.cpp ${SP_RSP_DIR}/aspMain.cpp)
+    target_include_directories(audio_mixer_test PRIVATE src ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/N64Recomp/include
+        ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/ultramodern/include ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/librecomp/include
+        ${CMAKE_SOURCE_DIR}/lib/N64ModernRuntime/thirdparty/concurrentqueue)
+    target_compile_options(audio_mixer_test PRIVATE -mssse3 -msse4.1)
 endif()
 
 set(SDL2_DIR_WIN ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/mupen64plus-win32-deps/SDL2-2.26.3)

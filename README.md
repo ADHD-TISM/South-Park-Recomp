@@ -58,7 +58,7 @@ test command.
    Compiler DLL pair the release ships (v1.10.2611, a 32.5 MB download, checked by SHA-256) in `lib/dxc/`.
 2. Put `South Park (USA).z64` in the project folder.
 3. `./regen.sh` writes the symbol lists and `RecompiledFuncs/` from the ROM. RSPRecomp with `aspMain.us.toml` writes
-   the audio microcode (`rsp/aspMain.cpp`).
+   the audio microcode (`rsp/aspMain.cpp`). Only test builds use it: the game's sound mixer is `src/sp_audio.cpp`.
 4. `build.bat SouthParkRecompiled` builds the game (clang in cl mode, MSVC Build Tools, Ninja).
    For the Brazilian program: put `South Park (Brazil).z64` in the project folder, run `./regen.sh br`, then
    `build.bat br SouthParkBrazilRecompiled`. `tools/release.sh` packs one zip per program.
