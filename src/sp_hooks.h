@@ -17,6 +17,8 @@ void sp_vm_region_mapped(uint8_t* rdram, recomp_context* ctx);
 void sp_widen_cull(recomp_context* ctx);
 // Native 60: in the main loop, after the game set its step for this frame (sp_os.cpp).
 void sp_native60_frame(uint8_t* rdram);
+void sp_jump_hold(uint8_t* rdram, recomp_context* ctx);
+void sp_jump_release(uint8_t* rdram, recomp_context* ctx);
 
 /* The game's list of the textures of one picture: 32 bytes each, room for 100. A wide window shows more, and
  * houses lost their roofs and windows. This one is above the console's 8 MB and the menu's pictures

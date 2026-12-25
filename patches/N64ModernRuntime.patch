@@ -34,10 +34,18 @@ index 43509ba..11a1b3e 100644
      // Read the save file if it exists.
      std::ifstream save_file = recomp::open_input_file_with_backup(save_file_path, std::ios_base::binary);
 diff --git a/librecomp/src/recomp.cpp b/librecomp/src/recomp.cpp
-index 850689d..caf80cd 100644
+index 850689d..ac6ac33 100644
 --- a/librecomp/src/recomp.cpp
 +++ b/librecomp/src/recomp.cpp
-@@ -91,8 +91,9 @@ bool recomp::register_game(const recomp::GameEntry& entry) {
+@@ -30,6 +30,7 @@
+ #    include <Windows.h>
+ #else
+ #    include <sys/mman.h>
++#    include <unistd.h>
+ #endif
+ 
+ #if defined(_WIN32)
+@@ -91,8 +92,9 @@ bool recomp::register_game(const recomp::GameEntry& entry) {
  
  void recomp::mods::initialize_mods() {
      N64Recomp::live_recompiler_init();
@@ -49,7 +57,7 @@ index 850689d..caf80cd 100644
      mod_context->set_mods_config_path(config_path / "mods.json");
      mod_context->set_mod_config_directory(config_path / mod_config_directory);
  }
-@@ -177,6 +178,11 @@ static std::vector<uint8_t> read_file(const std::filesystem::path& path) {
+@@ -177,6 +179,11 @@ static std::vector<uint8_t> read_file(const std::filesystem::path& path) {
          file.seekg(0, std::ios::beg);
  
          file.read(reinterpret_cast<char*>(ret.data()), ret.size());
@@ -61,7 +69,7 @@ index 850689d..caf80cd 100644
      }
  
      return ret;
-@@ -198,8 +204,12 @@ bool check_stored_rom(const recomp::GameEntry& game_entry) {
+@@ -198,8 +205,12 @@ bool check_stored_rom(const recomp::GameEntry& game_entry) {
      std::vector stored_rom_data = read_file(config_path / game_entry.stored_filename());
  
      if (!check_hash(stored_rom_data, game_entry.rom_hash)) {
@@ -76,7 +84,7 @@ index 850689d..caf80cd 100644
          return false;
      }
  
-@@ -230,8 +240,11 @@ bool recomp::load_stored_rom(const std::u8string& game_id) {
+@@ -230,8 +241,11 @@ bool recomp::load_stored_rom(const std::u8string& game_id) {
      std::vector<uint8_t> stored_rom_data = read_file(config_path / find_it->second.stored_filename());
  
      if (!check_hash(stored_rom_data, find_it->second.rom_hash)) {
@@ -90,7 +98,7 @@ index 850689d..caf80cd 100644
          return false;
      }
  
-@@ -491,6 +504,59 @@ void run_thread_function(uint8_t* rdram, uint64_t addr, uint64_t sp, uint64_t ar
+@@ -491,6 +505,86 @@ void run_thread_function(uint8_t* rdram, uint64_t addr, uint64_t sp, uint64_t ar
      func(rdram, &ctx);
  }
  
@@ -142,6 +150,33 @@ index 850689d..caf80cd 100644
 +    }
 +    return true;
 +}
++#elif defined(__linux__)
++// South Park: the same two functions as above. RDRAM is a memfd, so a view is a second mapping of it.
++static int rdram_fd = -1;
++static uint8_t* rdram_base = nullptr;
++
++bool recomp::map_tlb_view(uint32_t vaddr, uint32_t paddr, uint32_t size) {
++    const uint64_t offset = uint32_t(vaddr + 0x80000000u);
++    if (((vaddr | paddr | size) & 0xFFFF) || size == 0 || offset < mem_size ||
++        offset + size > allocation_size || uint64_t(paddr) + size > mem_size) {
++        return false;
++    }
++    return mmap(rdram_base + offset, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, rdram_fd, (off_t)paddr) != MAP_FAILED;
++}
++
++bool recomp::commit_virtual(uint32_t vaddr, uint32_t size) {
++    if (size == 0) {
++        return true;
++    }
++    // The whole range is reserved as private zero pages without access: opening it is enough,
++    // and doing it again keeps what is there.
++    const uint64_t first = uint32_t(vaddr + 0x80000000u) & ~uint64_t(0xFFFF);
++    const uint64_t end = (uint64_t(uint32_t(vaddr + 0x80000000u)) + size + 0xFFFF) & ~uint64_t(0xFFFF);
++    if (first < mem_size || end > allocation_size) {
++        return false;
++    }
++    return mprotect(rdram_base + first, end - first, PROT_READ | PROT_WRITE) == 0;
++}
 +#else
 +bool recomp::map_tlb_view(uint32_t, uint32_t, uint32_t) { return false; }
 +bool recomp::commit_virtual(uint32_t, uint32_t) { return false; }
@@ -150,7 +185,7 @@ index 850689d..caf80cd 100644
  void init(uint8_t* rdram, recomp_context* ctx, gpr entrypoint) {
      // Initialize the overlays
      recomp::overlays::init_overlays();
-@@ -549,6 +615,20 @@ bool ultramodern::is_game_started() {
+@@ -549,6 +643,20 @@ bool ultramodern::is_game_started() {
  }
  
  std::atomic_bool exited = false;
@@ -171,7 +206,7 @@ index 850689d..caf80cd 100644
  moodycamel::LightweightSemaphore graphics_shutdown_ready;
  
  void ultramodern::quit() {
-@@ -705,11 +785,31 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
+@@ -705,11 +813,31 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
          // TODO refactor this to allow a project to specify what entrypoint function to run for a give game.
          case GameStatus::Running:
              {
@@ -206,7 +241,7 @@ index 850689d..caf80cd 100644
                  const recomp::GameEntry& game_entry = find_it->second;
  
                  init(rdram, context, game_entry.entrypoint_address);
-@@ -751,7 +851,16 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
+@@ -751,7 +879,16 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
                  recomp::init_heap(rdram, recomp::mod_rdram_start + mod_ram_used);
  
                  save_type = game_entry.save_type;
@@ -224,7 +259,7 @@ index 850689d..caf80cd 100644
  
                  try {
                      game_entry.entrypoint(rdram, context);
-@@ -936,16 +1045,26 @@ void recomp::start(const recomp::Configuration& cfg) {
+@@ -936,16 +1073,36 @@ void recomp::start(const recomp::Configuration& cfg) {
      uint8_t* rdram;
      bool alloc_failed;
  #ifdef _WIN32
@@ -253,12 +288,22 @@ index 850689d..caf80cd 100644
 +    if (!alloc_failed) {
 +        alloc_failed = (MapViewOfFile3(rdram_section, nullptr, rdram, 0, mem_size,
 +            MEM_REPLACE_PLACEHOLDER, PAGE_READWRITE, nullptr, 0) == nullptr);
++    }
++    rdram_base = rdram;
++#elif defined(__linux__)
++    // South Park: RDRAM is a memfd at the start of a 4GB reservation. See recomp::map_tlb_view.
++    rdram = (uint8_t*)mmap(NULL, allocation_size, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
++    alloc_failed = rdram == reinterpret_cast<uint8_t*>(MAP_FAILED);
++    if (!alloc_failed) {
++        rdram_fd = memfd_create("rdram", MFD_CLOEXEC);
++        alloc_failed = rdram_fd < 0 || ftruncate(rdram_fd, (off_t)mem_size) != 0 ||
++            mmap(rdram, mem_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, rdram_fd, 0) == MAP_FAILED;
      }
 +    rdram_base = rdram;
  #else
      rdram = (uint8_t*)mmap(NULL, allocation_size, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
      alloc_failed = rdram == reinterpret_cast<uint8_t*>(MAP_FAILED);
-@@ -991,7 +1110,7 @@ void recomp::start(const recomp::Configuration& cfg) {
+@@ -991,7 +1148,7 @@ void recomp::start(const recomp::Configuration& cfg) {
  
      graphics_shutdown_ready.signal();
  
@@ -267,12 +312,15 @@ index 850689d..caf80cd 100644
      ultramodern::join_event_threads();
      ultramodern::join_thread_cleaner_thread();
      ultramodern::join_saving_thread();
-@@ -1000,7 +1119,8 @@ void recomp::start(const recomp::Configuration& cfg) {
+@@ -1000,7 +1157,11 @@ void recomp::start(const recomp::Configuration& cfg) {
      bool free_failed;
  #ifdef _WIN32
      // VirtualFree returns zero on failure.
 -    free_failed = (VirtualFree(rdram, 0, MEM_RELEASE) == 0);
 +    // The views and placeholders go away with the process.
++    free_failed = false;
++#elif defined(__linux__)
++    // South Park: as on Windows. Threads that are still running may use it.
 +    free_failed = false;
  #else
      // munmap returns -1 on failure.
@@ -384,7 +432,7 @@ index 3198be0..6f009ea 100644
          buffered_byte_count -= static_cast<uint32_t>(buffer_offset_frames * sizeof(int16_t) * samples_per_vi);
      }
 diff --git a/ultramodern/src/events.cpp b/ultramodern/src/events.cpp
-index 17d7a47..d74e499 100644
+index 17d7a47..e5b254f 100644
 --- a/ultramodern/src/events.cpp
 +++ b/ultramodern/src/events.cpp
 @@ -18,12 +18,20 @@
@@ -436,8 +484,39 @@ index 17d7a47..d74e499 100644
  
              // Process the VI state flags.
              uint32_t hStart = common_regs->hStart;
-@@ -227,13 +249,17 @@ void vi_thread_func() {
-             events_context.action_queue.enqueue(DummyWorkloadAction{events_context.vi.get_next_state()->framebuffer});
+@@ -184,6 +206,16 @@ extern moodycamel::LightweightSemaphore graphics_shutdown_ready;
+ 
+ void set_dummy_vi(bool odd);
+ 
++// South Park port: one producer token for every thread, so actions leave the queue in the order they came. The queue
++// keeps no order between threads: a display list could overtake the screen update of the retrace before it. RT64
++// then showed the new frame too early, and one interpolated picture was missing.
++static void enqueue_action(Action&& action) {
++    static std::mutex mutex;
++    static moodycamel::ProducerToken token{ events_context.action_queue };
++    std::lock_guard lock{ mutex };
++    events_context.action_queue.enqueue(token, std::move(action));
++}
++
+ void vi_thread_func() {
+     ultramodern::set_native_thread_name("VI Thread");
+     // This thread should be prioritized over every other thread in the application, as it's what allows
+@@ -195,7 +227,8 @@ void vi_thread_func() {
+ 
+     while (!exited) {
+         // Determine the next VI time (more accurate than adding 16ms each VI interrupt)
+-        auto next = ultramodern::get_start() + (total_vis * 1000000us) / (60 * ultramodern::get_speed_multiplier());
++        // South Park port: 1 us more, as the division rounds down. A wake-up just before the retrace would run it twice.
++        auto next = ultramodern::get_start() + (total_vis * 1000000us) / (60 * ultramodern::get_speed_multiplier()) + 1us;
+         //if (next > std::chrono::high_resolution_clock::now()) {
+         //    printf("Sleeping for %" PRIu64 " us to get from %" PRIu64 " us to %" PRIu64 " us \n",
+         //        (next - std::chrono::high_resolution_clock::now()) / 1us,
+@@ -224,16 +257,20 @@ void vi_thread_func() {
+             set_dummy_vi(odd);
+             odd = !odd;
+ 
+-            events_context.action_queue.enqueue(DummyWorkloadAction{events_context.vi.get_next_state()->framebuffer});
++            enqueue_action(DummyWorkloadAction{events_context.vi.get_next_state()->framebuffer});
          }
  
 -        // Queue a screen update for the graphics thread with the current VI register state.
@@ -453,12 +532,12 @@ index 17d7a47..d74e499 100644
 +        // game rotates three frame buffers and starts drawing into a buffer at the retrace
 +        // where the VI leaves it. One retrace late, RT64 was still showing that buffer while
 +        // the next frame was drawn into it: half-drawn frames (fog and sky without scenery).
-+        events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
++        enqueue_action(ScreenUpdateAction{ events_context.vi.regs });
 +
          // If the game has started, handle sending VI and AI events.
          if (ultramodern::is_game_started()) {
              remaining_retraces--;
-@@ -241,7 +267,7 @@ void vi_thread_func() {
+@@ -241,7 +278,7 @@ void vi_thread_func() {
              std::lock_guard lock{ events_context.message_mutex };
              ViState* cur_state = events_context.vi.get_cur_state();
              if (remaining_retraces == 0) {
@@ -467,7 +546,7 @@ index 17d7a47..d74e499 100644
                      // Send a message to the VI queue, and do not set it to be requeued if the queue was full.
                      // The worst case scenario is that the game misses a VI message and has to wait a little longer for the next. 
                      ultramodern::enqueue_external_message_src(cur_state->mq, cur_state->msg, false, ultramodern::EventMessageSource::Vi);
-@@ -302,7 +328,7 @@ std::atomic_uint32_t display_refresh_rate = 60;
+@@ -302,7 +339,7 @@ std::atomic_uint32_t display_refresh_rate = 60;
  std::atomic<float> resolution_scale = 1.0f;
  
  uint32_t ultramodern::get_target_framerate(uint32_t original) {
@@ -476,7 +555,16 @@ index 17d7a47..d74e499 100644
  
      switch (config.rr_option) {
          case ultramodern::renderer::RefreshRate::Original:
-@@ -368,7 +394,10 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+@@ -324,7 +361,7 @@ float ultramodern::get_resolution_scale() {
+ }
+ 
+ void ultramodern::trigger_config_action() {
+-    events_context.action_queue.enqueue(UpdateConfigAction{});
++    enqueue_action(UpdateConfigAction{});
+ }
+ 
+ std::atomic<ultramodern::renderer::SetupResult> renderer_setup_result = ultramodern::renderer::SetupResult::Success;
+@@ -368,7 +405,10 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                  // start another graphics task until the RDP is also complete. Games usually preserve the RSP inputs until the RDP
                  // is finished as well, so sending this early shouldn't be an issue in most cases.
                  // If this causes issues then the logic can be replaced with responding to yield requests.
@@ -488,7 +576,7 @@ index 17d7a47..d74e499 100644
                  ultramodern::measure_input_latency();
  
                  PTR(u64) displaylist = task_action->task.t.data_ptr;
-@@ -378,6 +407,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+@@ -378,6 +418,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                  renderer_context->send_dl(&task_action->task);
                  [[maybe_unused]] auto renderer_end = std::chrono::high_resolution_clock::now();
  
@@ -496,7 +584,7 @@ index 17d7a47..d74e499 100644
                  dp_complete();
                  // TODO hook the parsed event up to the actual parsing point when a callback is added to RT64.
                  ultramodern::extensions::on_displaylist_parsed(displaylist);
-@@ -386,6 +416,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
+@@ -386,6 +427,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
              }
              else if (const auto* screen_update_action = std::get_if<ScreenUpdateAction>(&action)) {
                  events_context.vi.update_screen_regs = screen_update_action->regs;
@@ -504,7 +592,7 @@ index 17d7a47..d74e499 100644
                  renderer_context->update_screen();
                  display_refresh_rate = renderer_context->get_display_framerate();
                  resolution_scale = renderer_context->get_resolution_scale();
-@@ -462,6 +493,7 @@ void set_dummy_vi(bool odd) {
+@@ -462,6 +504,7 @@ void set_dummy_vi(bool odd) {
  extern "C" void osViSwapBuffer(RDRAM_ARG PTR(void) frameBufPtr) {
      std::lock_guard lock{ events_context.message_mutex };
      events_context.vi.get_next_state()->framebuffer = frameBufPtr;
@@ -512,7 +600,16 @@ index 17d7a47..d74e499 100644
  }
  
  extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
-@@ -623,8 +655,8 @@ void ultramodern::init_events(RDRAM_ARG ultramodern::renderer::WindowHandle wind
+@@ -567,7 +610,7 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
+ 
+     // Send gfx tasks to the graphics action queue
+     if (task->t.type == M_GFXTASK) {
+-        events_context.action_queue.enqueue(SpTaskAction{ *task });
++        enqueue_action(SpTaskAction{ *task });
+     }
+     // Set all other tasks as the RSP task
+     else {
+@@ -623,8 +666,8 @@ void ultramodern::init_events(RDRAM_ARG ultramodern::renderer::WindowHandle wind
  }
  
  void ultramodern::join_event_threads() {
@@ -567,3 +664,33 @@ index f9c0fa1..543d7da 100644
      }
  
      return false;
+diff --git a/ultramodern/src/timer.cpp b/ultramodern/src/timer.cpp
+index ee26c45..d6c87be 100644
+--- a/ultramodern/src/timer.cpp
++++ b/ultramodern/src/timer.cpp
+@@ -215,9 +215,22 @@ void ultramodern::sleep_milliseconds(uint32_t millis) {
+ void ultramodern::sleep_until(const std::chrono::high_resolution_clock::time_point& time_point) {
+     auto time_now = std::chrono::high_resolution_clock::now();
+     if (time_point > time_now) {
+-        long long delta_ms = std::chrono::ceil<std::chrono::milliseconds>(time_point - time_now).count();
+-        // printf("Sleeping %lld %d ms\n", delta_ms, (uint32_t)delta_ms);
+-        Sleep(delta_ms);
++        // South Park port: Sleep woke up to 2 ms late, so pictures came at uneven times. A high-resolution
++        // timer (Windows 10 1803 and later) sleeps until 1 ms before, then this spins to the exact time.
++        // Older Windows sleeps in whole milliseconds. Only the VI thread calls this.
++        constexpr auto margin = std::chrono::milliseconds{1};
++        thread_local HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
++        if (time_point - time_now > margin) {
++            LARGE_INTEGER due;
++            due.QuadPart = -(std::chrono::duration_cast<std::chrono::nanoseconds>(time_point - time_now - margin).count() / 100);
++            if (timer == nullptr || !SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) ||
++                WaitForSingleObject(timer, INFINITE) != WAIT_OBJECT_0) {
++                Sleep((DWORD)std::chrono::floor<std::chrono::milliseconds>(time_point - time_now - margin).count());
++            }
++        }
++        while (std::chrono::high_resolution_clock::now() < time_point) {
++            YieldProcessor();
++        }
+     }
+ }
+ 

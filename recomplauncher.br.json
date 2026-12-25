@@ -31,7 +31,7 @@
       "id": "main",
       "format": "ini",
       "file": [{ "path": "{data}/settings.cfg" }],
-      "new": { "control_style": "modern" }
+      "new": { "control_style": "modern", "framerate": "native" }
     }
   ],
   "settings": [
@@ -76,14 +76,10 @@
     },
     {
       "id": "framerate", "label": "Frame rate", "group": "Picture",
-      "help": "The game runs at 30. Native 60: in story levels the game itself updates 60 times a second (no in-between frames). In play, 60, 120, 240 and Match the display add in-between frames (no faster than the display); menus, cutscenes and the intro stay at the game's own rate. The game's speed stays the same.",
+      "help": "Native 60: in story levels the game itself updates 60 times a second, so it also reacts faster. Original: 30, as on the Nintendo 64. Multiplayer, menus, cutscenes and the intro always stay at the game's own rate. The game's speed stays the same.",
       "choices": [
-        { "label": "Original (30)", "set": { "framerate": "original" } },
         { "label": "Native 60", "set": { "framerate": "native" } },
-        { "label": "60", "set": { "framerate": "60" } },
-        { "label": "120", "set": { "framerate": "120" } },
-        { "label": "240", "set": { "framerate": "240" } },
-        { "label": "Match the display", "set": { "framerate": "display" } }
+        { "label": "Original (30)", "set": { "framerate": "original" } }
       ],
       "defaults": { "framerate": "original" }
     },

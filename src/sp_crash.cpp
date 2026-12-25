@@ -760,9 +760,19 @@ void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {
 #else
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 #include "sp_game.h"
+#include "sp_posix.h"
 void sp::install_crash_handler() {}
-void sp::limit_exit() {}
+void sp::limit_exit() { // the same limit as on Windows
+    std::thread{[] {
+        Sleep(15000);
+        // From another thread: stderr itself may be stuck.
+        std::thread{[] { fprintf(stderr, "[sp] the exit did not finish in 15 s; the process ends here\n"); }}.detach();
+        Sleep(1000);
+        std::_Exit(0);
+    }}.detach();
+}
 void sp::set_crash_dump_folder(const std::filesystem::path&, bool) {}
 bool sp::crash_box_main(int, char**) { return false; }
 void sp::gpu_lost(const char* where, uint32_t code, uint32_t reason) {

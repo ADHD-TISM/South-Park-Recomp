@@ -453,7 +453,35 @@ std::atomic_bool sp::stall_reset{ false };
 // play this sets 1 retrace, so the game updates every retrace (60 a second) with a quarter step. A step that the
 // game's elapsed-time branch set (not 0.25 x retraces) is left alone. Menus, pause, cutscenes, multiplayer and the
 // other modes keep 30.
+#ifdef SP_TEST_AIDS
+// SP_TRACE_STEP=file (test aid): one line per game update in play: time (us), graphics tasks, step of the update before,
+// weapon animation, player x y z yaw, speed, weapon phase, state, buttons, paused, episode, stage, weapon, its ammo.
+static float used_step = 0.0f;   // of the update before
+static void trace_step(uint8_t* rdram) {
+    static FILE* out = std::getenv("SP_TRACE_STEP") != nullptr ? fopen(std::getenv("SP_TRACE_STEP"), "w") : nullptr;
+    auto word = [rdram](uint32_t address) { return *reinterpret_cast<uint32_t*>(rdram + (address & 0x7FFFFF)); };
+    auto real = [&](uint32_t address) { const uint32_t bits = word(address); float value; std::memcpy(&value, &bits, 4); return value; };
+    const uint32_t player = word(sp::ram::player_pointer);
+    if (out == nullptr || word(sp::ram::mode) != 13 || player < 0x80000000u || player >= 0x807FF000u) {
+        return;
+    }
+    static const auto start = std::chrono::steady_clock::now();
+    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+    fprintf(out, "%lld,%u,%.4f,%d,%.3f,%.3f,%.3f,%.5f,%.4f,%.4f,%u,%X,%u,%u,%u,%u,%u\n", (long long)us, sp::gfx_tasks.load(), used_step,
+        (int)(word(player + 0x464) >> 16), real(player + 4), real(player + 8), real(player + 12), real(player + 0x70), real(player + 0xB20),
+        real(player + 0x460), word(player + 0xAAC) >> 16, word(player + 0xB0C), word(sp::ram::paused), word(sp::ram::episode), word(sp::ram::stage),
+        word(player + 0xAA8) >> 16, word(player + 0xA88 + 4 * ((word(player + 0xAA8) >> 16) & 15)));
+}
+#endif
+
 extern "C" void sp_native60_frame(uint8_t* rdram) {
+#ifdef SP_TEST_AIDS
+    trace_step(rdram);
+    struct Keep {
+        uint8_t* rdram;
+        ~Keep() { std::memcpy(&used_step, rdram + sp::ram::step, 4); }
+    } keep{ rdram };
+#endif
     if (!sp::native60.load(std::memory_order_relaxed)) {
         return;
     }
@@ -473,24 +501,57 @@ extern "C" void sp_native60_frame(uint8_t* rdram) {
         set_real(ram::step, 0.25f);
     }
 
-    // Held dodgeball: stock wraps the recovery phase from 7.5 to 0.5; quarter steps wrapped from 7.25 to 0.25,
-    // recovering a quarter step early (throws 483 ms apart, not 500). Repeat one quarter step at phase 7.0.
-    static uint32_t previous_player = 0;
-    static bool repeated = false;
+    // A looping weapon animation starts again at the first update past its end, so shorter steps start it sooner
+    // (throws 433 ms apart at 30, 417 at 60; dodgeball 500 and 483). Stock restarts on a half step:
+    // hold the first step of the new round until then. Only for a restart of the same animation: a change to another one
+    // (weapon 7, wind-up to fire) can have a shot at its first frame, which a hold would fire twice.
+    static uint32_t previous_player = 0, previous_animation = 0;
+    static float previous_phase = 0.0f;
+    static int hold = 0;
     const uint32_t player = word(ram::player_pointer);
     if (player < 0x80000000u || player >= 0x807FF000u) {
         return;
     }
+    const float step = real(ram::step);
     const float phase = real(player + 0x460);
-    if (player != previous_player || phase != 7.0f) {
-        repeated = false;
+    const uint32_t animation = half(player + 0x440) << 16 | half(player + 0x464);   // weapon model, its animation
+    if (player != previous_player || animation != previous_animation || step != 0.25f) {
+        hold = 0;
+    }
+    else if (phase == step && previous_phase > 1.0f) {
+        hold = static_cast<int>((std::ceil(previous_phase * 2.0f) * 0.5f - previous_phase) / step);
     }
     previous_player = player;
-    if (!repeated && phase == 7.0f && real(ram::step) == 0.25f && half(player + 0xAA8) == 1 && half(player + 0x440) == 0x0BBA &&
-        (word(player + 0xB0C) & 0x2000) != 0) {
-        set_real(player + 0x460, 6.75f);
-        repeated = true;
+    previous_animation = animation;
+    previous_phase = phase;
+    if (hold > 0 && phase == step) {
+        set_real(player + 0x460, 1e-9f);   // not 0: the sounds and effects of frame 0 would start twice
+        --hold;
     }
+}
+
+// Jump height. While the jump button is held (up to 200 ms) the game sets the upward speed again at each update, and
+// each update then loses half a step of gravity on the way: 52.3 units high at 30, 59.6 at 60. These
+// hooks take off what a 30 update would lose, per step while held and once at the release; free fall is exact.
+// 0.28232 = gravity / (2 x jump speed), from the measured heights at 30, 60 and 120.
+static float jump_speed = 0.0f;
+static float jump_loss(uint8_t* rdram) {
+    float step;
+    std::memcpy(&step, rdram + sp::ram::step, 4);
+    return sp::native60.load(std::memory_order_relaxed) && step > 0.0f && step < 0.5f ? jump_speed * 0.28232f * (0.5f - step) : 0.0f;
+}
+extern "C" void sp_jump_hold(uint8_t* rdram, recomp_context* ctx) {   // f0: the speed about to be stored
+    jump_speed = ctx->f0.fl;
+    ctx->f0.fl -= jump_loss(rdram);
+}
+extern "C" void sp_jump_release(uint8_t* rdram, recomp_context* ctx) {   // s1: the player's body, speed at +0x1C
+    const uint32_t bits = (uint32_t)MEM_W(0x1C, ctx->r17);
+    float speed;
+    std::memcpy(&speed, &bits, 4);
+    speed -= jump_loss(rdram);
+    int32_t out;
+    std::memcpy(&out, &speed, 4);
+    MEM_W(0x1C, ctx->r17) = out;
 }
 
 // Hook in the camera set-up, func_0025B68C at 0x0025C160. There f21 = fovy (degrees) * aspect

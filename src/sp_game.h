@@ -165,6 +165,7 @@ namespace sp {
     // Pictures the renderer has shown (swap chain presents, Match display's in-between pictures
     // included) since start (sp_render.cpp). With gfx_tasks, feeds the FPS counter.
     uint64_t presented_pictures();
+    uint64_t late_pictures();   // more than half a picture time late, only counted while in-between pictures are made
     // The most frames handed to the renderer but not yet drawn (render) and not yet fully shown
     // (present) since the last read; reading resets them (sp_render.cpp). For log_level = verbose.
     uint32_t take_render_backlog();

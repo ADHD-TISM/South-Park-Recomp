@@ -4,6 +4,7 @@
 // compositor for what the window shows, so the D3D12 and Vulkan swap chains are both covered
 // and the renderer needs no read-back of its own. It runs on its own thread: the window
 // thread keeps pumping messages while the picture is taken and written.
+#ifdef _WIN32   // no F12 screenshot on Linux: Steam and the desktop have their own
 #include "sp_shot.h"
 
 #include <algorithm>
@@ -241,3 +242,4 @@ bool sp::take_screenshot(void* window, const std::filesystem::path& folder, cons
     }
     return true;
 }
+#endif

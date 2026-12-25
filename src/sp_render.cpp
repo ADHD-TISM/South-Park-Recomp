@@ -1228,6 +1228,10 @@ uint32_t sp::take_frame_wait_timeouts() {
     return frame_wait_timeouts.exchange(0);
 }
 
+uint64_t sp::late_pictures() {
+    return RT64::latePictureCount().load(std::memory_order_relaxed);
+}
+
 uint64_t sp::presented_pictures() {
     return RT64::presentedPictureCount().load(std::memory_order_relaxed);
 }

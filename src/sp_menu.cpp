@@ -14,7 +14,17 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include "sp_posix.h"
+#define STBTT_STATIC
+#define STB_TRUETYPE_IMPLEMENTATION
+#include "stb/stb_truetype.h"
+// The menu's font, inside the program (SP_MENU_FONT: CMakeLists.txt).
+__asm__(".pushsection .rodata\n.balign 16\nsp_menu_font:\n.incbin \"" SP_MENU_FONT "\"\n.byte 0\n.popsection\n");
+extern "C" const unsigned char sp_menu_font[] __attribute__((visibility("hidden")));
+#endif
 
 #include "sp_game.h"
 #include "sp_logpriv.h"
@@ -259,14 +269,11 @@ namespace {
             }
             return true;
         }
-        case RowFramerate: {
-            const char* const order[6] = { "original", "native", "60", "120", "240", "display" };
-            const int at = set.framerate == "native" ? 1 : set.framerate == "60" ? 2 : set.framerate == "120" ? 3 : set.framerate == "240" ? 4 :
-                set.framerate == "display" ? 5 : 0;
-            set.framerate = order[(at + dir + 6) % 6];
+        case RowFramerate:
+            // 60, 120, 240 and display work from settings.cfg only: the game still reacts 30 times a second there.
+            set.framerate = set.framerate == "native" ? "original" : "native";
             note_change("framerate");
             return true;
-        }
         case RowStyle:
             set.control_style = set.control_style == "modern" ? "n64" : "modern";
             saving_answer = false;   // a change like any other, unless the question is still open (close_menu)
@@ -979,6 +986,7 @@ namespace {
     };
     Strip strip_cache[max_strips];
 
+#ifdef _WIN32
     HDC text_dc = nullptr;
     uint32_t* text_bits = nullptr;
     HFONT fonts[2] = {};
@@ -1006,6 +1014,59 @@ namespace {
         SetBkMode(text_dc, TRANSPARENT);
         SetTextColor(text_dc, RGB(255, 255, 255));
     }
+#else
+    // Draws one line of ASCII `text` into `out` (strip_w x strip_h coverage bytes), or only measures it
+    // (out null). The heights are those of the Windows fonts above. Returns the width in texels.
+    float draw_line(const std::string& text, int font, int align, uint8_t* out) {
+        static const stbtt_fontinfo info = [] {
+            stbtt_fontinfo made{};
+            stbtt_InitFont(&made, sp_menu_font, 0);
+            return made;
+        }();
+        float height = font == 0 ? 22.0f : 18.0f;
+        float scale = stbtt_ScaleForPixelHeight(&info, height);
+        float width = 0.0f;
+        for (size_t i = 0; i < text.size(); i++) {
+            int advance = 0, bearing = 0;
+            stbtt_GetCodepointHMetrics(&info, (unsigned char)text[i], &advance, &bearing);
+            width += scale * (advance + (i + 1 < text.size()
+                ? stbtt_GetCodepointKernAdvance(&info, (unsigned char)text[i], (unsigned char)text[i + 1]) : 0));
+        }
+        if (out == nullptr) {
+            return width;
+        }
+        if (width > strip_w) {   // this font is a little wider than Segoe UI: a full line shrinks to fit
+            const float fit = strip_w / width;
+            height *= fit;
+            scale *= fit;
+            width = (float)strip_w;
+        }
+        int ascent = 0, descent = 0, gap = 0;
+        stbtt_GetFontVMetrics(&info, &ascent, &descent, &gap);
+        const int baseline = (int)std::lround((strip_h - height) / 2.0f + ascent * scale);
+        float x = align < 0 ? 0.0f : align > 0 ? strip_w - width : (strip_w - width) / 2.0f;
+        for (size_t i = 0; i < text.size(); i++) {
+            const int c = (unsigned char)text[i];
+            const int left = (int)std::floor(x);
+            int w = 0, h = 0, dx = 0, dy = 0;
+            unsigned char* glyph = stbtt_GetCodepointBitmapSubpixel(&info, scale, scale, x - left, 0.0f, c, &w, &h, &dx, &dy);
+            for (int gy = 0; gy < h; gy++) {
+                for (int gx = 0; gx < w; gx++) {
+                    const int px = left + dx + gx, py = baseline + dy + gy;
+                    if (px >= 0 && px < strip_w && py >= 0 && py < strip_h) {
+                        uint8_t& to = out[py * strip_w + px];
+                        to = std::max(to, glyph[gy * w + gx]);
+                    }
+                }
+            }
+            stbtt_FreeBitmap(glyph, nullptr);
+            int advance = 0, bearing = 0;
+            stbtt_GetCodepointHMetrics(&info, c, &advance, &bearing);
+            x += scale * (advance + (i + 1 < text.size() ? stbtt_GetCodepointKernAdvance(&info, c, (unsigned char)text[i + 1]) : 0));
+        }
+        return width;
+    }
+#endif
 
     // Render `text` into strip `slot` as an I4 texture (intensity doubles as alpha).
     // align: -1 left, 0 centre, 1 right.
@@ -1017,6 +1078,7 @@ namespace {
         cached.text = text;
         cached.align = align;
         cached.font = font;
+#ifdef _WIN32
         init_text();
         std::memset(text_bits, 0, strip_w * strip_h * 4);
         SelectObject(text_dc, fonts[font]);
@@ -1024,10 +1086,16 @@ namespace {
         UINT format = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | (align < 0 ? DT_LEFT : align > 0 ? DT_RIGHT : DT_CENTER);
         DrawTextA(text_dc, text.c_str(), (int)text.size(), &box, format);
         GdiFlush();
+        auto texel = [](int i) { return (uint8_t)((text_bits[i] >> 8) & 0xFF); };      // green channel
+#else
+        std::vector<uint8_t> line((size_t)strip_w * strip_h, 0);
+        draw_line(text, font, align, line.data());
+        auto texel = [&line](int i) { return line[(size_t)i]; };
+#endif
         uint32_t base = strips_phys + (uint32_t)slot * strip_bytes;
         for (int i = 0; i < strip_w * strip_h; i += 2) {
-            uint8_t hi = (uint8_t)((text_bits[i] >> 8) & 0xFF) >> 4;      // green channel
-            uint8_t lo = (uint8_t)((text_bits[i + 1] >> 8) & 0xFF) >> 4;
+            uint8_t hi = texel(i) >> 4;
+            uint8_t lo = texel(i + 1) >> 4;
             // RDRAM words are host-endian: N64 byte address a lives at a ^ 3.
             rdram[(base + i / 2) ^ 3] = (uint8_t)((hi << 4) | lo);
         }
@@ -1035,11 +1103,15 @@ namespace {
 
     // Width of `text` in strip texels (2 texels per layout unit).
     float text_width(const std::string& text, int font) {
+#ifndef _WIN32
+        return std::ceil(draw_line(text, font, -1, nullptr));
+#else
         init_text();
         SelectObject(text_dc, fonts[font]);
         SIZE size{};
         GetTextExtentPoint32A(text_dc, text.c_str(), (int)text.size(), &size);
         return (float)size.cx;
+#endif
     }
 
     // `full` is a list joined by `sep`. If it is wider than `max_texels` (font 1), keep the first

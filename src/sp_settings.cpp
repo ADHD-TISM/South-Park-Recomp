@@ -6,7 +6,12 @@
 #include <cstring>
 #include <sstream>
 
+#ifdef _WIN32
 #include <Windows.h>
+#else
+#include <sys/file.h>
+#include "sp_posix.h"
+#endif
 
 namespace {
     // A file's name for a message, as UTF-8: path::string() throws for a name the ANSI code page
@@ -93,11 +98,10 @@ namespace {
         "# Picture shape: original (4:3) or expand (fill a wide window; the HUD stays in the centre).\n"
         "aspect = original\n"
         "\n"
-        "# Frame rate in play: original (30), native (the game itself updates 60 times a second in story levels), 60, 120\n"
-        "# or 240 (in-between pictures; the game itself stays at 30), or display\n"
-        "# (up to the monitor rate). 60, 120 and 240 are limited to the monitor rate. Menus, cutscenes and the intro\n"
-        "# always run at the game's own rate.\n"
-        "framerate = original\n"
+        "# Frame rate in play: native (the game itself updates 60 times a second in story levels) or original (30).\n"
+        "# Only here, not in the menu: 60, 120, 240 or display (in-between pictures, up to the monitor rate; the game\n"
+        "# itself stays at 30). Menus, cutscenes and the intro always run at the game's own rate.\n"
+        "framerate = native\n"
         "\n"
         "# Control style: n64 (the game's own aiming and walking) or modern (the right stick and the mouse turn the\n"
         "# view directly, walking starts and stops at once). Each style has its own keys and buttons (below).\n"
@@ -428,6 +432,30 @@ namespace {
     ReadResult read_whole(const std::filesystem::path& path, std::string& text, DWORD& code) {
         text.clear();
         code = 0;
+#ifndef _WIN32
+        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            code = (DWORD)errno;
+            return code == ENOENT || code == ENOTDIR ? ReadResult::Missing : ReadResult::Failed;
+        }
+        char part[4096];
+        ssize_t count;
+        while ((count = read(fd, part, sizeof(part))) != 0) {
+            if (count < 0 && errno == EINTR) {
+                continue;
+            }
+            if (count > 0) {
+                text.append(part, (size_t)count);
+            }
+            if (count < 0 || text.size() > max_file_size) {
+                code = (DWORD)(count < 0 ? errno : EFBIG);
+                close(fd);
+                return ReadResult::Failed;
+            }
+        }
+        close(fd);
+        return ReadResult::Ok;
+#else
         HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE) {
@@ -460,6 +488,7 @@ namespace {
         }
         CloseHandle(file);
         return ReadResult::Ok;
+#endif
     }
 
     std::vector<std::string> split_lines(const std::string& text) {
@@ -484,6 +513,64 @@ namespace {
     bool publish(const std::filesystem::path& path, const std::string& text, bool replace, std::string& error,
                  const std::string* expected = nullptr) {
         std::filesystem::path temp;
+#ifndef _WIN32
+        int fd = -1;
+        for (int attempt = 0; attempt < 16; attempt++) {
+            temp = path;
+            temp += "." + std::to_string(GetCurrentProcessId()) + "." + std::to_string(GetTickCount64()) +
+                "." + std::to_string(attempt) + ".new";
+            fd = open(temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+            if (fd >= 0 || errno != EEXIST) {
+                break;
+            }
+        }
+        if (fd < 0) {
+            error = "Could not create " + name_of(temp) + " (error " + std::to_string(errno) + ")";
+            return false;
+        }
+        std::string failure;
+        int code = 0;
+        for (size_t done = 0; done < text.size() && code == 0;) {
+            const ssize_t count = write(fd, text.data() + done, text.size() - done);
+            if (count > 0) {
+                done += (size_t)count;
+            }
+            else if (count == 0 || errno != EINTR) {
+                code = count == 0 ? EIO : errno;
+            }
+        }
+        if (code == 0 && fsync(fd) != 0) {
+            code = errno;
+        }
+        if (close(fd) != 0 && code == 0) {
+            code = errno;
+        }
+        std::string now;
+        DWORD read_code = 0;
+        if (code != 0) {
+            failure = "Could not write " + name_of(temp) + " (error " + std::to_string(code) + ")";
+        }
+        else if (replace && expected != nullptr && (read_whole(path, now, read_code) != ReadResult::Ok || now != *expected)) {
+            failure = name_of(path) + " changed while it was being saved; it was not replaced";
+        }
+        else if (replace && access(path.c_str(), W_OK) != 0 && errno != ENOENT) {
+            failure = "Could not replace " + name_of(path) + " (it is read-only)";   // a rename would not stop at that
+        }
+        else {
+            code = !replace ? sp::rename_new(temp, path) : rename(temp.c_str(), path.c_str()) == 0 ? 0 : errno;
+            if (code != 0) {
+                failure = code == EEXIST ? name_of(path) + " appeared while it was being written; it was not replaced"
+                    : "Could not replace " + name_of(path) + " (error " + std::to_string(code) + ")";
+            }
+        }
+        if (!failure.empty()) {
+            unlink(temp.c_str());
+            error = failure;
+            return false;
+        }
+        sp::sync_folder(path.parent_path());
+        return true;
+#else
         HANDLE file = INVALID_HANDLE_VALUE;
         DWORD code = 0;
         for (int attempt = 0; attempt < 16; attempt++) {
@@ -547,6 +634,7 @@ namespace {
             return false;
         }
         return true;
+#endif
     }
 
     // Line ends as in the file read: CRLF (what the game always wrote before) unless the file
@@ -642,6 +730,7 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
     if (read == ReadResult::Missing) {
         // A new player starts with Modern. A file without the style is an older player's: N64, as before.
         current.control_style = "modern";
+        current.framerate = "native";   // likewise: an older file without it stays at 30
         std::ostringstream body;
         body << default_file;
         body << "\n# Controls. Up to 4 names per line, separated by commas.\n"
@@ -708,7 +797,12 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
             "ignored and menu changes will not be saved, so the file is kept";
     }
     // A file that takes no save: the question would come back at every start.
-    if (file_version > settings_version || (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_READONLY) != 0) {
+#ifdef _WIN32
+    const bool read_only = (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_READONLY) != 0;
+#else
+    const bool read_only = access(path.c_str(), W_OK) != 0 && errno != ENOENT;
+#endif
+    if (file_version > settings_version || read_only) {
         style_missing = false;
     }
     return ok;
@@ -760,6 +854,30 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error,
     // and Windows closes it if the game dies.
     std::filesystem::path lock_path = settings_path;
     lock_path += ".lock";
+#ifndef _WIN32
+    // Linux: a lock on the open file. The file stays: taking it away could split two waiting copies
+    // over two files. The system lets the lock go if the game dies.
+    if (lock_busy != nullptr) {
+        *lock_busy = false;
+    }
+    struct CloseLock { int fd; ~CloseLock() { if (fd >= 0) close(fd); } }
+        close_lock{ open(lock_path.c_str(), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0666) };
+    int lock_code = close_lock.fd < 0 ? errno : 0;
+    for (int attempt = 0; close_lock.fd >= 0; attempt++) {
+        lock_code = flock(close_lock.fd, LOCK_EX | LOCK_NB) == 0 ? 0 : errno;
+        if ((lock_code != EWOULDBLOCK && lock_code != EINTR) || attempt == (wait_for_lock ? 49 : 0)) {
+            break;
+        }
+        Sleep(100);
+    }
+    if (lock_code != 0) {
+        if (lock_busy != nullptr) {
+            *lock_busy = lock_code == EWOULDBLOCK || lock_code == EINTR;
+        }
+        error = "Could not lock " + name_of(lock_path) + " (error " + std::to_string(lock_code) + "); settings not saved";
+        return false;
+    }
+#else
     HANDLE lock = INVALID_HANDLE_VALUE;
     if (lock_busy != nullptr) {
         *lock_busy = false;
@@ -782,6 +900,7 @@ bool sp::save_settings(const std::vector<std::string>& keys, std::string& error,
         return false;
     }
     struct CloseLock { HANDLE handle; ~CloseLock() { CloseHandle(handle); } } close_lock{ lock };
+#endif
     // A file that exists but cannot be read must not be replaced by a shorter one.
     std::string old_text;
     DWORD code = 0;

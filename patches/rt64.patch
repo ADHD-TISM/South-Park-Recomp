@@ -550,6 +550,31 @@ index 7006549..f9900f0 100644
      const GBIInstance   F3DEX2_NON_FIFO_2_06      = { "F3DEX2.NoN.fifo 2.06",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
      const GBIInstance   F3DEX2_NON_FIFO_2_07      = { "F3DEX2.NoN.fifo 2.07",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } }; // Needs confirmation.
      const GBIInstance   F3DEX2_NON_FIFO_2_08      = { "F3DEX2.NoN.fifo 2.08",                      GBIUCode::F3DEX2,      { false,  true,   false,  false,  false } };
+diff --git a/src/gui/rt64_file_dialog.cpp b/src/gui/rt64_file_dialog.cpp
+index c36b024..2fd1543 100644
+--- a/src/gui/rt64_file_dialog.cpp
++++ b/src/gui/rt64_file_dialog.cpp
+@@ -14,12 +14,18 @@ namespace RT64 {
+ 
+     std::atomic<bool> FileDialog::isOpen = false;
+ 
++    // South Park port: on Linux without a D-Bus session the start fails, and NFD_Quit would then end the program.
++    static bool nfdReady = false;
++
+     void FileDialog::initialize() {
+-        NFD_Init();
++        nfdReady = NFD_Init() == NFD_OKAY;
+     }
+ 
+     void FileDialog::finish() {
+-        NFD_Quit();
++        if (nfdReady) {
++            NFD_Quit();
++            nfdReady = false;
++        }
+     }
+ 
+     static std::vector<nfdnfilteritem_t> convertFilters(const std::vector<FileFilter> &filters) {
 diff --git a/src/hle/rt64_application.cpp b/src/hle/rt64_application.cpp
 index 4e83f71..3d5f33c 100644
 --- a/src/hle/rt64_application.cpp
@@ -639,7 +664,7 @@ index 936357f..62c97ec 100644
  
          struct TileMap {
 diff --git a/src/hle/rt64_present_queue.cpp b/src/hle/rt64_present_queue.cpp
-index 8579695..5eabd03 100644
+index 8579695..15573cf 100644
 --- a/src/hle/rt64_present_queue.cpp
 +++ b/src/hle/rt64_present_queue.cpp
 @@ -26,6 +26,11 @@ namespace RT64 {
@@ -780,9 +805,29 @@ index 8579695..5eabd03 100644
                      renderParams.vi = &present.screenVI;
  
                      const bool useDownsampling = (colorTarget->downsampleMultiplier > 1);
-@@ -398,6 +457,9 @@ namespace RT64 {
+@@ -387,8 +446,10 @@ namespace RT64 {
+ 
+             if (presentFrame && swapChainValid) {
+                 // Wait until the approximate time the next present should be at the current intended rate.
++                // South Park port: wait 1 % less. With the whole time, the small delays of each present added up
++                // until a frame of the game was skipped. Now the pictures fall back in step with the game.
+                 if ((presentTimestamp != Timestamp()) && (targetRate > 0) && (targetRate > viOriginalRate)) {
+-                    Timer::preciseSleepUntil(presentTimestamp + std::chrono::nanoseconds(1'000'000'000 / targetRate));
++                    Timer::preciseSleepUntil(presentTimestamp + std::chrono::nanoseconds(990'000'000 / targetRate));
+                 }
+ 
+                 if (presentWaitEnabled) {
+@@ -396,8 +457,16 @@ namespace RT64 {
+                 }
+ 
                  RenderCommandSemaphore *waitSemaphore = drawSemaphore.get();
-                 presentTimestamp = Timer::current();
+-                presentTimestamp = Timer::current();
++                const Timestamp nowTimestamp = Timer::current();
++                if ((presentTimestamp != Timestamp()) && (viOriginalRate > 0) && (targetRate > viOriginalRate) &&
++                    (nowTimestamp - presentTimestamp > std::chrono::nanoseconds(1'500'000'000 / targetRate))) {
++                    latePictureCount().fetch_add(1, std::memory_order_relaxed);
++                }
++                presentTimestamp = nowTimestamp;
                  swapChainValid = ext.swapChain->present(swapChainIndex, &waitSemaphore, 1);
 +                if (swapChainValid) {
 +                    presentedPictureCount().fetch_add(1, std::memory_order_relaxed);
@@ -790,7 +835,7 @@ index 8579695..5eabd03 100644
                  presentProfiler.logAndRestart();
              }
          }
-@@ -527,6 +589,8 @@ namespace RT64 {
+@@ -527,6 +596,8 @@ namespace RT64 {
                      threadPresent(present, swapChainValid);
                  }
  
@@ -800,10 +845,10 @@ index 8579695..5eabd03 100644
                      if (!present.fbOperations.empty()) {
                          const std::scoped_lock lock(screenFbChangePoolMutex);
 diff --git a/src/hle/rt64_present_queue.h b/src/hle/rt64_present_queue.h
-index 7bec992..50b8f4d 100644
+index 7bec992..3856fd1 100644
 --- a/src/hle/rt64_present_queue.h
 +++ b/src/hle/rt64_present_queue.h
-@@ -17,6 +17,12 @@
+@@ -17,6 +17,18 @@
  namespace RT64 {
      struct WorkloadQueue;
  
@@ -813,10 +858,16 @@ index 7bec992..50b8f4d 100644
 +        return count;
 +    }
 +
++    // South Park port, for the log: pictures shown more than half a picture time late, while in-between pictures are made.
++    inline std::atomic<uint64_t> &latePictureCount() {
++        static std::atomic<uint64_t> count{ 0 };
++        return count;
++    }
++
      struct PresentQueue {
          struct External {
              ApplicationWindow *appWindow = nullptr;
-@@ -65,6 +71,18 @@ namespace RT64 {
+@@ -65,6 +77,18 @@ namespace RT64 {
          void repeatLastPresent();
          uint32_t previousWriteCursor() const;
          void waitForIdle();
@@ -975,6 +1026,22 @@ index 6b0bb31..a29be50 100644
  
                      resConfigChanged = ImGui::Combo("Aspect Ratio Mode", reinterpret_cast<int *>(&userConfig.aspectRatio), "Original\0Expand\0Manual\0") || resConfigChanged;
                      const bool manualAspectRatio = (userConfig.aspectRatio == UserConfiguration::AspectRatio::Manual);
+diff --git a/src/hle/rt64_vi.cpp b/src/hle/rt64_vi.cpp
+index 8d66101..15b6e3c 100644
+--- a/src/hle/rt64_vi.cpp
++++ b/src/hle/rt64_vi.cpp
+@@ -179,7 +179,10 @@ namespace RT64 {
+             return FullRate / factors[0];
+         }
+         else {
+-            return 0;
++            // South Park port: RT64 returned 0 here, so one frame of another length stopped the interpolation for three
++            // frames. The highest of the three rates never makes more pictures than there is time for.
++            const uint32_t shortest = *std::min_element(factors.begin(), factors.end());
++            return (shortest != 0) ? (60 / shortest) : 0;
+         }
+     }
+ 
 diff --git a/src/hle/rt64_workload.cpp b/src/hle/rt64_workload.cpp
 index 0233311..0b1b910 100644
 --- a/src/hle/rt64_workload.cpp

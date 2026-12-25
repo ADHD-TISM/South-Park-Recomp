@@ -50,7 +50,7 @@ Tell us how your pad works with the [Controller report](../../issues/new?templat
 
 ## Build
 
-Windows only so far. `NOTES.md` is the working log: toolchain, library commits, memory layout, every fix and every
+These steps are for Windows; the Linux test build (USA only) is under "Linux build" in `NOTES.md`. `NOTES.md` is the working log: toolchain, library commits, memory layout, every fix and every
 test command.
 
 1. Clone N64Recomp, N64ModernRuntime, rt64 and n64sym into `lib/` at the commits listed under "Toolchain" in

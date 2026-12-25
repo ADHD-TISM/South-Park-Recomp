@@ -102,6 +102,21 @@ func = "func_0023235C"
 before_vram = 0x0023256C
 text = "sp_modern_walk(ctx);"
 
+[[patches.hook]]            # jump height in Native 60: the jump starts
+func = "func_002382F8"
+before_vram = 0x00238324
+text = "sp_jump_hold(rdram, ctx);"
+
+[[patches.hook]]            # ... the button is held
+func = "func_002335C4"
+before_vram = 0x002336A0
+text = "sp_jump_hold(rdram, ctx);"
+
+[[patches.hook]]            # ... released, or 200 ms are over
+func = "func_002335C4"
+before_vram = 0x00233608
+text = "sp_jump_release(rdram, ctx);"
+
 # Debug hooks. sp_debug3 prints the first 40 calls per label and keeps the last 600
 # events in a ring that the SP_DUMP_AT dump prints. Cheap enough to leave in.
 

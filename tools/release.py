@@ -162,7 +162,7 @@ def main():
     source_files = ['CMakeLists.txt', 'build.bat', 'regen.sh', 'run.sh', 'NOTES.md', 'README.md', '.gitignore',
                     'names.txt', 'southpark.us.toml.in', 'aspMain.us.toml', 'names.br.txt', 'southpark.br.toml.in',
                     'aspMain.br.toml', 'recomplauncher.json', 'recomplauncher.br.json',
-                    'release/README.txt', 'release/README.br.txt']
+                    'release/README.txt', 'release/README.br.txt', 'release/README-LINUX.txt']
     # Only files git tracks: a ROM, capture or archive left in one of these folders is never packed.
     tracked = subprocess.run(['git', 'ls-files', '-z', '--', 'src', 'tools', 'patches', 'art', 'licenses'],
                              capture_output=True, check=True).stdout.decode('utf-8').split('\0')

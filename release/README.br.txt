@@ -110,7 +110,8 @@ Settings
 --------
 settings.cfg in the data folder, made on the first start, one commented line per option:
 volume, fullscreen, msaa, fxaa (off or on; not with filter fsr, and nearest turns sharp with it), resolution, filter (sharp, fsr, bilinear or nearest), aspect (original or expand = widescreen),
-framerate, control_style (modern or n64), modern_invert_look (yes: in the Modern style, push up to
+framerate (native = Native 60, or original; 60, 120, 240 and display work only from this file),
+control_style (modern or n64), modern_invert_look (yes: in the Modern style, push up to
 look down), sticks, invert_look (the N64 style), api, gpu (auto, nvidia, amd, intel, or part of the card's
 name, for PCs with more than one graphics card), fps_counter (on shows game frames and shown
 pictures per second in the top-left corner; also in the in-game menu), monitor (primary,

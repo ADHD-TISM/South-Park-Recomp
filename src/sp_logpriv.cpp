@@ -7,10 +7,14 @@
 // is read once at start (sp::log_private_init, first thing in main); until then nothing is replaced.
 #include "sp_logpriv.h"
 
+#include <cstdlib>
 #include <cstring>
 
 #ifdef _WIN32
 #include <Windows.h>
+#else
+#include <pwd.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -100,6 +104,14 @@ namespace {
         DWORD m = GetShortPathNameW(wide, short_form, 600);
         if (m != 0 && m < 600) add_as(short_form, CP_UTF8);
     }
+#else
+    // As given and with its links followed (a home folder is a link on some systems).
+    void add_folder(const std::filesystem::path& folder, const char* tag) {
+        add_pattern(folder.c_str(), tag);
+        std::error_code ec;
+        const std::filesystem::path real = std::filesystem::weakly_canonical(folder, ec);
+        if (!ec) add_pattern(real.c_str(), tag);
+    }
 #endif
 }
 
@@ -112,16 +124,25 @@ void sp::log_private_init() {
     DWORD n = GetEnvironmentVariableW(L"USERPROFILE", wide, 600);
     if (n == 0 || n >= 600) return;
     add_folder(wide, "%USERPROFILE%");
+#else
+    const char* home = std::getenv("HOME");
+    if (home == nullptr || *home == 0) {
+        const passwd* user = getpwuid(getuid());
+        home = user != nullptr ? user->pw_dir : nullptr;
+    }
+    if (home != nullptr && *home != 0) add_folder(home, "~");
 #endif
 }
 
-void sp::log_private_data(const std::wstring& folder) {
+void sp::log_private_data(const std::filesystem::path& folder) {
 #ifdef _WIN32
     // The full path: a relative --data would match far too much.
     wchar_t full[600];
     const DWORD n = GetFullPathNameW(folder.c_str(), 600, full, nullptr);
     if (n == 0 || n >= 600) return;
     add_folder(full, "%DATA%");
+#else
+    add_folder(folder, "%DATA%"); // main made it absolute
 #endif
 }
 

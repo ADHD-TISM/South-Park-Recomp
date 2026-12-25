@@ -17,7 +17,11 @@ if (WIN32)
 endif()
 
 # Keep the build folder path out of the program: __FILE__ strings start at "." instead.
-if (CMAKE_C_COMPILER_ID STREQUAL "Clang")
+if (NOT WIN32)
+    # The game's code and RT64 read memory as other types and count on wrapping sums: clang-cl
+    # allows that, gcc and clang on Linux only when told.
+    add_compile_options("-fmacro-prefix-map=${CMAKE_SOURCE_DIR}=." -fno-strict-aliasing -fwrapv)
+elseif (CMAKE_C_COMPILER_ID STREQUAL "Clang")
     add_compile_options("/clang:-fmacro-prefix-map=${CMAKE_SOURCE_DIR}=.")
 endif()
 
@@ -44,6 +48,9 @@ else()
     message(FATAL_ERROR "SP_REGION must be us or br")
 endif()
 
+if (NOT WIN32)
+    set(NFD_PORTAL ON CACHE BOOL "" FORCE)   # RT64's file dialog without GTK
+endif()
 set(RT64_STATIC TRUE)
 set(RT64_SDL_WINDOW_VULKAN TRUE)
 add_compile_definitions(HLSL_CPU)
@@ -64,6 +71,13 @@ target_include_directories(RecompiledFuncs PRIVATE
 if (MSVC)
     # Recompiled code is machine written: no warnings, favour compile speed.
     target_compile_options(RecompiledFuncs PRIVATE /W0 /Ob0)
+elseif (NOT WIN32)
+    target_compile_options(RecompiledFuncs PRIVATE -w)
+    if (CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        # recomp.h gives each game function optimize("rounding-math"), and with that attribute gcc drops
+        # -fno-strict-aliasing for the function: the option for the whole file instead, the attribute empty.
+        target_compile_options(RecompiledFuncs PRIVATE -frounding-math "-Doptimize(x)=")
+    endif()
 endif()
 
 # ---- game executable ------------------------------------------------------
@@ -88,11 +102,11 @@ target_compile_options(${SP_PROGRAM} PRIVATE -mssse3 -msse4.1)
 if (SP_REGION STREQUAL "br")
     target_compile_definitions(${SP_PROGRAM} PRIVATE SP_REGION_BR)
 endif()
-# Test builds only (sp_modern.cpp: SP_WARP, SP_TRACE_AIM): cmake -DSP_TEST_AIDS=ON build.
+# Test builds only (sp_modern.cpp: SP_WARP, SP_TRACE_AIM; sp_os.cpp: SP_TRACE_STEP): cmake -DSP_TEST_AIDS=ON build.
 # tools/release.py refuses a program that has them.
 option(SP_TEST_AIDS "Test switches that move the player or trace the aim" OFF)
 if (SP_TEST_AIDS)
-    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/sp_modern.cpp PROPERTIES COMPILE_DEFINITIONS SP_TEST_AIDS)
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/sp_modern.cpp ${CMAKE_SOURCE_DIR}/src/sp_os.cpp PROPERTIES COMPILE_DEFINITIONS SP_TEST_AIDS)
 endif()
 
 # Settings test, without the game: build.bat control_style_test, then build/control_style_test.exe.
@@ -116,12 +130,23 @@ target_include_directories(${SP_PROGRAM} PRIVATE
     ${CMAKE_SOURCE_DIR}/lib/rt64/src/rhi
     ${CMAKE_SOURCE_DIR}/lib/rt64/src/render
     ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/nativefiledialog-extended/src/include
-    ${CMAKE_BINARY_DIR}/rt64/src
-    ${SDL2_DIR_WIN}/include)
+    ${CMAKE_BINARY_DIR}/rt64/src)
 
+if (WIN32)
+target_include_directories(${SP_PROGRAM} PRIVATE ${SDL2_DIR_WIN}/include)
 target_link_directories(${SP_PROGRAM} PRIVATE ${SDL2_DIR_WIN}/lib/x64)
 # mincore.lib: VirtualAlloc2, MapViewOfFile3, UnmapViewOfFile2 (TLB views of RDRAM).
 target_link_libraries(${SP_PROGRAM} PRIVATE RecompiledFuncs librecomp ultramodern rt64 SDL2 SDL2main Winmm.lib mincore.lib DbgHelp.lib)
+else()
+    find_package(SDL2 REQUIRED)
+    find_package(Threads REQUIRED)
+    target_include_directories(${SP_PROGRAM} PRIVATE ${SDL2_INCLUDE_DIRS})
+    # As RT64 itself is built (its CMakeLists.txt): the window is an SDL_Window.
+    target_compile_definitions(${SP_PROGRAM} PRIVATE RT64_SDL_WINDOW_VULKAN)
+    target_link_libraries(${SP_PROGRAM} PRIVATE RecompiledFuncs librecomp ultramodern rt64 ${SDL2_LIBRARIES} Threads::Threads ${CMAKE_DL_LIBS})
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/src/sp_menu.cpp PROPERTIES COMPILE_DEFINITIONS
+        "SP_MENU_FONT=\"${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/imgui/misc/fonts/Roboto-Medium.ttf\"")
+endif()
 
 if (WIN32)
     # The DXC DLL pair the release ships: v1.10.2611, put in lib/dxc by tools/fetch_dxc.py.

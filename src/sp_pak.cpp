@@ -32,7 +32,7 @@
 #include <windows.h>
 #include <process.h>
 #else
-#include <unistd.h>
+#include "sp_posix.h"
 #endif
 
 #include "recomp.h"
@@ -84,18 +84,8 @@ namespace {
         (void)from_is_temp;
         return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
 #else
-        std::error_code ec;
-        std::filesystem::create_hard_link(from, to, ec);
-        if (ec) {
-            return false;
-        }
-        std::filesystem::remove(from, ec);
-        if (!ec || from_is_temp) {
-            return true;
-        }
-        // The old name cannot go: take the new name back off, so no second link is left.
-        std::filesystem::remove(to, ec);
-        return false;
+        (void)from_is_temp;
+        return sp::rename_new(from, to) == 0;
 #endif
     }
 
@@ -125,8 +115,14 @@ namespace {
 #ifdef _WIN32
         return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
+        if (access(to.c_str(), W_OK) != 0 && errno != ENOENT) {
+            return false;   // a read-only file stays, as on Windows: a rename would not stop at that
+        }
         std::error_code ec;
         std::filesystem::rename(from, to, ec);
+        if (!ec) {
+            sp::sync_folder(to.parent_path());
+        }
         return !ec;
 #endif
     }

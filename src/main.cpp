@@ -23,7 +23,6 @@
 
 #define SDL_MAIN_HANDLED
 #include "SDL.h"
-#include "SDL_syswm.h"
 #include "miniz.h"
 #include "miniz_zip.h"
 
@@ -33,6 +32,10 @@
 #include <shellapi.h>
 #include <io.h>
 #include <timeapi.h>
+#include "SDL_syswm.h"
+#else
+#include <sys/stat.h>
+#include "sp_posix.h"
 #endif
 
 #include "ultramodern/ultra64.h"
@@ -387,6 +390,15 @@ namespace {
     // The log file stderr was reopened to (empty: stderr is a console or a redirect), for Copy log.
     std::filesystem::path log_file;
 
+    // A file another program (or this one's stderr) may have open for writing.
+    FILE* open_shared(const std::filesystem::path& path) {
+#ifdef _WIN32
+        return _wfsopen(path.c_str(), L"rb", _SH_DENYNO);
+#else
+        return std::fopen(path.c_str(), "rbe");
+#endif
+    }
+
     void open_log_file(const std::filesystem::path& data_dir) {
 #ifdef _WIN32
         HANDLE handle = GetStdHandle(STD_ERROR_HANDLE);
@@ -409,7 +421,27 @@ namespace {
             setvbuf(stdout, nullptr, _IONBF, 0);
         }
 #else
-        (void)data_dir;
+        // A desktop start has no terminal, and its stderr goes to the system's journal or nowhere.
+        // A redirect to a file and a pipe count as a place for the log.
+        struct stat to{};
+        const bool have_stderr = isatty(STDERR_FILENO) ||
+            (fstat(STDERR_FILENO, &to) == 0 && (S_ISREG(to.st_mode) || S_ISFIFO(to.st_mode)));
+        if (have_stderr && std::getenv("RECOMPLAUNCHER") == nullptr) {
+            return;
+        }
+        std::error_code ec;
+        const std::filesystem::path dir = data_dir / "logs";
+        std::filesystem::create_directories(dir, ec);
+        const std::filesystem::path log = dir / "southpark.log";
+        std::filesystem::rename(log, dir / "southpark.prev.log", ec);
+        const int fd = open(log.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+        if (fd < 0) {
+            return;
+        }
+        dup2(fd, STDERR_FILENO);
+        dup2(fd, STDOUT_FILENO);
+        close(fd);
+        log_file = log;
 #endif
     }
 
@@ -426,13 +458,17 @@ namespace {
         GetModuleFileNameW(nullptr, buf, MAX_PATH);
         return std::filesystem::path(buf).parent_path();
 #else
-        return std::filesystem::current_path();
+        std::error_code ec;
+        const std::filesystem::path program = std::filesystem::read_symlink("/proc/self/exe", ec);
+        return ec ? std::filesystem::current_path() : program.parent_path();
 #endif
     }
 
     // ------------------------------------------------------------------ gfx
     ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
+#ifdef _WIN32
         SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+#endif
         SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
         if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) > 0) {
@@ -549,6 +585,9 @@ namespace {
         }
         // SP_NOACTIVATE: do not take keyboard focus from whatever the user is doing.
         uint32_t flags = SDL_WINDOW_RESIZABLE;
+#ifndef _WIN32
+        flags |= SDL_WINDOW_VULKAN;   // RT64 makes its surface through SDL
+#endif
         if (std::getenv("SP_NOACTIVATE") != nullptr) {
             SDL_SetHint(SDL_HINT_WINDOW_NO_ACTIVATION_WHEN_SHOWN, "1");
         }
@@ -558,15 +597,17 @@ namespace {
         if (window == nullptr) {
             exit_error(std::string("Failed to create window: ") + SDL_GetError());
         }
+        SDL_AddEventWatch(on_sdl_event, nullptr);
+#ifdef _WIN32
         SDL_SysWMinfo wm_info;
         SDL_VERSION(&wm_info.version);
         SDL_GetWindowWMInfo(window, &wm_info);
-#ifdef _WIN32
         window_hwnd = wm_info.info.win.window;
         SDL_SetWindowsMessageHook(on_windows_message, nullptr);
-#endif
-        SDL_AddEventWatch(on_sdl_event, nullptr);
         return ultramodern::renderer::WindowHandle{ wm_info.info.win.window, GetCurrentThreadId() };
+#else
+        return window;
+#endif
     }
 
     ultramodern::renderer::GraphicsConfig make_graphics_config(bool fullscreen);
@@ -614,7 +655,11 @@ namespace {
     // clipboard alone and logs what it would copy. Window thread.
     void copy_log() {
         if (log_file.empty()) {
+#ifdef _WIN32
             sp::menu::set_more_note("No log file (started with a console)");
+#else
+            sp::menu::set_more_note("See userdata/logs/play.log");   // play.sh writes it
+#endif
             return;
         }
         constexpr size_t limit = 56 * 1024;
@@ -622,8 +667,7 @@ namespace {
         constexpr size_t tail_limit = 44 * 1024 - 128;    // 128: the marker line
         std::string text;
         {
-            // _SH_DENYNO: stderr has the file open for writing.
-            FILE* file = _wfsopen(log_file.c_str(), L"rb", _SH_DENYNO);
+            FILE* file = open_shared(log_file);
             if (file == nullptr) {
                 sp::menu::set_more_note("Could not read the log file");
                 return;
@@ -787,8 +831,84 @@ namespace {
         }
     }
 
-    void menu_key(sp::menu::Key key) {
+    // In the Steam Deck's Desktop Mode the game reads the Deck's controls as a gamepad, and Steam's desktop
+    // layout sends the same controls as keys and mouse clicks: the left stick is also the arrow keys, which
+    // look around. Window thread: true while a Valve gamepad is in use and for 250 ms after, when keys are
+    // taken as Steam's copies. A real keyboard works whenever the gamepad is at rest.
+    // Not in Gaming Mode (gamescope, the same test as play.sh): keys there are the player's own choice.
+    bool valve_pad_in_use() {
+        static const bool gaming_mode = [] {
+            const char* desktop = std::getenv("XDG_CURRENT_DESKTOP");
+            const char* display = std::getenv("GAMESCOPE_WAYLAND_DISPLAY");
+            return (desktop != nullptr && std::strcmp(desktop, "gamescope") == 0) || (display != nullptr && *display != 0);
+        }();
+        if (gaming_mode) {
+            return false;
+        }
+        static uint32_t used_at = 0;
+        for (SDL_GameController* pad : pads) {   // only this thread changes pads
+            if (pad == nullptr || SDL_GameControllerGetVendor(pad) != 0x28DE) {
+                continue;
+            }
+            bool used = false;
+            for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX && !used; i++) {
+                used = SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)i) != 0;
+            }
+            for (int i = 0; i < SDL_CONTROLLER_AXIS_MAX && !used; i++) {
+                used = std::abs((int)SDL_GameControllerGetAxis(pad, (SDL_GameControllerAxis)i)) > 4000;
+            }
+            if (used) {
+                used_at = std::max<uint32_t>(SDL_GetTicks(), 1);
+            }
+        }
+        return used_at != 0 && SDL_GetTicks() - used_at < 250;
+    }
+
+    // A trigger is a mouse click in that layout. (A click of the trackpad while a stick is held is the player's own.)
+    bool valve_trigger_pulled() {
+        for (SDL_GameController* pad : pads) {
+            if (pad != nullptr && SDL_GameControllerGetVendor(pad) == 0x28DE &&
+                (SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 3000 ||
+                 SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 3000)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // One press can also arrive twice from two copies of the gamepad. Then each press moved the menu two rows. A press from
+    // another device within 150 ms of the last one is the same press. Sources: 0 always counts (mouse wheel,
+    // test scripts), 1 the keyboard, 2 and up a gamepad.
+    constexpr int keyboard_source = 1;
+    constexpr int pad_source(SDL_JoystickID which) { return which + 2; }
+    constexpr int any_menu_key = -1;
+    struct { int key = any_menu_key, source = 0; uint32_t at = 0; } last_menu_press;
+
+    void note_menu_press(int key, int source) {
+        last_menu_press = { key, source, SDL_GetTicks() };
+    }
+
+    bool same_menu_press(int key, int source) {
+        const auto& last = last_menu_press;
+        if (source == 0 || last.source == 0 || source == last.source || SDL_GetTicks() - last.at >= 150 ||
+            (key != any_menu_key && last.key != any_menu_key && key != last.key)) {
+            return false;
+        }
+        static bool logged = false;
+        if (!std::exchange(logged, true)) {
+            fprintf(stderr, "[pad] a press in the settings menu came from two devices (%d and %d; 1 is the keyboard): counted once\n", last.source, source);
+        }
+        return true;
+    }
+
+    void menu_key(sp::menu::Key key, int source = 0) {
+        // Steam's desktop layout sends Escape for the button that is Back here.
+        const int kind = (int)(key == sp::menu::Key::Toggle ? sp::menu::Key::Back : key);
+        if (same_menu_press(kind, source)) {
+            return;
+        }
         menu_input([key] { return sp::menu::press(key); });
+        note_menu_press(kind, source);   // after the press: it can take a while
     }
 
     // A direction held on a gamepad in the settings menu: again after 400 ms, then every 90 ms,
@@ -802,7 +922,7 @@ namespace {
 
     void menu_pad_direction(sp::menu::Key key, SDL_JoystickID which, int control) {
         menu_repeats[which] = { key, control, sp::menu::place(), SDL_GetTicks() + 400 };
-        menu_key(key);
+        menu_key(key, pad_source(which));
     }
 
     void stop_menu_repeat(SDL_JoystickID which, int control) {
@@ -919,7 +1039,7 @@ namespace {
                             out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), entry.second, {} });
                         }
                     }
-                    if (name.rfind("pad=", 0) == 0 || name.rfind("key=", 0) == 0 || name.rfind("mouse=", 0) == 0 || name.rfind("move=", 0) == 0 || name.rfind("wheel=", 0) == 0 || name.rfind("point=", 0) == 0 || name.rfind("btn=", 0) == 0 || name == "shot") {
+                    if (name.rfind("pad=", 0) == 0 || name.rfind("key=", 0) == 0 || name.rfind("mouse=", 0) == 0 || name.rfind("move=", 0) == 0 || name.rfind("wheel=", 0) == 0 || name.rfind("point=", 0) == 0 || name.rfind("btn=", 0) == 0 || name.rfind("down=", 0) == 0 || name == "shot") {
                         out.push_back({ (uint32_t)std::strtoul(item.c_str(), nullptr, 10), sp::menu::Key::Ok, name });
                     }
                 }
@@ -951,11 +1071,19 @@ namespace {
                 std::sscanf(step.capture.c_str() + 6, "%d,%d", &motion.motion.x, &motion.motion.y);
                 SDL_PushEvent(&motion);
             }
-            else if (step.capture[0] == 'b') {   // btn=N
+            else if (step.capture[0] == 'b') {   // btn=N or btn=N,gamepad
                 const int button = std::atoi(step.capture.c_str() + 4);
                 SDL_Event press{};
                 press.type = button < 0 ? SDL_CONTROLLERBUTTONUP : SDL_CONTROLLERBUTTONDOWN;
                 press.cbutton.button = (Uint8)std::abs(button);
+                std::sscanf(step.capture.c_str() + 4, "%*d,%d", &press.cbutton.which);
+                SDL_PushEvent(&press);
+                fprintf(stderr, "[sp] menu script at %u ms: %s\n", step.ms, step.capture.c_str());
+            }
+            else if (step.capture[0] == 'd') {   // down=scancode: a key press
+                SDL_Event press{};
+                press.type = SDL_KEYDOWN;
+                press.key.keysym.scancode = (SDL_Scancode)std::atoi(step.capture.c_str() + 5);
                 SDL_PushEvent(&press);
                 fprintf(stderr, "[sp] menu script at %u ms: %s\n", step.ms, step.capture.c_str());
             }
@@ -996,6 +1124,21 @@ namespace {
         if (!game_start_requested.exchange(true)) {
             recomp::start_game(sp::game_id, "");
         }
+#ifndef _WIN32
+        // RT64 changes the window itself on Windows only.
+        static bool fullscreen_applied = false;
+        if (fullscreen_applied != fullscreen_now) {
+            if (SDL_SetWindowFullscreen(window, fullscreen_now ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) == 0) {
+                fullscreen_applied = fullscreen_now;
+            }
+            else {
+                fprintf(stderr, "[sp] could not change fullscreen: %s\n", SDL_GetError());
+                fullscreen_now = fullscreen_applied;
+                sp::menu::set_fullscreen(fullscreen_now);
+            }
+            last_menu_press.at = SDL_GetTicks();   // the change takes a while: the second copy of the press may still be on its way
+        }
+#endif
         run_menu_script();
         // About 2 s into the intro, once the game draws.
         if (ask_control_style && !sp::menu::is_open() && sp::gfx_tasks.load(std::memory_order_relaxed) >= 60) {
@@ -1129,6 +1272,15 @@ namespace {
                 shown_logged = shown;
                 if (menu_lines++ < 40) {
                     fprintf(stderr, "[sp] settings menu %s at %u ms\n", shown ? "open" : "closed", SDL_GetTicks());
+                    // How evenly the pictures came since the last line, and at which settings.
+                    static uint64_t shown_before = 0, late_before = 0;
+                    const uint64_t pictures = sp::presented_pictures(), late = sp::late_pictures();
+                    if (shown) {
+                        fprintf(stderr, "[pace] frame rate %s, display %u Hz, fullscreen %d: %llu pictures, %llu late (counted only with in-between pictures)\n", sp::settings().framerate.c_str(),
+                            ultramodern::get_display_refresh_rate(), (int)fullscreen_now, (unsigned long long)(pictures - shown_before), (unsigned long long)(late - late_before));
+                    }
+                    shown_before = pictures;
+                    late_before = late;
                 }
             }
             int width = 0, height = 0;
@@ -1205,9 +1357,16 @@ namespace {
                 ultramodern::quit();
                 break;
             case SDL_KEYDOWN:
+                if (valve_pad_in_use()) {
+                    static bool logged = false;
+                    if (!std::exchange(logged, true)) {
+                        fprintf(stderr, "[pad] keys that arrive while the Steam gamepad is in use are ignored\n");
+                    }
+                    break;
+                }
                 // The CONTROLS page waits for a control: the key goes there (Escape cancels).
                 if (int waiting = sp::menu::capturing(); waiting != 0) {
-                    if (event.key.repeat != 0) {
+                    if (event.key.repeat != 0 || same_menu_press(any_menu_key, keyboard_source)) {
                         break;
                     }
                     if (event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
@@ -1224,6 +1383,7 @@ namespace {
                         if (sp::menu::capture_key(name) == sp::menu::Result::Changed) {
                             apply_live_settings();
                         }
+                        note_menu_press(any_menu_key, keyboard_source);
                     }
                     break;
                 }
@@ -1243,7 +1403,7 @@ namespace {
                 else if (event.key.repeat == 0 && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
                     // Escape lets the mouse go and opens (or closes) the settings menu.
                     release_mouse();
-                    menu_key(sp::menu::Key::Toggle);
+                    menu_key(sp::menu::Key::Toggle, keyboard_source);
                 }
                 else if (sp::menu::is_open()) {
                     if (event.key.repeat == 0) {
@@ -1253,23 +1413,23 @@ namespace {
                         break;   // held since another page
                     }
                     switch (event.key.keysym.scancode) {
-                    case SDL_SCANCODE_UP: case SDL_SCANCODE_W: menu_key(sp::menu::Key::Up); break;
-                    case SDL_SCANCODE_DOWN: case SDL_SCANCODE_S: menu_key(sp::menu::Key::Down); break;
+                    case SDL_SCANCODE_UP: case SDL_SCANCODE_W: menu_key(sp::menu::Key::Up, keyboard_source); break;
+                    case SDL_SCANCODE_DOWN: case SDL_SCANCODE_S: menu_key(sp::menu::Key::Down, keyboard_source); break;
                     case SDL_SCANCODE_LEFT: case SDL_SCANCODE_A: case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_D:
                         // Held: numbers only (Window mode went in and out of fullscreen 30 times a second).
                         if (event.key.repeat == 0 || sp::menu::on_number()) {
                             const bool left = event.key.keysym.scancode == SDL_SCANCODE_LEFT || event.key.keysym.scancode == SDL_SCANCODE_A;
-                            menu_key(left ? sp::menu::Key::Left : sp::menu::Key::Right);
+                            menu_key(left ? sp::menu::Key::Left : sp::menu::Key::Right, keyboard_source);
                         }
                         break;
                     case SDL_SCANCODE_RETURN: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_X:
                         if (event.key.repeat == 0) {
-                            menu_key(sp::menu::Key::Ok);
+                            menu_key(sp::menu::Key::Ok, keyboard_source);
                         }
                         break;
                     case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_C:
                         if (event.key.repeat == 0) {
-                            menu_key(sp::menu::Key::Back);
+                            menu_key(sp::menu::Key::Back, keyboard_source);
                         }
                         break;
                     default: break;
@@ -1289,20 +1449,25 @@ namespace {
             case SDL_CONTROLLERBUTTONDOWN:
                 // The CONTROLS page waits for a gamepad button (Back or Guide cancels).
                 if (int waiting = sp::menu::capturing(); waiting != 0) {
+                    if (same_menu_press(any_menu_key, pad_source(event.cbutton.which))) {
+                        break;   // the press that started the wait, from its second device
+                    }
                     if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK || event.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
                         sp::menu::capture_cancel();
+                        note_menu_press(any_menu_key, pad_source(event.cbutton.which));
                     }
                     else if (waiting == 1) {
                         const char* name = SDL_GameControllerGetStringForButton((SDL_GameControllerButton)event.cbutton.button);
                         if (name != nullptr && sp::menu::capture_pad(name) == sp::menu::Result::Changed) {
                             apply_live_settings();
                         }
+                        note_menu_press(any_menu_key, pad_source(event.cbutton.which));
                     }
                     break;
                 }
                 // Back (Select) or Guide opens and closes the settings menu.
                 if (event.cbutton.button == SDL_CONTROLLER_BUTTON_BACK || event.cbutton.button == SDL_CONTROLLER_BUTTON_GUIDE) {
-                    menu_key(sp::menu::Key::Toggle);
+                    menu_key(sp::menu::Key::Toggle, pad_source(event.cbutton.which));
                 }
                 else if (sp::menu::is_open()) {
                     switch (event.cbutton.button) {
@@ -1310,8 +1475,8 @@ namespace {
                     case SDL_CONTROLLER_BUTTON_DPAD_DOWN: menu_pad_direction(sp::menu::Key::Down, event.cbutton.which, event.cbutton.button); break;
                     case SDL_CONTROLLER_BUTTON_DPAD_LEFT: menu_pad_direction(sp::menu::Key::Left, event.cbutton.which, event.cbutton.button); break;
                     case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: menu_pad_direction(sp::menu::Key::Right, event.cbutton.which, event.cbutton.button); break;
-                    case SDL_CONTROLLER_BUTTON_A: menu_key(sp::menu::Key::Ok); break;
-                    case SDL_CONTROLLER_BUTTON_B: menu_key(sp::menu::Key::Back); break;
+                    case SDL_CONTROLLER_BUTTON_A: menu_key(sp::menu::Key::Ok, pad_source(event.cbutton.which)); break;
+                    case SDL_CONTROLLER_BUTTON_B: menu_key(sp::menu::Key::Back, pad_source(event.cbutton.which)); break;
                     default: break;
                     }
                 }
@@ -1356,6 +1521,10 @@ namespace {
                 }
                 break;
             case SDL_MOUSEBUTTONDOWN: {
+                // In the menu a trigger does nothing else, so its click counts there.
+                if (valve_trigger_pulled() && (!sp::menu::is_open() || sp::menu::capturing() != 0)) {
+                    break;
+                }
                 if (menu_click_spent && event.button.clicks > 1) {
                     if (std::getenv("SP_MENU_DEBUG") != nullptr) {
                         fprintf(stderr, "[sp] rest of a double click ignored\n");
@@ -1474,7 +1643,7 @@ namespace {
             if (held.place != 0 && held.place == place && SDL_TICKS_PASSED(SDL_GetTicks(), held.next)) {
                 held.next = SDL_GetTicks() + 90;
                 if (held.key == sp::menu::Key::Up || held.key == sp::menu::Key::Down || sp::menu::on_number()) {
-                    menu_key(held.key);
+                    menu_key(held.key, pad_source(which));
                 }
             }
         }
@@ -1489,10 +1658,13 @@ namespace {
             const Uint8* sdl_keys = SDL_GetKeyboardState(&key_count);
             key_count = std::clamp(key_count, 0, (int)SDL_NUM_SCANCODES);
             const bool focused = window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+            const bool steam_keys = valve_pad_in_use();
             const bool skip_return = sdl_keys[SDL_SCANCODE_LALT] || sdl_keys[SDL_SCANCODE_RALT] || return_held_back;
             std::lock_guard snapshot_lock{ key_snapshot_mutex };
             key_snapshot.keys.fill(0);
-            std::memcpy(key_snapshot.keys.data(), sdl_keys, (size_t)key_count);
+            if (!steam_keys) {
+                std::memcpy(key_snapshot.keys.data(), sdl_keys, (size_t)key_count);
+            }
             key_snapshot.focused = focused;
             key_snapshot.skip_return = skip_return;
             key_snapshot.menu_open = sp::menu::is_open();
@@ -2200,16 +2372,28 @@ namespace {
     PadLogQueue& pad_log = *new PadLogQueue;
 
     void pad_log_writer() {
+#ifdef _WIN32
         HANDLE file = INVALID_HANDLE_VALUE;
+        auto last_error = [] { return GetLastError(); };
+#else
+        constexpr int INVALID_HANDLE_VALUE = -1;
+        int file = INVALID_HANDLE_VALUE;
+        auto last_error = [] { return (DWORD)errno; };
+        auto CloseHandle = [](int fd) { close(fd); };
+#endif
         {
             std::error_code ec;
             std::filesystem::create_directories(pad_log.file.parent_path(), ec);
+#ifndef _WIN32
+            file = open(pad_log.file.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+#else
             file = CreateFileW(pad_log.file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
                 FILE_ATTRIBUTE_NORMAL, nullptr);
+#endif
         }
         if (file == INVALID_HANDLE_VALUE) {
             // Read-only, or held by another copy of the game: said once, and no more lines are taken.
-            fprintf(stderr, "[pad] could not open logs\\southpark.pad.log (error %lu): no pad lines this run\n", GetLastError());
+            fprintf(stderr, "[pad] could not open logs\\southpark.pad.log (error %lu): no pad lines this run\n", last_error());
             std::lock_guard lock{ pad_log.mutex };
             pad_log.stop = true;   // pad_log_push takes no more lines
             pad_log.count = 0;
@@ -2218,10 +2402,16 @@ namespace {
             return;
         }
         auto write = [file](const char* text) {
+#ifndef _WIN32
+            if (::write(file, text, std::strlen(text)) < 0) {
+                return;   // as on Windows: a line that cannot be written is left out
+            }
+#else
             DWORD written = 0;
             if (file != INVALID_HANDLE_VALUE) {
                 WriteFile(file, text, (DWORD)std::strlen(text), &written, nullptr);
             }
+#endif
         };
         std::unique_lock lock{ pad_log.mutex };
         for (;;) {
@@ -2994,7 +3184,11 @@ namespace {
         config.wm_option = fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
         const bool wide = wide_now.load(std::memory_order_relaxed);
         config.hr_option = wide ? HUDRatioMode::Full : HUDRatioMode::Original;
+#ifdef _WIN32
         config.api_option = set.api == "d3d12" ? GraphicsApi::D3D12 : set.api == "vulkan" ? GraphicsApi::Vulkan : GraphicsApi::Auto;
+#else
+        config.api_option = GraphicsApi::Vulkan;   // the only one; settings.cfg may come from Windows
+#endif
         config.ar_option = wide ? AspectRatio::Expand : AspectRatio::Original;
         config.msaa_option = set.msaa == 8 ? Antialiasing::MSAA8X : set.msaa == 4 ? Antialiasing::MSAA4X : set.msaa == 2 ? Antialiasing::MSAA2X : Antialiasing::None;
         config.rr_option = !play_now.load(std::memory_order_relaxed) ? RefreshRate::Original : set.framerate == "display" ? RefreshRate::Display :
@@ -3180,7 +3374,7 @@ namespace {
         bytes.clear();
         // Shared for reading and writing, like the runtime's own reads: another program holding
         // the file open (a hex editor) does not stop this read.
-        FILE* file = _wfsopen(path.c_str(), L"rb", _SH_DENYNO);
+        FILE* file = open_shared(path);
         if (file == nullptr) {
             return false;
         }
@@ -3263,7 +3457,9 @@ namespace {
     // It stays as setup.last: which game it was is needed when the setup runs without a ROM.
     // False = it could not be moved.
     bool retire_setup_marker(const std::filesystem::path& data_dir) {
-        return MoveFileExW((data_dir / "setup.done").c_str(), (data_dir / "setup.last").c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
+        std::error_code ec;
+        std::filesystem::rename(data_dir / "setup.done", data_dir / "setup.last", ec);   // replaces an older one
+        return !ec;
     }
 
     // Written to a temporary name and renamed once closed, so a run cut short never leaves an
@@ -3333,8 +3529,10 @@ namespace {
         {
             std::filesystem::directory_iterator it{ data_dir, ec };
             for (; !ec && it != std::filesystem::directory_iterator{}; it.increment(ec)) {
-                const std::wstring name = it->path().filename().wstring();
-                bool ours = name.ends_with(L".tmp") && (name.starts_with(L"sprom.") || name.starts_with(L"setup.done."));
+                using std::filesystem::path;
+                const path::string_type name = it->path().filename().native();
+                bool ours = name.ends_with(path(".tmp").native()) &&
+                    (name.starts_with(path("sprom.").native()) || name.starts_with(path("setup.done.").native()));
                 std::error_code time_error;
                 auto written = it->last_write_time(time_error);
                 if (ours && !time_error && std::filesystem::file_time_type::clock::now() - written > std::chrono::minutes(10)) {
@@ -3455,10 +3653,15 @@ namespace {
                     : "Could not create a file in " + path_text(data_dir) + ". Is the folder read-only, or in use?");
             }
         }
-        if (!MoveFileExW(temp_copy.c_str(), copy.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-            const DWORD error = GetLastError();
+#ifdef _WIN32
+        const DWORD error = MoveFileExW(temp_copy.c_str(), copy.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+            ? 0 : GetLastError();
+#else
+        const int error = rename(temp_copy.c_str(), copy.c_str()) == 0 ? 0 : errno;
+#endif
+        if (error != 0) {
             std::filesystem::remove(temp_copy, ec);
-            return fail("Could not replace " + path_text(copy) + " (Windows error " + std::to_string(error) + "). Is another program using it? Try the setup again.");
+            return fail("Could not replace " + path_text(copy) + " (system error " + std::to_string(error) + "). Is another program using it? Try the setup again.");
         }
         progress(0.8, "Checking the copy");
         if (check_kept_copy(data_dir) != KeptCopy::Good) {
@@ -3572,9 +3775,10 @@ int main(int argc, char** argv) {
 #endif
     // "--rom=<path>" and "--data=<path>" in one argument: the part after the first "=".
     auto path_after_equals = [&](int i) {
-        std::wstring text = path_arg(i).wstring();
-        size_t equals = text.find(L'=');
-        return std::filesystem::path(equals == std::wstring::npos ? std::wstring() : text.substr(equals + 1));
+        using Text = std::filesystem::path::string_type;
+        const Text text = path_arg(i).native();
+        const size_t equals = text.find((Text::value_type)'=');
+        return std::filesystem::path(equals == Text::npos ? Text() : text.substr(equals + 1));
     };
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "--rom") == 0 && i + 1 < argc) {
@@ -3618,6 +3822,11 @@ int main(int argc, char** argv) {
         data_dir = env;
         data_from = "RecompLauncher";
     }
+#else
+    else if (const char* env = std::getenv("RECOMPLAUNCHER_DATA"); env != nullptr && *env != 0) {
+        data_dir = env;
+        data_from = "RecompLauncher";
+    }
 #endif
     // Absolute, so every message names it with the spelling registered below: a relative --data
     // would print as given and not be hidden. From here on the log and the launcher's messages
@@ -3629,7 +3838,7 @@ int main(int argc, char** argv) {
             data_dir = full;
         }
     }
-    sp::log_private_data(data_dir.wstring());
+    sp::log_private_data(data_dir);
     pad_log.file = data_dir / "logs" / "southpark.pad.log";   // log_level = verbose (pad_log_writer)
     {
         std::error_code ec;
@@ -3708,7 +3917,12 @@ int main(int argc, char** argv) {
         // process environment, read once when the device is created. "auto" leaves RT64's own pick.
         // An empty value removes a preference inherited from the parent process.
         const std::string gpu_choice = sp::settings().gpu == "auto" ? std::string() : sp::settings().gpu;
-        if (_putenv_s("RT64_PREFERRED_GPU", gpu_choice.c_str()) != 0) {
+#ifdef _WIN32
+        const bool passed = _putenv_s("RT64_PREFERRED_GPU", gpu_choice.c_str()) == 0;
+#else
+        const bool passed = setenv("RT64_PREFERRED_GPU", gpu_choice.c_str(), 1) == 0;
+#endif
+        if (!passed) {
             fprintf(stderr, "[sp] could not pass the gpu setting to the renderer\n");
         }
         fprintf(stderr, "[sp] gpu setting: %s\n", sp::settings().gpu.c_str());
