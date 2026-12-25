@@ -3,8 +3,8 @@
 // (v0.3.6: Microsoft Wacatac.B!ml on the Brazil build).
 #include <winver.h>
 
-#define SP_VER_NUM 0,3,6,0
-#define SP_VER_STR "0.3.6"
+#define SP_VER_NUM 0,3,7,0
+#define SP_VER_STR "0.3.7"
 
 #ifdef SP_REGION_BR
 #define SP_PRODUCT "South Park: Recompiled (Brazil)"
