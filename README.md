@@ -2,8 +2,9 @@
 
 <a href="https://recomplauncher.com/game/south-park-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-Static recompilation of South Park (Nintendo 64, USA, game code NDTE) for Windows 10 or later, 64-bit. The Brazilian
-release (Portuguese text, game code NDTB) is built from the same source and has its own download:
+Static recompilation of South Park (Nintendo 64, USA, game code NDTE) for Windows 10 or later, and for Linux
+and the Steam Deck (64-bit; Linux is new and was tested on 1 Steam Deck only). The Brazilian
+release (Portuguese text, game code NDTB) is built from the same source, for Windows only, and has its own download:
 [South Park: Recompiled (Brazil)](https://github.com/ADHD-TISM/South-Park-Recomp-Brazil).
 
 The game's MIPS code is translated to C ahead of time with [N64Recomp](https://github.com/N64Recomp/N64Recomp) and
@@ -25,11 +26,14 @@ saving to and loading from the Controller Pak. Not yet checked: a full play-thro
    For the Brazilian release (game code NDTB, SHA-1 `26623418F8C6F271BA36B68EAECB18DB19563B2B`), use the
    [Brazilian download](https://github.com/ADHD-TISM/South-Park-Recomp-Brazil/releases) instead.
 2. In RecompLauncher: add the game, pick your ROM on its setup screen, and press Play. Settings show on the game's page.
-3. Without RecompLauncher: unzip a release, put the ROM beside `SouthParkRecompiled.exe` as `South Park (USA).z64`
+3. Without RecompLauncher, on Windows: unzip a release, put the ROM beside `SouthParkRecompiled.exe` as `South Park (USA).z64`
    (or pass `--rom <path>`), and start the program.
+4. Without RecompLauncher, on Linux and the Steam Deck: unpack the `Linux-x86_64.tar.xz` file into your home folder and
+   start `SouthParkLauncher`. Press Choose ROM, then Play. It also has settings, key and button changes, Add to Steam
+   and updates. Steps and limits: [release/README-LINUX.txt](release/README-LINUX.txt).
 
 Controls, saving, settings and the data folder are described in [release/README.txt](release/README.txt), which ships
-in every release.
+in every Windows release.
 
 ## Features
 
@@ -50,7 +54,7 @@ Tell us how your pad works with the [Controller report](../../issues/new?templat
 
 ## Build
 
-These steps are for Windows; the Linux test build (USA only) is under "Linux build" in `NOTES.md`. `NOTES.md` is the working log: toolchain, library commits, memory layout, every fix and every
+These steps are for Windows; the Linux build (USA only) is under "Linux build" in `NOTES.md`. `NOTES.md` is the working log: toolchain, library commits, memory layout, every fix and every
 test command.
 
 1. Clone N64Recomp, N64ModernRuntime, rt64 and n64sym into `lib/` at the commits listed under "Toolchain" in

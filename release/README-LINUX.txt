@@ -1,6 +1,6 @@
-South Park: Recompiled for Linux and the Steam Deck - TEST BUILD
+South Park: Recompiled for Linux and the Steam Deck
 
-WARNING: This build is a test. The test build before it passed a short test on 1 Steam Deck.
+WARNING: This is the first Linux release. It was tested on 1 Steam Deck only, not on other Linux systems.
 Keep a copy of your saves before you use them here.
 
 YOU NEED
@@ -43,7 +43,7 @@ KEYS AND BUTTONS
 FILES
 - Saves and settings: userdata/. Log: userdata/logs/play.log (the run before it: play.log.old).
 
-NOT IN THIS BUILD
+NOT IN THE LINUX VERSION
 - Crash report window, F12 screenshot, Direct3D 12.
 
 LICENCES
