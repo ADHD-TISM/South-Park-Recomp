@@ -1,0 +1,43 @@
+{
+  "games": [
+    { "folder": "..", "data": "userdata",
+      "settings": [
+        { "id": "modern_pad", "label": "Gamepad", "group": "Controls", "when": { "control_style": "modern" },
+          "help": "Choose an action, then press its new button. The sticks have their own settings on the Controls page. Select opens the settings menu in the game.",
+          "bindings": { "gamepad": true, "actions": [
+            {"label": "Next kid/gadget", "key": "modern_pad_a"},
+            {"label": "Previous kid/gadget", "key": "modern_pad_b"},
+            {"label": "Fire", "key": "modern_pad_z"},
+            {"label": "Pause", "key": "modern_pad_start"},
+            {"label": "Not used (L)", "key": "modern_pad_l"},
+            {"label": "Jump", "key": "modern_pad_r"},
+            {"label": "Move forward", "key": "modern_pad_c_up"},
+            {"label": "Move back", "key": "modern_pad_c_down"},
+            {"label": "Sidestep left", "key": "modern_pad_c_left"},
+            {"label": "Sidestep right", "key": "modern_pad_c_right"},
+            {"label": "Other fire mode / zoom (up)", "key": "modern_pad_d_up"},
+            {"label": "Fire mode / zoom (down)", "key": "modern_pad_d_down"},
+            {"label": "Fire mode / zoom (left)", "key": "modern_pad_d_left"},
+            {"label": "Fire mode / zoom (right)", "key": "modern_pad_d_right"} ] },
+          "defaults": {"modern_pad_a": "rightshoulder, y", "modern_pad_b": "leftshoulder", "modern_pad_z": "righttrigger", "modern_pad_start": "start", "modern_pad_l": "b", "modern_pad_r": "a", "modern_pad_c_up": "", "modern_pad_c_down": "", "modern_pad_c_left": "", "modern_pad_c_right": "", "modern_pad_d_up": "dpup, lefttrigger", "modern_pad_d_down": "dpdown", "modern_pad_d_left": "dpleft", "modern_pad_d_right": "dpright"} },
+        { "id": "pad", "label": "Gamepad", "group": "Controls", "when": { "control_style": "n64" },
+          "help": "Choose an action, then press its new button. The sticks have their own settings on the Controls page. Select opens the settings menu in the game.",
+          "bindings": { "gamepad": true, "actions": [
+            {"label": "A", "key": "pad_a"},
+            {"label": "B", "key": "pad_b"},
+            {"label": "Z", "key": "pad_z"},
+            {"label": "Start", "key": "pad_start"},
+            {"label": "L", "key": "pad_l"},
+            {"label": "R", "key": "pad_r"},
+            {"label": "C up", "key": "pad_c_up"},
+            {"label": "C down", "key": "pad_c_down"},
+            {"label": "C left", "key": "pad_c_left"},
+            {"label": "C right", "key": "pad_c_right"},
+            {"label": "D-pad up", "key": "pad_d_up"},
+            {"label": "D-pad down", "key": "pad_d_down"},
+            {"label": "D-pad left", "key": "pad_d_left"},
+            {"label": "D-pad right", "key": "pad_d_right"} ] },
+          "defaults": {"pad_a": "a", "pad_b": "x", "pad_z": "lefttrigger, righttrigger", "pad_start": "start", "pad_l": "leftshoulder", "pad_r": "rightshoulder", "pad_c_up": "", "pad_c_down": "", "pad_c_left": "", "pad_c_right": "", "pad_d_up": "dpup", "pad_d_down": "dpdown", "pad_d_left": "dpleft", "pad_d_right": "dpright"} }
+      ] }
+  ]
+}

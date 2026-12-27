@@ -525,6 +525,16 @@ Iguana / Acclaim, Turok 2 engine.
 - Upstream RT64 bug, fixed here (2026-12-21): TransformProcessor::upload() did not test `frameMap.workloads[w].mapped` as process() does, so the first unmatched frame after interpolation stops uploaded worldTransforms.size() matrices from the empty lerp/prev vectors (crash in a BufferUploader thread at a level start, 2 of 4 runs). Candidate for upstream; keep on an RT64 rebase.
 - Wrong-place objects with in-between pictures (owner's recordings 2026-12-21, 120 FPS: a fence across the middle of the picture, a store at the top left, for one picture): RT64 transform matching paired a newly seen model with an identical one's old place (rows of fences/houses 153.6/307.2 units apart). Temporary match log on level 1: 24,839 pairs at distance 0, ~130 at 20-100 (taken as real, not checked), 2,530 above 200 (up to 7,400). Fix in `rt64_game_frame.cpp`: no pair over 100 units (`MaxMatchDistance`, the smaller of the raw and the velocity-predicted distance) unless it stays within 10 units relative to the camera (`MaxCameraHeldDistance`); a refused object is drawn unblended. A wider game cull (10 degrees, tried and reverted the same day; 30 degrees on 12-02) does not help.
 - Held arm vanished for one in-between picture while turning (owner 2026-12-21, also in builds before that day). RT64 `RigidBody::updateLinear` (AUTO) turned translation blending off for one frame when an object started moving or reversed (speed-ratio test; 627 times in a 140 s turn run) while the camera kept blending. Now always blends (`rt64_rigid_body.cpp`). The 100-unit pair limit now takes the smaller of the raw and the velocity-predicted distance (a fast reversal refused the arm's own pair). Ruled out by log: unsplit cameras (only the orthographic HUD), far pairs at the same screen place.
+- Linux launcher (2026-12-27, owner's hand test of test package 8 passed on the Steam Deck, Desktop and Gaming Mode): `launcher/`, SDL2 + the ImGui of RT64. `launcher/games.json` lists the
+  game folders; all texts, settings and commands come from each game's `recomplauncher.json`. Choose ROM (`play.sh --prepare`), Play (closes its window, restarts
+  with `--after <code>`), settings (edits `settings.cfg`), Add to Steam (.desktop file), updates (GitHub latest, asset `*-Linux-x86_64.tar.xz`, needs its
+  sha256 digest; `renameat2` exchange with undo; mark `.update/swapping` while files are mixed).
+  Build and test in WSL: `LAUNCHER_TEST=1 bash launcher/build.sh out`, `bash launcher/test.sh out` (22 checks, 42 scripted tests); package:
+  `tools/package-linux.sh <game build> <out> <version> <launcher out>`. 5 review rounds; open: a button on 2 actions (hand-edited file) names only 1 of
+  them when both lose it, and the 150 ms rule for a doubled press can fail with frames slower than 145 ms. After test 8: the second copy of an answering press is ignored for 250 ms.
+  The Keyboard and Gamepad pages write the same `key_*` / `pad_*` keys as the in-game menu; the gamepad list is in `launcher/games.json`, because RecompLauncher's `bindings` knows keys only. Game = v0.3.7 source built by gcc:
+  audio_mixer_test 20000 lists, 0 differ; scripted run to level 1 on the Deck drawn correctly. The Vulkan "pipeline stalled" line in WSL is normal (llvmpipe).
+  Not checked: ImGui with other pads, other Linux systems, updates against a real Linux release (none yet), Flatpak Steam.
 - Linux build (USA only, test build, 2026-12-23): Ubuntu 22.04 in WSL (GCC 11, glibc 2.35), in a copy of this folder on the Linux disk with the libraries
   patched and `RecompiledFuncs/` and `rsp/` already made on Windows. Packages: build-essential cmake libsdl2-dev libx11-dev libxrandr-dev libdbus-1-dev.
   `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && make -C build -j12 SouthParkRecompiled`, then `tools/package-linux.sh build <out> <version>`.
@@ -816,6 +826,10 @@ Iguana / Acclaim, Turok 2 engine.
     `renderDeviceTrace`) and the log names the step each unfinished command list stopped at. Test: `SP_GPU_LOST=N` (Windows
     gives no steps for a device the program removed itself, only after a real hang: 0 lists there is right).
   - Mouse buttons named in a key list ("mouse left", "mouse middle", "mouse right": RecompLauncher's Keyboard row) work.
+- RELEASED v0.3.7 on both repositories 2026-12-25 (USA tag at e309fc5; Brazil tag in its own repository), Windows only.
+  Zips: USA sha256 d06c748c..., Brazil dcbdbe51..., source 3f78bbd7...; VirusTotal zips USA 0/68, Brazil 0/58.
+  pkgtest 0 failures each; chains: 7 level ends USA (Native 60 Modern, Original 30 N64), 4 Brazil, 0 problem lines.
+  Owner hand test passed in Native 60 on both; Original 30 by script only. Not checked: NVIDIA, Intel, Linux.
 - RELEASED v0.3.6 on both repositories 2026-12-22 (USA tag at b7e987b; Brazil tag in its own repository). v0.3.5 was
   never released: its fixes and Native 60 went out together as v0.3.6. Windows zips: USA sha256 902913c4..., Brazil
   7c7ce2a7..., source d4ea273e...; VirusTotal USA 0/68 and 0/70, Brazil zip 0/67, Brazil program 1/70 (Microsoft
