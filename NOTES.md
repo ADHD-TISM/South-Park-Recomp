@@ -534,7 +534,7 @@ Iguana / Acclaim, Turok 2 engine.
   them when both lose it, and the 150 ms rule for a doubled press can fail with frames slower than 145 ms. The second copy of an answering press is ignored for 250 ms.
   The Keyboard and Gamepad pages write the same `key_*` / `pad_*` keys as the in-game menu; the gamepad list is in `launcher/games.json`, because RecompLauncher's `bindings` knows keys only. Game = v0.3.7 source built by gcc:
   audio_mixer_test 20000 lists, 0 differ; scripted run to level 1 on the Deck drawn correctly. The Vulkan "pipeline stalled" line in WSL is normal (llvmpipe).
-  Not checked: ImGui with other pads, other Linux systems, updates against a real Linux release (none yet), Flatpak Steam.
+  Not checked: ImGui with other pads, other Linux systems, Flatpak Steam. The update from test 9 to the released v0.3.7 worked on the Deck (2026-12-27; every file equal to the package).
 - Linux build (USA only, test build, 2026-12-23): Ubuntu 22.04 in WSL (GCC 11, glibc 2.35), in a copy of this folder on the Linux disk with the libraries
   patched and `RecompiledFuncs/` and `rsp/` already made on Windows. Packages: build-essential cmake libsdl2-dev libx11-dev libxrandr-dev libdbus-1-dev.
   `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && make -C build -j12 SouthParkRecompiled`, then `tools/package-linux.sh build <out> <version>`.
@@ -826,7 +826,10 @@ Iguana / Acclaim, Turok 2 engine.
     `renderDeviceTrace`) and the log names the step each unfinished command list stopped at. Test: `SP_GPU_LOST=N` (Windows
     gives no steps for a device the program removed itself, only after a real hang: 0 lists there is right).
   - Mouse buttons named in a key list ("mouse left", "mouse middle", "mouse right": RecompLauncher's Keyboard row) work.
-- RELEASED v0.3.7 on both repositories 2026-12-25 (USA tag at e309fc5; Brazil tag in its own repository), Windows only.
+- PLANNED for the next release (owner, 2026-12-27): longer draw distance, asked for in issue 4 (closed 2026-12-27; its stutter part is
+  confirmed fixed by the player, RTX 3090). Not started. The prototype in rea\south-park-prototype has a 1.5x view distance to start from.
+- RELEASED v0.3.7 on both repositories 2026-12-25 (USA tag at e309fc5; Brazil tag in its own repository). The USA Linux package
+  (sha256 bf20144d..., VirusTotal 0/61, launcher from f192bcc) was added to that release 2026-12-27.
   Zips: USA sha256 d06c748c..., Brazil dcbdbe51..., source 3f78bbd7...; VirusTotal zips USA 0/68, Brazil 0/58.
   pkgtest 0 failures each; chains: 7 level ends USA (Native 60 Modern, Original 30 N64), 4 Brazil, 0 problem lines.
   Owner hand test passed in Native 60 on both; Original 30 by script only. Not checked: NVIDIA, Intel, Linux.
