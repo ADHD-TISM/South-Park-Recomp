@@ -1782,7 +1782,12 @@ namespace {
         }
         SDL_PauseAudioDevice(audio_device, 0);
         output_sample_rate = output_freq;
-        update_audio_converter();
+        try {
+            update_audio_converter();
+        }
+        catch (const std::exception& e) {
+            exit_error(e.what());
+        }
     }
 
     // ---------------------------------------------------------------- input

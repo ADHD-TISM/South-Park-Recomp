@@ -13,7 +13,6 @@
 #include <cstdlib>
 #include <mutex>
 
-#define HLSL_CPU
 #include "hle/rt64_application.h"
 
 #include "ultramodern/ultramodern.hpp"
