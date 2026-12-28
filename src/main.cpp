@@ -56,7 +56,7 @@
 
 #include "recomp_overlays.inl"   // RecompiledFuncs/ or RecompiledFuncs.br/, see CMakeLists.txt
 
-static const std::string version_string = "0.3.7";
+static const std::string version_string = "0.3.8";
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 // Holds back the game's retrace message (events.cpp in ultramodern).

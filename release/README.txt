@@ -43,7 +43,7 @@ Select = Back. Default mapping to the N64 controller:
   PlayStation pads (DualShock 4, DualSense) should work but are untested. If a pad acts
   wrong when the game is started from Steam, turn off Steam Input for the game.
   Set "sticks = n64" for left stick = N64 stick, right stick = C buttons.
-  Every gamepad button can be changed: settings menu > Controls (below).
+  Every gamepad button can be changed: settings menu > Controls > Remap controls (below).
 Keyboard (player 1 only):
   Arrows or WASD  N64 stick      IJKL   C buttons      TFGH  D-pad
   X = A    C = B    Z or Space = Z    Enter = Start    Q / E = L / R
@@ -59,18 +59,25 @@ D-pad and either stick, whatever the mapping.
 Settings menu
 -------------
 Escape on the keyboard, or Select (Back) or the PS (Guide) button on a gamepad, opens the
-settings menu at any time. Up / down choose a row, left / right change it, Cross or Enter
-selects, Circle or Escape closes. It changes volume, window mode, picture shape, render resolution,
-picture filter, anti-aliasing, frame rate, control style, gamepad sticks and look direction at once, and saves them to
-settings.cfg when it closes. "Quit game" ends the game.
-With the mouse: click a row for its next value, right-click for the one before; the wheel
-moves up and down.
-The game stands still while the menu is open.
-"More" opens a second page: "Test rumble" shakes every connected gamepad for half a
-second; "Dead zone" sets the gamepad aim stick's dead zone (deadzone, below); "Monitor"
-picks the monitor the game opens on: Primary (the default), Auto (a 3440x1440 monitor
-if there is one, else the primary), or one by its name (from the next start);
-"Copy log" puts this run's log on the clipboard for a bug report (about 56 KB
+settings menu at any time. The game stands still while it is open. The icons at the left are
+its sections: Game, Display, Sound, Controls and Help.
+- Up / down choose a row, left / right change it, Cross or Enter selects.
+- L1 / R1 or Q / E change the section. Or go left from a row without a value, or up from
+  the top row, to the icons; up / down choose there, right goes back to the rows.
+- Circle, Escape or Backspace goes back one level: from a row to the icons, from the icons
+  to the game. On "Resume" it goes back to the game at once. Select closes the menu from
+  anywhere.
+- Triangle or Delete sets the chosen row to its default.
+- Mouse: click a row for its next value, right-click for the one before; click on the
+  volume bar to set the volume.
+The settings apply at once and are saved to settings.cfg.
+"Reset settings" (press twice) sets every row back to its default; your keys and buttons
+stay. "Exit game" (press twice) ends the game.
+"Test rumble" shakes every connected gamepad for half a second. "Dead zone" sets the gamepad
+aim stick's dead zone (deadzone, below). "Monitor" picks the monitor the game opens on:
+Primary (the default), Auto (a 3440x1440 monitor if there is one, else the primary), or one
+by its name (from the next start).
+Help: "Copy log" puts this run's log on the clipboard for a bug report (about 56 KB
 at most: the start and the end of a long log; your user folder written as
 %USERPROFILE%); "Log detail" set to Verbose adds player 1's gamepad presses and a
 frame-rate line each second to the log, for a bug report (up to 15 MB an hour: attach
@@ -80,11 +87,11 @@ version and the licences.
 "Control style" switches between N64 (the game's own aiming and walking) and Modern. In
 Modern the mouse and the right stick turn the view at once, the view stays where you
 aim, and walking starts and stops quickly. Each style keeps its own keys and buttons; the
-Controls page shows and changes those of the style in use. Both styles share the rest: the
+Remap controls page shows and changes those of the style in use. Both styles share the rest: the
 sticks' jobs, the dead zone, mouse aim on or off, and all speeds. "Reset" sets the sticks'
 jobs and the mouse settings back for both.
 
-"Controls" opens the Controls page. The switch at its top shows one of two views:
+"Remap controls" opens a page of its own. The switch at its top shows one of two views:
 - Gamepad: a picture of a gamepad with what each button does in the game beside it (fire,
   jump, next gadget, ...). Choose a button; left / right change what it does; Cross, then
   another gamepad button, swaps the two. Each stick can take the other stick's job or none.

@@ -1,6 +1,6 @@
 South Park: Recompiled for Linux and the Steam Deck
 
-WARNING: This is the first Linux release. It was tested on 1 Steam Deck only, not on other Linux systems.
+WARNING: The Linux version is new. It was tested on 1 Steam Deck only, not on other Linux systems.
 Keep a copy of your saves before you use them here.
 
 YOU NEED
@@ -37,7 +37,7 @@ WITH RECOMPLAUNCHER (https://recomplauncher.com)
 
 KEYS AND BUTTONS
 - To change them: Settings in the launcher, page Keyboard or Gamepad. Each control style has its own.
-- Escape, or Select on a gamepad: settings menu.
+- Escape, or Select on a gamepad: settings menu. Circle (B) or Escape goes back one level in it.
 - F11: fullscreen on or off.
 
 FILES
