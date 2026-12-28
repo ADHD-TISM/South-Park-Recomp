@@ -102,6 +102,7 @@ Iguana / Acclaim, Turok 2 engine.
     picture only when the game's part of it changed, so the redraw flips `lastScreenHash`.
     Only the FPS counter is still put into the game's list. `sp::stall_reset` keeps the stall detector quiet on resume. Checked: frozen frame,
     moving cursor, play resumes (`shots/pssheet.png`). Sound during the pause was not heard.
+    A menu that is not shown within 700 ms lets the game run again; a minimized window does not count.
   - Zipped ROMs: `--rom file.zip` takes the first .z64/.n64/.v64 of 1 to 64 MB out with miniz
     to `<data>/rom_from_zip.tmp`, selects it, deletes it. A zip with no ROM exits 3. The
     launcher file lists zip; RecompLauncher's own check of a zipped ROM was not tried.
@@ -351,6 +352,11 @@ Iguana / Acclaim, Turok 2 engine.
     get_input (port 1) turns it into stick deflection: d * sensitivity * 0.0015 plus 0.08 past the
     dead zone, averaged with the previous read, added after invert_look (mouse up looks up). Escape,
     focus loss, the settings menu opening and mouse = off release it.
+  - History from here to "Modern look": v0.3.8 replaced the drawing (`sp_menu_draw.cpp`, on the CPU at
+    window size; see "Pause under the settings menu"). The strips carry only the FPS counter now.
+    `draw_art`, the picture at 0xC50000..0xCA78A0, `round_rect` and `draw_panel` are gone, and the
+    page is called Remap controls.
+    Still true: what the rows do, the capture rules, `pad_items`, and the picture's source and licence.
   - CONTROLS page (`sp_menu.cpp`, `page == 1`): view switch row, then items, then Reset and Back.
     Gamepad view: a controller picture (below; first version was fillrects and discs),
     18 labels on leader lines (Back is shown, fixed). Left / Right

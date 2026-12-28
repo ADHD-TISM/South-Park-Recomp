@@ -3,7 +3,7 @@
     { "folder": "..", "data": "userdata",
       "settings": [
         { "id": "modern_pad", "label": "Gamepad", "group": "Controls", "when": { "control_style": "modern" },
-          "help": "Choose an action, then press its new button. The sticks have their own settings on the Controls page. Select opens the settings menu in the game.",
+          "help": "Choose an action, then press its new button. The sticks have their own settings on the Remap controls page. Select opens the settings menu in the game.",
           "bindings": { "gamepad": true, "actions": [
             {"label": "Next kid/gadget", "key": "modern_pad_a"},
             {"label": "Previous kid/gadget", "key": "modern_pad_b"},
@@ -21,7 +21,7 @@
             {"label": "Fire mode / zoom (right)", "key": "modern_pad_d_right"} ] },
           "defaults": {"modern_pad_a": "rightshoulder, y", "modern_pad_b": "leftshoulder", "modern_pad_z": "righttrigger", "modern_pad_start": "start", "modern_pad_l": "b", "modern_pad_r": "a", "modern_pad_c_up": "", "modern_pad_c_down": "", "modern_pad_c_left": "", "modern_pad_c_right": "", "modern_pad_d_up": "dpup, lefttrigger", "modern_pad_d_down": "dpdown", "modern_pad_d_left": "dpleft", "modern_pad_d_right": "dpright"} },
         { "id": "pad", "label": "Gamepad", "group": "Controls", "when": { "control_style": "n64" },
-          "help": "Choose an action, then press its new button. The sticks have their own settings on the Controls page. Select opens the settings menu in the game.",
+          "help": "Choose an action, then press its new button. The sticks have their own settings on the Remap controls page. Select opens the settings menu in the game.",
           "bindings": { "gamepad": true, "actions": [
             {"label": "A", "key": "pad_a"},
             {"label": "B", "key": "pad_b"},

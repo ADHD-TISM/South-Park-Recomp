@@ -80,7 +80,7 @@ body:
     id: worked
     attributes:
       label: What worked
-      description: For example the game's menus, moving and aiming, firing, the settings menu (Select), the Controls page, unplugging and plugging the pad back in, a second player.
+      description: For example the game's menus, moving and aiming, firing, the settings menu (Select), the Remap controls page, unplugging and plugging the pad back in, a second player.
     validations:
       required: true
   - type: textarea

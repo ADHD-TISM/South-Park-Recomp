@@ -613,6 +613,18 @@ namespace {
 
     ultramodern::renderer::GraphicsConfig make_graphics_config(bool fullscreen);
     bool fullscreen_now = false;
+    // Where the pointer was at the last mouse motion or fullscreen change, on the whole desktop.
+    int pointer_x = INT_MIN, pointer_y = INT_MIN;
+
+    // Fullscreen on or off moves the window under a still pointer, and SDL reports that as motion.
+    // The place is read just before the change, for a pointer that rests outside the window.
+    void change_fullscreen(bool on) {
+        if (on != fullscreen_now) {
+            SDL_GetGlobalMouseState(&pointer_x, &pointer_y);
+        }
+        fullscreen_now = on;
+        sp::renderer::push_graphics_config(make_graphics_config(on));
+    }
 
     void build_bindings();
     void apply_mouse_settings();
@@ -627,8 +639,7 @@ namespace {
             build_bindings();
         }
         apply_mouse_settings();
-        fullscreen_now = sp::settings().fullscreen;
-        sp::renderer::push_graphics_config(make_graphics_config(fullscreen_now));
+        change_fullscreen(sp::settings().fullscreen);
     }
 
     // Reads `count` bytes of a file from `offset` into `out` (fewer at the end of the file);
@@ -1206,10 +1217,13 @@ namespace {
             static uint32_t seen_opens = 0;
             const bool reopened = sp::menu::open_count() != seen_opens;
             seen_opens = sp::menu::open_count();
-            if (!open || reopened) {
+            // Shown after all (a slow first picture): the game is held again.
+            if (!open || reopened || sp::menu::drawn_this_opening()) {
                 gave_up = false;
             }
-            if (open && ((!held && !gave_up) || reopened)) {
+            // A minimized window shows no pictures: the 700 ms below start when it is back.
+            const bool minimized = window != nullptr && (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
+            if (open && ((!held && !gave_up) || reopened || minimized)) {
                 opened_at = GetTickCount();   // the same clock as sp::menu::last_draw_ms()
             }
             // If no picture with the menu on it was shown for 700 ms, it is not
@@ -1372,9 +1386,8 @@ namespace {
                     if (event.key.keysym.scancode == SDL_SCANCODE_RETURN) {
                         return_held_back = true;   // Enter is also N64 Start by default
                     }
-                    fullscreen_now = !fullscreen_now;
+                    change_fullscreen(!fullscreen_now);
                     sp::menu::set_fullscreen(fullscreen_now);
-                    sp::renderer::push_graphics_config(make_graphics_config(fullscreen_now));
                 }
                 else if (event.key.repeat == 0 && event.key.keysym.scancode == SDL_SCANCODE_F12) {
                     screenshot_key();
@@ -1582,14 +1595,13 @@ namespace {
                     add_mouse_motion(event.motion.xrel, event.motion.yrel);
                 }
                 else {
-                    // Fullscreen on or off moves the window under a still pointer: SDL reports that as
-                    // motion, and it must not choose another row. (windowID 0: a test script's own.)
-                    static int last_x = INT_MIN, last_y = INT_MIN;
+                    // A pointer that stands still must not choose another row (change_fullscreen).
+                    // (windowID 0: a test script's own.)
                     int x = 0, y = 0;
                     SDL_GetGlobalMouseState(&x, &y);
-                    const bool moved = x != last_x || y != last_y;
-                    last_x = x;
-                    last_y = y;
+                    const bool moved = x != pointer_x || y != pointer_y;
+                    pointer_x = x;
+                    pointer_y = y;
                     if (sp::menu::is_open() && (moved || event.motion.windowID == 0)) {
                         menu_mouse(event.motion.x, event.motion.y, 0);
                     }

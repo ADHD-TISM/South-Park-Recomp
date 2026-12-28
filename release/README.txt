@@ -21,9 +21,9 @@ a copy, so Play does not need your ROM file after that.
 
 Controls
 --------
-There are two control styles (settings menu > Control style). New players start with Modern;
-a settings.cfg from v0.3.1 or older keeps N64; the first start
-opens the settings menu once to ask.
+There are two control styles (settings menu > Controls > Control style). New players start
+with Modern; a settings.cfg from v0.3.1 or older keeps N64; the first start opens the
+settings menu once to ask.
 
 Modern
   Gamepad: left stick walks, right stick aims, Cross jumps, R2 fires, L2 or the D-pad is
