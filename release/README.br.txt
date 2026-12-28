@@ -51,7 +51,7 @@ Keyboard (player 1 only):
 Mouse (player 1): click in the game window to capture the mouse. It then aims like the
   N64 stick. Left button = Z, right button = R, middle button = A.
   Escape lets the mouse go (and opens the settings menu); click again to capture it.
-F11 or Alt+Enter switches fullscreen.
+F11 or Alt+Enter switches fullscreen; the next start uses the same.
 F12 saves a screenshot of the window (without the settings menu) as a PNG in the
 "screenshots" folder of the data folder.
 In the game's own menus the gamepad always uses Cross (N64 A), Circle (N64 B), Start, the

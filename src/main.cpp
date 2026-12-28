@@ -1141,7 +1141,7 @@ namespace {
             else {
                 fprintf(stderr, "[sp] could not change fullscreen: %s\n", SDL_GetError());
                 fullscreen_now = fullscreen_applied;
-                sp::menu::set_fullscreen(fullscreen_now);
+                sp::menu::set_fullscreen(fullscreen_now, false);
             }
             last_menu_press.at = SDL_GetTicks();   // the change takes a while: the second copy of the press may still be on its way
         }
@@ -1387,7 +1387,7 @@ namespace {
                         return_held_back = true;   // Enter is also N64 Start by default
                     }
                     change_fullscreen(!fullscreen_now);
-                    sp::menu::set_fullscreen(fullscreen_now);
+                    sp::menu::set_fullscreen(fullscreen_now, true);
                 }
                 else if (event.key.repeat == 0 && event.key.keysym.scancode == SDL_SCANCODE_F12) {
                     screenshot_key();

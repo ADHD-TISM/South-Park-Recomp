@@ -834,6 +834,13 @@ Iguana / Acclaim, Turok 2 engine.
     `renderDeviceTrace`) and the log names the step each unfinished command list stopped at. Test: `SP_GPU_LOST=N` (Windows
     gives no steps for a device the program removed itself, only after a real hang: 0 lists there is right).
   - Mouse buttons named in a key list ("mouse left", "mouse middle", "mouse right": RecompLauncher's Keyboard row) work.
+- After v0.3.8, on `main`: F11 and Alt+Enter save `fullscreen` (at once, or with the menu when it is open). Before,
+  only the menu row did. Big Picture mode still starts fullscreen whatever is saved.
+- RELEASED v0.3.8 on both repositories 2026-12-27 (USA tag at 0f2ecab; Brazil tag in its own repository): the full-window
+  settings menu, and the pause kept while the window is minimized. Zips: USA sha256 a418ae29..., Brazil 9f1de7ee..., source
+  acf50a2d..., Linux package (USA) 653b3e2c...; VirusTotal USA 0/68, Brazil 0/68, Linux 0/62. pkgtest 0 failures each;
+  chains: 2 level ends each, 0 problem lines; the Linux package started on a Steam Deck in Desktop Mode. Owner hand test of
+  the menu passed on Windows and the Deck; the minimized-window and F11 pointer fixes came after it, tested by script only.
 - PLANNED for the next release (owner, 2026-12-27): longer draw distance, asked for in issue 4 (closed 2026-12-27; its stutter part is
   confirmed fixed by the player, RTX 3090). Not started. The prototype in rea\south-park-prototype has a 1.5x view distance to start from.
 - RELEASED v0.3.7 on both repositories 2026-12-25 (USA tag at e309fc5; Brazil tag in its own repository). The USA Linux package

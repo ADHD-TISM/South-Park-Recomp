@@ -1282,9 +1282,15 @@ namespace {
     };
 }
 
-void sp::menu::set_fullscreen(bool fullscreen) {
+void sp::menu::set_fullscreen(bool fullscreen, bool save) {
     std::lock_guard guard{ lock };
     sp::settings().fullscreen = fullscreen;
+    if (save) {
+        note_change("fullscreen");
+        if (!open_flag.load()) {
+            post_save(true, false);   // an open menu saves it when it closes
+        }
+    }
 }
 
 bool sp::menu::is_open() {

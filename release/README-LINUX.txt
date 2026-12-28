@@ -38,7 +38,7 @@ WITH RECOMPLAUNCHER (https://recomplauncher.com)
 KEYS AND BUTTONS
 - To change them: Settings in the launcher, page Keyboard or Gamepad. Each control style has its own.
 - Escape, or Select on a gamepad: settings menu. Circle (B) or Escape goes back one level in it.
-- F11: fullscreen on or off.
+- F11: fullscreen on or off; the next start uses the same.
 
 FILES
 - Saves and settings: userdata/. Log: userdata/logs/play.log (the run before it: play.log.old).

@@ -84,8 +84,9 @@ namespace sp {
         void set_note(const std::string& note);
         // The monitors by name (main.cpp, at start), for the Monitor row.
         void set_monitor_names(const std::vector<std::string>& names);
-        // F11 and Alt+Enter: change the fullscreen setting under the menu's lock.
-        void set_fullscreen(bool fullscreen);
+        // Change the fullscreen setting under the menu's lock. save: the player chose it (F11 and
+        // Alt+Enter), so settings.cfg gets it too.
+        void set_fullscreen(bool fullscreen, bool save);
         // GetTickCount() time of the last picture with the menu on it; 0 = never.
         uint32_t last_draw_ms();
         // How many times the menu has been opened. Window thread.
