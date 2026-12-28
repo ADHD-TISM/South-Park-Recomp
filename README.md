@@ -40,7 +40,7 @@ in every Windows release.
 - Widescreen (`aspect = expand`): a wider 3D view, with the HUD and menus kept in the 4:3 centre.
 - Render resolution that follows the window, 2x to 8x anti-aliasing.
 - Up to 4 gamepads, twin-stick layout (left stick moves, right stick aims) or the N64 layout, optional inverted look.
-- An in-game settings menu: Escape, or Select (Back) / the PS (Guide) button on a gamepad. It also has Quit game.
+- An in-game settings menu: Escape, or Select (Back) / the PS (Guide) button on a gamepad. It also has Exit game.
 - The menus name gamepad buttons the PlayStation way (Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3,
   Select, Start), whatever pad is attached; keyboard rows show key names.
 - Controller Pak saves in a standard 32 KB pak file.

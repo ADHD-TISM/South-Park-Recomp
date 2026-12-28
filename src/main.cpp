@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cinttypes>
+#include <climits>
 #include <algorithm>
 #include <array>
 #include <utility>
@@ -612,10 +613,6 @@ namespace {
 
     ultramodern::renderer::GraphicsConfig make_graphics_config(bool fullscreen);
     bool fullscreen_now = false;
-    // True while the settings menu wants its own render scale (update_gfx). The menu is drawn
-    // into the game's picture, so at 1x its text is blocky: with this set, 1x is drawn at 4x
-    // (make_graphics_config). Cleared on close, while the game may still be held. Window thread.
-    bool menu_scale_wanted = false;
 
     void build_bindings();
     void apply_mouse_settings();
@@ -645,7 +642,7 @@ namespace {
         return std::ferror(file) == 0;
     }
 
-    // More > Copy log: this run's log on the clipboard for a bug report, the user's folder written
+    // Help > Copy log: this run's log on the clipboard for a bug report, the user's folder written
     // as %USERPROFILE%. About 56 KB at most, so it pastes into a GitHub issue (65536 characters
     // for the whole body) with room left for the rest of the issue form; the %USERPROFILE%
     // rewrite can add a few bytes per path. A longer log keeps its first 12 KB (version, GPU,
@@ -656,9 +653,9 @@ namespace {
     void copy_log() {
         if (log_file.empty()) {
 #ifdef _WIN32
-            sp::menu::set_more_note("No log file (started with a console)");
+            sp::menu::set_note("No log file (started with a console)");
 #else
-            sp::menu::set_more_note("See userdata/logs/play.log");   // play.sh writes it
+            sp::menu::set_note("See userdata/logs/play.log");   // play.sh writes it
 #endif
             return;
         }
@@ -669,7 +666,7 @@ namespace {
         {
             FILE* file = open_shared(log_file);
             if (file == nullptr) {
-                sp::menu::set_more_note("Could not read the log file");
+                sp::menu::set_note("Could not read the log file");
                 return;
             }
             const long long size = _fseeki64(file, 0, SEEK_END) == 0 ? _ftelli64(file) : -1;
@@ -696,7 +693,7 @@ namespace {
             }
             std::fclose(file);
             if (!ok) {
-                sp::menu::set_more_note("Could not read the log file");
+                sp::menu::set_note("Could not read the log file");
                 return;
             }
         }
@@ -708,17 +705,17 @@ namespace {
         static const bool scripted = std::getenv("SP_MENU_SCRIPT") != nullptr;
         if (scripted) {
             fprintf(stderr, "[sp] copy log (scripted run, clipboard left alone): %s\n", kb.c_str());
-            sp::menu::set_more_note("Test run: " + kb + ", not copied");
+            sp::menu::set_note("Test run: " + kb + ", not copied");
             return;
         }
         if (SDL_SetClipboardText(text.c_str()) != 0) {
-            sp::menu::set_more_note("Could not use the clipboard");
+            sp::menu::set_note("Could not use the clipboard");
             return;
         }
-        sp::menu::set_more_note("Copied " + kb + " of the log");
+        sp::menu::set_note("Copied " + kb + " of the log");
     }
 
-    // Quit asked for (window closed, or the menu's Quit game): false if menu changes could not be
+    // Quit asked for (window closed, or the menu's Exit game): false if menu changes could not be
     // saved. The game then stays open with the menu and a note; quitting again drops the changes.
     // Window thread.
     bool quit_with_settings_saved() {
@@ -735,7 +732,7 @@ namespace {
         const bool warning_drawn = sp::menu::draw_count() - warned_draws >= 2;
         const bool menu_undrawable = GetTickCount() - warned_ms > 700 &&
             (sp::menu::last_draw_ms() == 0 || (int32_t)(sp::menu::last_draw_ms() - warned_ms) < 0);
-        // 500 ms: the second click of a double click on Quit game does not confirm.
+        // 500 ms: the second click of a double click on Exit game does not confirm.
         if (warned && changes == warned_at && GetTickCount() - warned_ms > 500 && (warning_drawn || menu_undrawable)) {
             sp::menu::drop_settings();
             sp::menu::close_input();
@@ -749,7 +746,7 @@ namespace {
         warned = true;
         warned_at = changes;
         sp::menu::capture_cancel();   // a waiting control would keep its page, where the note does not show
-        sp::menu::open_quit_warning("Not saved: quit again to drop");   // the footer holds about 38 characters
+        sp::menu::open_quit_warning("Your settings could not be saved. Exit again to leave without them.");
         warned_draws = sp::menu::draw_count();
         warned_ms = GetTickCount();
         // A second Alt+F4, a key or a button given while the save waited came before the warning:
@@ -907,7 +904,7 @@ namespace {
         if (same_menu_press(kind, source)) {
             return;
         }
-        menu_input([key] { return sp::menu::press(key); });
+        menu_input([=] { return sp::menu::press(key, source); });
         note_menu_press(kind, source);   // after the press: it can take a while
     }
 
@@ -935,21 +932,19 @@ namespace {
     std::map<SDL_Scancode, uint32_t> menu_key_places;   // where the menu was when each key went down, for held keys
     bool menu_click_spent = false;  // a click changed the place: the rest of its double click does nothing
 
-    // The mouse in the settings menu: window pixels to the menu's 480x360 layout, which fills the
-    // 4:3 area in the middle of the window. click: as sp::menu::point.
+    // The mouse in the settings menu, which fills the window. click: as sp::menu::point.
     void menu_mouse(int x, int y, int click) {
         int width = 0, height = 0;
         SDL_GetWindowSize(window, &width, &height);
-        const float scale = std::min(width / 480.0f, height / 360.0f);
-        if (scale <= 0.0f) {
+        if (width <= 0 || height <= 0) {
             return;
         }
-        const float lx = (x - width / 2.0f) / scale + 240.0f, ly = (y - height / 2.0f) / scale + 180.0f;
+        const float px = (x + 0.5f) / width, py = (y + 0.5f) / height;
         if (click == 0) {
-            sp::menu::point(lx, ly, 0);
+            sp::menu::point(px, py, 0);
         }
         else {
-            menu_input([=] { return sp::menu::point(lx, ly, click); });
+            menu_input([=] { return sp::menu::point(px, py, click); });
         }
     }
 
@@ -963,8 +958,8 @@ namespace {
     uint64_t shot_after_pictures = 0;   // 0: frames not drawn yet
     uint32_t shot_asked_at = 0;
 
-    // F12: a screenshot, only with the settings menu closed (the menu is drawn into the game's
-    // picture). Window thread.
+    // F12: a screenshot, only with the settings menu closed (the menu is on the picture shown).
+    // Window thread.
     void screenshot_key() {
 #ifdef _WIN32
         // The last picture with the menu in it stays on screen until the game draws again.
@@ -1012,7 +1007,7 @@ namespace {
     }
 
     // SP_MENU_SCRIPT="ms:key;ms:key;..." (test aid): menu keys at times from the first call.
-    // Keys: toggle, up, down, left, right, ok, back, shot (F12); also pad=NAME and key=NAME, a
+    // Keys: toggle, up, down, left, right, ok, back, prev, next, default, shot (F12); also pad=NAME and key=NAME, a
     // gamepad button or keyboard key (SDL names) for the CONTROLS page while it waits for one;
     // mouse=N, mouse=N,x,y or mouse=N,x,y,2 (the second click of a double click) clicks mouse button N; point=x,y puts the pointer on that window pixel;
     // btn=N presses gamepad button N (SDL's number), btn=-N lets it go; move=x,y moves the mouse and wheel=1 or -1 turns its wheel.
@@ -1032,7 +1027,8 @@ namespace {
                     static const std::pair<const char*, sp::menu::Key> names[] = {
                         { "toggle", sp::menu::Key::Toggle }, { "up", sp::menu::Key::Up }, { "down", sp::menu::Key::Down },
                         { "left", sp::menu::Key::Left }, { "right", sp::menu::Key::Right }, { "ok", sp::menu::Key::Ok },
-                        { "back", sp::menu::Key::Back },
+                        { "back", sp::menu::Key::Back }, { "prev", sp::menu::Key::Prev }, { "next", sp::menu::Key::Next },
+                        { "default", sp::menu::Key::Default },
                     };
                     for (const auto& entry : names) {
                         if (name == entry.first) {
@@ -1216,7 +1212,7 @@ namespace {
             if (open && ((!held && !gave_up) || reopened)) {
                 opened_at = GetTickCount();   // the same clock as sp::menu::last_draw_ms()
             }
-            // If the menu could not be put into the game's display list for 700 ms, it is not
+            // If no picture with the menu on it was shown for 700 ms, it is not
             // on screen: let the game run, so the player is not left with a frozen picture.
             if (open && held && !gave_up && GetTickCount() - opened_at > 700 && !sp::menu::drawn_this_opening()) {
                 gave_up = true;
@@ -1224,45 +1220,28 @@ namespace {
                 sp::menu::close_unseen_question();
             }
             bool want = open && !gave_up;
-            static uint32_t asked_at = 0;
-            static bool pending = false;
-            if (want && !held) {
-                // Hold first, before the 4x request: the game makes no frame while it is on its way.
+            static uint32_t closed_at = 0;
+            static bool closing = false;
+            if (want) {
                 held = true;
+                closing = false;
                 ultramodern_hold_retrace.store(true);
             }
-            if (want != menu_scale_wanted || (want && reopened)) {
-                // Then ask for the scale: 4x for the menu at 1x, and 1x again on release.
-                menu_scale_wanted = want;
-                if (sp::settings().resolution == "1x") {
-                    sp::renderer::push_graphics_config(make_graphics_config(fullscreen_now));
+            else if (held) {
+                if (!std::exchange(closing, true)) {
+                    closed_at = GetTickCount();
                 }
-                if (!pending) {
-                    asked_at = GetTickCount();   // the deadline runs from the first unanswered request
-                }
-                pending = true;
-            }
-            if (pending) {
-                // Release, and let the menu draw, once the graphics thread has put every config
-                // asked for so far in use: neither the menu nor the first resumed frame is drawn at
-                // the other scale, also after the 700 ms give-up. Release after 1 s at most (a renderer
-                // that does not answer delays the game, never stops it); the menu itself is drawn
-                // only once its scale is in use (or after give-up, at whatever scale).
+                // Release once the graphics thread has put every config asked for so far in use and
+                // the picture on screen is without the menu; after 1 s at most (a renderer that does
+                // not answer delays the game, never stops it).
                 const bool applied = sp::renderer::config_applied.load() >= sp::renderer::config_requested();
-                const bool late = GetTickCount() - asked_at > 1000;
-                if (!want && held && ((applied && !sp::menu::erase_owed()) || late)) {
-                    if (!applied) {
-                        fprintf(stderr, "[sp] render scale not confirmed in 1 s; game released anyway\n");
+                if (gave_up || (applied && !sp::menu::erase_owed()) || GetTickCount() - closed_at > 1000) {
+                    if (!applied && !gave_up) {
+                        fprintf(stderr, "[sp] graphics settings not confirmed in 1 s; game released anyway\n");
                     }
                     held = false;
                     sp::stall_reset.store(true);
                     ultramodern_hold_retrace.store(false);
-                }
-                if (applied || gave_up) {
-                    sp::menu::set_scale_ready();
-                }
-                if (want ? applied : !held) {
-                    pending = false;   // in use, or the game released (after 1 s)
                 }
             }
             // For the log, 40 lines each. "Closed" only once the game runs again: a slow disk must not hold it.
@@ -1401,9 +1380,9 @@ namespace {
                     screenshot_key();
                 }
                 else if (event.key.repeat == 0 && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE) {
-                    // Escape lets the mouse go and opens (or closes) the settings menu.
+                    // Escape lets the mouse go and opens the settings menu, or goes back in it.
                     release_mouse();
-                    menu_key(sp::menu::Key::Toggle, keyboard_source);
+                    menu_key(sp::menu::is_open() ? sp::menu::Key::Back : sp::menu::Key::Toggle, keyboard_source);
                 }
                 else if (sp::menu::is_open()) {
                     if (event.key.repeat == 0) {
@@ -1430,6 +1409,12 @@ namespace {
                     case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_C:
                         if (event.key.repeat == 0) {
                             menu_key(sp::menu::Key::Back, keyboard_source);
+                        }
+                        break;
+                    case SDL_SCANCODE_Q: case SDL_SCANCODE_E: case SDL_SCANCODE_DELETE:
+                        if (event.key.repeat == 0) {
+                            const SDL_Scancode pressed = event.key.keysym.scancode;
+                            menu_key(pressed == SDL_SCANCODE_Q ? sp::menu::Key::Prev : pressed == SDL_SCANCODE_E ? sp::menu::Key::Next : sp::menu::Key::Default, keyboard_source);
                         }
                         break;
                     default: break;
@@ -1477,6 +1462,9 @@ namespace {
                     case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: menu_pad_direction(sp::menu::Key::Right, event.cbutton.which, event.cbutton.button); break;
                     case SDL_CONTROLLER_BUTTON_A: menu_key(sp::menu::Key::Ok, pad_source(event.cbutton.which)); break;
                     case SDL_CONTROLLER_BUTTON_B: menu_key(sp::menu::Key::Back, pad_source(event.cbutton.which)); break;
+                    case SDL_CONTROLLER_BUTTON_Y: menu_key(sp::menu::Key::Default, pad_source(event.cbutton.which)); break;
+                    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: menu_key(sp::menu::Key::Prev, pad_source(event.cbutton.which)); break;
+                    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: menu_key(sp::menu::Key::Next, pad_source(event.cbutton.which)); break;
                     default: break;
                     }
                 }
@@ -1580,7 +1568,7 @@ namespace {
             case SDL_MOUSEWHEEL:
                 if (sp::menu::is_open()) {
                     for (int i = std::min(std::abs(event.wheel.y), 4); i > 0; i--) {
-                        menu_key(event.wheel.y > 0 ? sp::menu::Key::Up : sp::menu::Key::Down);
+                        menu_input([&] { return sp::menu::wheel(event.wheel.y > 0); });
                     }
                     break;
                 }
@@ -1593,8 +1581,18 @@ namespace {
                 if (mouse_captured.load(std::memory_order_relaxed)) {
                     add_mouse_motion(event.motion.xrel, event.motion.yrel);
                 }
-                else if (sp::menu::is_open()) {
-                    menu_mouse(event.motion.x, event.motion.y, 0);
+                else {
+                    // Fullscreen on or off moves the window under a still pointer: SDL reports that as
+                    // motion, and it must not choose another row. (windowID 0: a test script's own.)
+                    static int last_x = INT_MIN, last_y = INT_MIN;
+                    int x = 0, y = 0;
+                    SDL_GetGlobalMouseState(&x, &y);
+                    const bool moved = x != last_x || y != last_y;
+                    last_x = x;
+                    last_y = y;
+                    if (sp::menu::is_open() && (moved || event.motion.windowID == 0)) {
+                        menu_mouse(event.motion.x, event.motion.y, 0);
+                    }
                 }
                 break;
             case SDL_WINDOWEVENT:
@@ -3179,8 +3177,7 @@ namespace {
         // A fixed scale goes through Resolution::Original with its multiplier in ds_option.
         // This port never downsamples; set_application_user_config reads ds_option that way.
         config.res_option = set.resolution == "auto" ? Resolution::Auto : Resolution::Original;
-        // 1x with the menu held: 4x, enough for clean menu text (window size could be 9x at 4K).
-        config.ds_option = set.resolution == "8x" ? 8 : set.resolution == "4x" ? 4 : set.resolution == "2x" ? 2 : set.resolution == "1x" && menu_scale_wanted ? 4 : 1;
+        config.ds_option = set.resolution == "8x" ? 8 : set.resolution == "4x" ? 4 : set.resolution == "2x" ? 2 : 1;
         config.wm_option = fullscreen ? WindowMode::Fullscreen : WindowMode::Windowed;
         const bool wide = wide_now.load(std::memory_order_relaxed);
         config.hr_option = wide ? HUDRatioMode::Full : HUDRatioMode::Original;

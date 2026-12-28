@@ -23,6 +23,7 @@
 #include "sp_render.h"
 #include "sp_game.h"
 #include "sp_menu.h"
+#include "sp_overlay.h"
 
 extern "C" void sp_debug3(const char* label, uint32_t a, uint32_t b, uint32_t c);
 // Set while the settings menu holds the game (events.cpp in ultramodern).
@@ -480,6 +481,7 @@ sp::renderer::RT64Context::RT64Context(uint8_t* rdram, ultramodern::renderer::Wi
 #ifdef _WIN32
     thread_id = window_handle.thread_id;
 #endif
+    sp::overlay_attach();   // before the setup, which starts the hooks
     setup_result = map_setup_result(app->setup(thread_id));
     // Get the API that RT64 chose.
     chosen_api = map_graphics_api(app->chosenGraphicsAPI);
@@ -996,7 +998,7 @@ void sp::renderer::RT64Context::send_dl(const OSTask* task) {
             }
         }
     }
-    // In-game settings menu: appended to the list in place of its FullSync.
+    // The FPS counter: appended to the list in place of its FullSync.
     sp::menu::draw(app->core.RDRAM, (uint32_t)task->t.data_ptr);
     last_task = *task;
     have_last_task = true;
@@ -1043,7 +1045,7 @@ void sp::renderer::RT64Context::update_screen() {
     // Not while a config change asked for is still queued behind this update (a scale picked in
     // the menu): the next update, after it, redraws the menu at the new scale.
     const bool erasing = sp::menu::erase_owed();   // just closed: one last redraw, without it
-    if (have_last_task && updates_since_list >= gate && ultramodern_hold_retrace.load(std::memory_order_relaxed) && (erasing || (sp::menu::is_open() && sp::menu::scale_ready())) &&
+    if (have_last_task && updates_since_list >= gate && ultramodern_hold_retrace.load(std::memory_order_relaxed) && (erasing || sp::menu::is_open()) &&
         sp::renderer::config_applied.load() >= sp::renderer::config_requested()) {
         // Only while the game's main loop waits for a message (see main_loop_queue); it then
         // stays in its receive until `replaying` is cleared below, after the present.
@@ -1071,17 +1073,14 @@ void sp::renderer::RT64Context::update_screen() {
     if (replay) {
         sp::menu::draw(app->core.RDRAM, (uint32_t)last_task.t.data_ptr);
     }
-    // Not drawn for this opening (it waits for its scale): the list may still hold the menu of
-    // an earlier opening, so it is not replayed. This thread applies configs, so the scale cannot
-    // change before the replay below.
-    if (replay && (erasing || sp::menu::drawn_this_opening())) {
+    if (replay && sp::menu::last_target() != 0) {
         app->state->rsp->reset();
         app->interpreter->loadUCodeGBI(last_task.t.ucode & 0x3FFFFFF, last_task.t.ucode_data & 0x3FFFFFF, true);
         app->processDisplayLists(app->core.RDRAM, last_task.t.data_ptr & 0x3FFFFFF, 0, true);
         // Show the buffer that was just drawn. The held game may not have swapped to its last
         // frame yet (it waits for a retrace first), and then the VI still points at the frame
         // before it. Same origin rule as update_vi in events.cpp: one row into the buffer.
-        // The target comes from the menu's walk of the list: the colour image in force at the
+        // The target comes from sp::menu::draw's walk of the list: the colour image in force at the
         // list's FullSync. (The last one named in the top-level list alone can be another buffer.)
         static const bool no_origin = std::getenv("SP_MENU_NO_ORIGIN") != nullptr;
         uint32_t shown = sp::menu::last_target();
@@ -1090,6 +1089,8 @@ void sp::renderer::RT64Context::update_screen() {
             uint32_t bytes_per_pixel = (vi->VI_STATUS_REG & 0x3) == 0x3 ? 4 : 2;
             vi->VI_ORIGIN_REG = (shown & 0x00FFFFFF) + vi->VI_WIDTH_REG * bytes_per_pixel;
         }
+        // RT64 shows a picture only if the game's part of it changed; the menu is not in that part.
+        app->state->lastScreenHash = ~app->state->lastScreenHash;
     }
     // The present reads the frame the replay drew, still with the main loop waiting.
     app->updateScreen();
@@ -1156,7 +1157,7 @@ bool sp::renderer::RT64Context::apply_config(const ultramodern::renderer::Graphi
     // menu (if open) says so. The setting itself is kept, for a bigger card.
     if (const std::string lowered = fit_render_memory(app.get()); !lowered.empty()) {
         fprintf(stderr, "[sp] %s\n", lowered.c_str());
-        sp::menu::note_if_open("Too little video memory: drawn lower");   // the footer holds about 38 characters
+        sp::menu::note_if_open("Too little video memory for this: the picture is drawn at a lower setting");
     }
 
     // A new render scale: RT64 reads it when its render thread starts a frame, so a frame queued

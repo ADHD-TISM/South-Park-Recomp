@@ -96,9 +96,11 @@ Iguana / Acclaim, Turok 2 engine.
     EXIT); 0x800CC4C0 is the menu depth. `SP_AUTOPLAY_DUMP=1` prints a menu's words and text.
   - Pause under the settings menu. `ultramodern_hold_retrace` (events.cpp, in the runtime
     patch) holds back the retrace message, so the main loop and scheduler stand still.
-    `RT64Context::update_screen` draws the last display list again each VI with the menu's
-    current state; `sp::menu::draw` sees its own call in the list and only rewrites the menu
-    list. `sp::stall_reset` keeps the stall detector quiet on resume. Checked: frozen frame,
+    `RT64Context::update_screen` draws the last display list again each VI. The menu is not in
+    that list: `sp_menu_draw.cpp` draws it on the CPU at the window's size, and `sp_overlay.cpp`
+    lays it over each picture through RT64's render hooks (no change in lib/). RT64 shows a
+    picture only when the game's part of it changed, so the redraw flips `lastScreenHash`.
+    Only the FPS counter is still put into the game's list. `sp::stall_reset` keeps the stall detector quiet on resume. Checked: frozen frame,
     moving cursor, play resumes (`shots/pssheet.png`). Sound during the pause was not heard.
   - Zipped ROMs: `--rom file.zip` takes the first .z64/.n64/.v64 of 1 to 64 MB out with miniz
     to `<data>/rom_from_zip.tmp`, selects it, deletes it. A zip with no ROM exits 3. The
@@ -161,7 +163,7 @@ Iguana / Acclaim, Turok 2 engine.
     (`sp::menu::last_target`); the last one in the top-level list alone is a different buffer.
     Checked 2 runs in level 1 and 1 at the main menu: menu shown, cursor moves, play resumes.
     `SP_MENU_DEBUG=1`, `SP_MENU_GATE=n`, `SP_MENU_NO_ORIGIN=1` are test switches for this.
-  - If the menu cannot be put into a list for 700 ms, the game is not held (no frozen picture).
+  - If no picture with the menu was shown for 700 ms, the game is not held (no frozen picture).
   - `pads_mutex`: gamepad handles are opened and closed on the window thread and used on the
     game thread; a pad that disconnected mid-read could leave a closed handle in use.
   - `save_settings`: keeps a comment after the value, refuses to replace a file it could not

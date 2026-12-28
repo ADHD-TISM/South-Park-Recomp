@@ -137,7 +137,8 @@ target_include_directories(${SP_PROGRAM} PRIVATE
     ${CMAKE_SOURCE_DIR}/lib/rt64/src/rhi
     ${CMAKE_SOURCE_DIR}/lib/rt64/src/render
     ${CMAKE_SOURCE_DIR}/lib/rt64/src/contrib/nativefiledialog-extended/src/include
-    ${CMAKE_BINARY_DIR}/rt64/src)
+    ${CMAKE_BINARY_DIR}/rt64/src
+    ${CMAKE_BINARY_DIR}/src)   # shaders/*.hlsl.*.h, made with rt64 (sp_overlay.cpp)
 
 if (WIN32)
 target_include_directories(${SP_PROGRAM} PRIVATE ${SDL2_DIR_WIN}/include)
