@@ -39,6 +39,8 @@ KEYS AND BUTTONS
 - To change them: Settings in the launcher, page Keyboard or Gamepad. Each control style has its own.
 - Escape, or Select on a gamepad: settings menu. Circle (B) or Escape goes back one level in it.
 - F11: fullscreen on or off; the next start uses the same.
+- Window mode (settings menu or launcher): Fullscreen, Windowed or Borderless.
+  Borderless is fullscreen that stays in view when you use another window.
 
 FILES
 - Saves and settings: userdata/. Log: userdata/logs/play.log (the run before it: play.log.old).

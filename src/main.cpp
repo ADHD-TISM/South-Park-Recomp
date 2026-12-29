@@ -57,7 +57,7 @@
 
 #include "recomp_overlays.inl"   // RecompiledFuncs/ or RecompiledFuncs.br/, see CMakeLists.txt
 
-static const std::string version_string = "0.3.8";
+static const std::string version_string = "0.3.9";
 
 extern "C" void recomp_entrypoint(uint8_t* rdram, recomp_context* ctx);
 // Holds back the game's retrace message (events.cpp in ultramodern).
@@ -1155,15 +1155,23 @@ namespace {
         }
 #ifndef _WIN32
         // RT64 changes the window itself on Windows only.
-        static bool fullscreen_applied = false;
-        if (fullscreen_applied != fullscreen_now) {
-            if (SDL_SetWindowFullscreen(window, fullscreen_now ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) == 0) {
-                fullscreen_applied = fullscreen_now;
+        static Uint32 applied = 0;
+        const Uint32 wanted = !fullscreen_now ? 0 : sp::settings().borderless ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_FULLSCREEN;
+        if (applied != wanted) {
+            // Without this SDL changes the monitor to the window's size.
+            SDL_DisplayMode desktop;
+            if (wanted == SDL_WINDOW_FULLSCREEN && SDL_GetDesktopDisplayMode(SDL_GetWindowDisplayIndex(window), &desktop) == 0) {
+                SDL_SetWindowDisplayMode(window, &desktop);
+            }
+            // SDL's own choice differs between its versions: Fullscreen also stayed in view on the Steam Deck.
+            SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, wanted == SDL_WINDOW_FULLSCREEN ? "1" : "0");
+            if (SDL_SetWindowFullscreen(window, wanted) == 0) {
+                applied = wanted;
             }
             else {
                 fprintf(stderr, "[sp] could not change fullscreen: %s\n", SDL_GetError());
-                fullscreen_now = fullscreen_applied;
-                sp::menu::set_fullscreen(fullscreen_now, false);
+                fullscreen_now = applied != 0;
+                sp::menu::set_fullscreen(fullscreen_now, applied == SDL_WINDOW_FULLSCREEN_DESKTOP, false);
             }
             last_menu_press.at = SDL_GetTicks();   // the change takes a while: the second copy of the press may still be on its way
         }
@@ -1409,7 +1417,7 @@ namespace {
                         return_held_back = true;   // Enter is also N64 Start by default
                     }
                     change_fullscreen(!fullscreen_now);
-                    sp::menu::set_fullscreen(fullscreen_now, true);
+                    sp::menu::set_fullscreen(fullscreen_now, sp::settings().borderless, true);
                 }
                 else if (event.key.repeat == 0 && event.key.keysym.scancode == SDL_SCANCODE_F12) {
                     screenshot_key();
@@ -4002,13 +4010,13 @@ int main(int argc, char** argv) {
             [](const std::string& s) { return s.rfind("fullscreen", 0) == 0; });
         const char* mode = std::getenv("RECOMPLAUNCHER_MODE");
         if (!fullscreen_given && mode != nullptr && std::strcmp(mode, "bigpicture") == 0) {
-            sp::settings().fullscreen = true;
+            sp::settings().fullscreen = sp::settings().borderless = true;
         }
         // The picture settings, for a report about the graphics card.
         {
             const sp::Settings& set = sp::settings();
             fprintf(stderr, "[gpu] api %s, resolution %s, msaa %d, fxaa %s, filter %s, aspect %s, framerate %s, fullscreen %s\n", set.api.c_str(),
-                set.resolution.c_str(), set.msaa, set.fxaa ? "on" : "off", set.filter.c_str(), set.aspect.c_str(), set.framerate.c_str(), set.fullscreen ? "yes" : "no");
+                set.resolution.c_str(), set.msaa, set.fxaa ? "on" : "off", set.filter.c_str(), set.aspect.c_str(), set.framerate.c_str(), sp::setting_text(set, "fullscreen").c_str());
             // Verbose, or the card stopped in an earlier run: record its last steps (D3D12; costs some speed).
             std::error_code ec;
             gpu_stopped_before = std::filesystem::exists(data_dir / "logs" / sp::gpu_lost_file, ec);

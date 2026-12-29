@@ -1993,7 +1993,7 @@ index 065a701..3688650 100644
  }
 \ No newline at end of file
 diff --git a/src/vulkan/rt64_vulkan.cpp b/src/vulkan/rt64_vulkan.cpp
-index c814269..fffbbeb 100644
+index c814269..0c5835f 100644
 --- a/src/vulkan/rt64_vulkan.cpp
 +++ b/src/vulkan/rt64_vulkan.cpp
 @@ -813,6 +813,7 @@ namespace RT64 {
@@ -2023,7 +2023,7 @@ index c814269..fffbbeb 100644
          // Handle the error silently.
  #if defined(__APPLE__)
          // Under MoltenVK, VK_SUBOPTIMAL_KHR does not result in a valid state for rendering. We intentionally
-@@ -2147,7 +2153,9 @@ namespace RT64 {
+@@ -2147,6 +2153,8 @@ namespace RT64 {
          constexpr uint64_t MaxFrameDelay = 1;
          if (commandQueue->device->capabilities.presentWait && (currentPresentId > MaxFrameDelay)) {
              constexpr uint64_t waitTimeout = 100000000;
@@ -2032,7 +2032,6 @@ index c814269..fffbbeb 100644
              vkWaitForPresentKHR(commandQueue->device->vk, vk, currentPresentId - MaxFrameDelay, waitTimeout);
          }
      }
- 
 @@ -2185,6 +2193,10 @@ namespace RT64 {
          VkResult res = vkCreateSwapchainKHR(commandQueue->device->vk, &createInfo, nullptr, &vk);
          if (res != VK_SUCCESS) {

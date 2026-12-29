@@ -74,7 +74,8 @@ namespace {
         "# Sound volume, 0 to 100.\n"
         "volume = 100\n"
         "\n"
-        "# Start in fullscreen: yes or no.\n"
+        "# Start in fullscreen: yes or no. Linux also has borderless: fullscreen that stays in view\n"
+        "# when you use another window.\n"
         "fullscreen = no\n"
         "\n"
         "# Anti-aliasing samples: 0, 2, 4 or 8.\n"
@@ -255,10 +256,11 @@ bool sp::apply_setting(const std::string& assignment, std::string& error) {
         current.volume = (int)number;
     }
     else if (key == "fullscreen") {
-        if (!one_of(value, { "yes", "no", "true", "false", "1", "0" })) {
+        if (!one_of(value, { "yes", "no", "true", "false", "1", "0", "borderless" })) {
             return bad_value();
         }
-        current.fullscreen = one_of(value, { "yes", "true", "1" });
+        current.borderless = value == "borderless";
+        current.fullscreen = current.borderless || one_of(value, { "yes", "true", "1" });
     }
     else if (key == "msaa") {
         if (!one_of(value, { "0", "2", "4", "8" })) {
@@ -817,7 +819,7 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
 
 std::string sp::setting_text(const Settings& values, const std::string& key) {
     if (key == "volume") return std::to_string(values.volume);
-    if (key == "fullscreen") return values.fullscreen ? "yes" : "no";
+    if (key == "fullscreen") return !values.fullscreen ? "no" : values.borderless ? "borderless" : "yes";
     if (key == "msaa") return std::to_string(values.msaa);
     if (key == "resolution") return values.resolution;
     if (key == "filter") return values.filter;

@@ -65,7 +65,11 @@ namespace {
         { "Resume", sp::menu::SectionGame, Does, "Go back to the game." },
         { "Reset settings", sp::menu::SectionGame, Does, "Sets every setting of this menu to its default. The keys and buttons on Remap controls stay as they are. Press twice." },
         { "Exit game", sp::menu::SectionGame, Does, "Leaves the game. Your settings are saved; what you did not save in the game is lost. Press twice." },
+#ifdef _WIN32
         { "Fullscreen", sp::menu::SectionDisplay, Switch, "The picture fills the monitor. F11 and Alt+Enter change it too." },
+#else
+        { "Window mode", sp::menu::SectionDisplay, Value, "Fullscreen has the monitor for itself. Borderless fills it too, and stays in view when you use another window. F11 and Alt+Enter go to a window and back." },
+#endif
         { "Monitor", sp::menu::SectionDisplay, Value, "The monitor the game opens on. Used from the next start." },
         { "Picture shape", sp::menu::SectionDisplay, Value, "Original 4:3 is the N64's picture. Widescreen fills the window while you play; cutscenes and some other screens stay 4:3." },
         { "Render resolution", sp::menu::SectionDisplay, Value, "How fine the 3D picture is. Match window follows the window's size. 1x is the N64's own size. More needs a faster graphics card." },
@@ -217,7 +221,11 @@ namespace {
             return at == 0 ? "Primary" : at == 1 ? "Auto (3440x1440)" : at > 1 ? monitors[at - 2] : set.monitor;
         }
         case RowVolume: return std::to_string(set.volume);
+#ifdef _WIN32
         case RowWindow: return set.fullscreen ? "On" : "Off";
+#else
+        case RowWindow: return !set.fullscreen ? "Windowed" : set.borderless ? "Borderless" : "Fullscreen";
+#endif
         case RowAspect: return set.aspect == "expand" ? "Widescreen" : "Original 4:3";
         case RowResolution: return set.resolution == "auto" ? "Match window" : set.resolution;
         case RowFilter: return set.filter == "nearest" ? "Nearest" : set.filter == "bilinear" ? "Bilinear" : set.filter == "fsr" ? "FSR 1" : "Sharp";
@@ -252,7 +260,11 @@ namespace {
             return std::pair<int, int>(at == order.end() ? -1 : (int)(at - order.begin()), (int)order.size());
         };
         switch (row) {
+#ifdef _WIN32
         case RowWindow: return { set.fullscreen, 2 };
+#else
+        case RowWindow: return { !set.fullscreen ? 1 : set.borderless ? 2 : 0, 3 };
+#endif
         case RowFps: return { set.fps_counter, 2 };
         case RowMonitor: return { monitor_at(), (int)monitors.size() + 2 };
         case RowAspect: return among(set.aspect, { "original", "expand" });
@@ -293,7 +305,15 @@ namespace {
             return true;
         }
         case RowWindow:
+#ifdef _WIN32
             set.fullscreen = !set.fullscreen;
+#else
+        {
+            const int next = (choice(row).first + dir + 3) % 3;
+            set.fullscreen = next != 1;
+            if (next != 1) set.borderless = next == 2;   // F11 comes back to the last one
+        }
+#endif
             note_change("fullscreen");
             return true;
         case RowAspect:
@@ -424,7 +444,7 @@ namespace {
             }
         };
         switch (row) {
-        case RowWindow: put(set.fullscreen, fresh.fullscreen, "fullscreen"); break;
+        case RowWindow: put(set.fullscreen, fresh.fullscreen, "fullscreen"); set.borderless = fresh.borderless; break;
         case RowMonitor: put(set.monitor, fresh.monitor, "monitor"); break;
         case RowAspect: put(set.aspect, fresh.aspect, "aspect"); break;
         case RowResolution: put(set.resolution, fresh.resolution, "resolution"); break;
@@ -1307,9 +1327,10 @@ namespace {
     };
 }
 
-void sp::menu::set_fullscreen(bool fullscreen, bool save) {
+void sp::menu::set_fullscreen(bool fullscreen, bool borderless, bool save) {
     std::lock_guard guard{ lock };
     sp::settings().fullscreen = fullscreen;
+    sp::settings().borderless = borderless;
     if (save) {
         note_change("fullscreen");
         if (!open_flag.load()) {

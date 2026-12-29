@@ -43,6 +43,8 @@ Select = Back. Default mapping to the N64 controller:
   PlayStation pads (DualShock 4, DualSense) should work but are untested. If a pad acts
   wrong when the game is started from Steam, turn off Steam Input for the game.
   Set "sticks = n64" for left stick = N64 stick, right stick = C buttons.
+  An N64-style pad (8BitDo 64, Nintendo's N64 pad) uses its own C buttons. In Modern its B is
+  the previous kid or gadget.
   Every gamepad button can be changed: settings menu > Controls > Remap controls (below).
 Keyboard (player 1 only):
   Arrows or WASD  N64 stick      IJKL   C buttons      TFGH  D-pad

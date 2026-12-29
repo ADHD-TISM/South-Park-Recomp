@@ -843,6 +843,11 @@ Iguana / Acclaim, Turok 2 engine.
   Deck with virtual pads (057E:2019 and 2DC8:3019), every control; the player of issue 6 confirmed both modes and a remapped C button on a real pad (2026-12-28).
   Modern style: the action L (nothing in the game, the B button) is the previous kid/gadget on such a pad. The Linux launcher's
   Gamepad page uses the same code (`src/sp_n64pad_sdl.h`): C buttons, and the N64 names while such a pad is connected.
+- Linux window mode, after v0.3.8 (owner's wish): `fullscreen = no | yes | borderless`. `yes` is SDL's own fullscreen at the
+  desktop's size (it was borderless before), `borderless` is FULLSCREEN_DESKTOP; a hint makes only the first go away when another window
+  gets the focus. Big Picture mode uses borderless. Windows keeps On/Off (RT64's is borderless there) and reads
+  `borderless` as yes. `package-linux.sh` adds the choice to the package's recomplauncher.json, for the launcher and
+  RecompLauncher.
 - Linux launcher, after v0.3.8: all gamepads work in it (ImGui's `AutoAll`). Before, only the first one did: on a Steam
   Deck that is the Deck itself, so a pad beside it did nothing. `launcher/test.sh` needs SDL2 itself: with sdl2-compat its
   made-up file drops crash (use the packaged `lib` as `LD_LIBRARY_PATH`).
