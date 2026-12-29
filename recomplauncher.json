@@ -17,7 +17,8 @@
   ],
   "start": {
     "program": ["SouthParkRecompiled.exe", "play.sh"],
-    "args": ["--data", "{data}"]
+    "args": ["--data", "{data}"],
+    "opens": "game"
   },
   "prepare": {
     "program": ["SouthParkRecompiled.exe", "play.sh"],

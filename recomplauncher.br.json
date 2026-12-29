@@ -17,7 +17,8 @@
   ],
   "start": {
     "program": ["SouthParkBrazilRecompiled.exe"],
-    "args": ["--data", "{data}"]
+    "args": ["--data", "{data}"],
+    "opens": "game"
   },
   "prepare": {
     "program": ["SouthParkBrazilRecompiled.exe"],
