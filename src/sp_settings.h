@@ -72,8 +72,8 @@ namespace sp {
     void reset_bindings(Settings& values, bool gamepad, void (*note)(const char* key));
     // The stick roles in force: "left", "right" or "none", with "auto" resolved through `sticks`.
     // A stick named for both roles is the N64 stick only (the C role is then "none").
-    std::string resolved_pad_stick(const Settings& s);
-    std::string resolved_pad_c_stick(const Settings& s);
+    std::string resolved_pad_stick(const Settings& s, bool n64_pad = false);   // n64_pad: for an N64-style gamepad
+    std::string resolved_pad_c_stick(const Settings& s, bool n64_pad = false);
 
     // Load the file (creating it if missing). Returns false if a key or value was not understood;
     // `error` then names it. Unknown keys do not stop the load. A file that exists but cannot be

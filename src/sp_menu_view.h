@@ -38,6 +38,29 @@ namespace sp {
             { "rightstick", "R3 (press)", true, 1163, 685, 70 },
         };
         inline constexpr int pad_item_count = (int)(sizeof(pad_items) / sizeof(pad_items[0]));
+        // The same for an N64-style gamepad: B where it is on an N64 pad, the C buttons round the right stick.
+        // source: as SDL names it (sp::n64_pad_name gives the name in the pad_* lists); "c_...": a C button.
+        inline constexpr PadItem n64_pad_items[] = {
+            { "lefttrigger", "Z", false, 675, 170, 42 },
+            { "leftshoulder", "L", false, 690, 258, 48 },
+            { "", "Select", false, 875, 477, 38 },
+            { "@left", "Stick", false, 650, 515, 85 },
+            { "leftstick", "Stick (press)", false, 650, 525, 70 },
+            { "dpup", "D-pad up", false, 825, 600, 32 },
+            { "dpleft", "D-pad left", false, 770, 650, 32 },
+            { "dpright", "D-pad right", false, 880, 650, 32 },
+            { "dpdown", "D-pad down", false, 825, 702, 32 },
+            { "righttrigger", "ZR", true, 1325, 170, 42 },
+            { "rightshoulder", "R", true, 1310, 258, 48 },
+            { "b", "B", true, 1258, 472, 48 },
+            { "start", "Start", true, 1131, 477, 38 },
+            { "a", "A", true, 1353, 542, 48 },
+            { "c_up", "C up", true, 1163, 630, 26 },
+            { "c_right", "C right", true, 1208, 675, 26 },
+            { "c_left", "C left", true, 1118, 675, 26 },
+            { "c_down", "C down", true, 1163, 720, 26 },
+        };
+        static_assert(sizeof(n64_pad_items) == sizeof(pad_items));
 
         struct RowView {
             std::string label, value, help;
@@ -57,6 +80,7 @@ namespace sp {
             std::vector<RowView> rows;
             std::string note;
             // Page 1. item: -1 the view switch, 0.. a control, 1000 Reset, 1001 Back.
+            bool n64 = false;           // the gamepad is an N64-style one: n64_pad_items
             int tab = 0, item = 0;      // tab: 0 gamepad, 1 keyboard and mouse
             int capture = 0;
             std::string layout, help;

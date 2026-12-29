@@ -14,6 +14,7 @@
 #include "imgui_impl_sdlrenderer2.h"
 
 #include "core.hpp"
+#include "../src/sp_n64pad_sdl.h"
 
 namespace {
 using core::Game;
@@ -83,6 +84,8 @@ std::optional<Capture> capture;   // waits for a press; nothing else gets the in
 std::string capture_note;
 Uint32 capture_cancel = 0;        // on the Steam Deck's desktop a trigger is a click too: the pad's event wins
 Uint32 captured = 0;              // SDL_GetTicks() of the last answer
+std::set<SDL_JoystickID> n64_pads;   // their C buttons are the right stick (src/sp_n64pad.h)
+bool modern_key(const std::string& key) { return key.rfind("modern_", 0) == 0; }
 
 void change(const core::Values& values) {
     try { game().change(values); }
@@ -123,6 +126,17 @@ bool capture_event(const SDL_Event& e) {
         if (e.caxis.value < 8000) pulled.erase(id);
         else if (e.caxis.value > 20000 && pulled.insert(id).second) trigger = SDL_GameControllerGetStringForAxis((SDL_GameControllerAxis)e.caxis.axis);
     }
+    // A C button of an N64-style gamepad.
+    if (e.type == SDL_CONTROLLERAXISMOTION && (e.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTX || e.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTY) && n64_pads.count(e.caxis.which)) {
+        const std::pair<SDL_JoystickID, int> id{ e.caxis.which, e.caxis.axis };
+        const bool less = e.caxis.value < 0, upright = e.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTY;
+        if (std::abs((int)e.caxis.value) < 8000) pulled.erase(id);
+        else if (std::abs((int)e.caxis.value) > 20000 && pulled.insert(id).second) trigger = upright ? (less ? "c_up" : "c_down") : (less ? "c_left" : "c_right");
+    }
+    // The control that was pressed, as the game's lists name it.
+    const auto list_name = [](SDL_JoystickID id, const std::string& name) {
+        return n64_pads.count(id) ? std::string(sp::n64_pad_name(name.c_str(), modern_key(capture->key))) : name;
+    };
     // The second copy of the answering press must not close the message or open the row again.
     if (!capture) return (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_KEYDOWN || e.type == SDL_CONTROLLERBUTTONDOWN) && captured != 0 && SDL_GetTicks() - captured < 250;
     // The Steam Deck's desktop sends one press as a key and as a button, in any order: the second does not answer.
@@ -134,11 +148,11 @@ bool capture_event(const SDL_Event& e) {
     if (e.type == SDL_CONTROLLERBUTTONDOWN) {
         const int button = e.cbutton.button;
         if (!capture->pad || button == SDL_CONTROLLER_BUTTON_BACK || button == SDL_CONTROLLER_BUTTON_GUIDE) end_capture("");
-        else if (button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT) end_capture(SDL_GameControllerGetStringForButton((SDL_GameControllerButton)button));
+        else if (button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT) end_capture(list_name(e.cbutton.which, SDL_GameControllerGetStringForButton((SDL_GameControllerButton)button)));
         else capture_note = "That button cannot be used. Press another one.";   // the game's own menu has no place for paddles
         return true;
     }
-    if (!trigger.empty() && capture->pad) end_capture(trigger);
+    if (!trigger.empty() && capture->pad) end_capture(list_name(e.caxis.which, trigger));
     if (e.type == SDL_KEYDOWN) {
         const SDL_Scancode code = e.key.keysym.scancode;
         const std::string name = core::lower(SDL_GetScancodeName(code));
@@ -582,10 +596,17 @@ void setting_row(const core::json& setting, float wide) {
 }
 
 // PlayStation names, as in the game's own menu, with the Steam Deck's and Xbox names beside the 4 that differ.
-std::string control_name(const std::string& name, bool pad) {
+// "": this gamepad does not have the control.
+std::string control_name(const std::string& name, bool pad, bool modern) {
+    static const std::map<std::string, std::string> n64_names{ { "a", "A" }, { "b", "B" }, { "x", "" }, { "y", "" }, { "leftshoulder", "L" }, { "rightshoulder", "R" },
+        { "lefttrigger", "Z" }, { "righttrigger", "ZR" }, { "leftstick", "Stick (press)" }, { "rightstick", "" } };
     static const std::map<std::string, std::string> names{ { "a", "Cross (A)" }, { "b", "Circle (B)" }, { "x", "Square (X)" }, { "y", "Triangle (Y)" },
         { "leftshoulder", "L1" }, { "rightshoulder", "R1" }, { "lefttrigger", "L2" }, { "righttrigger", "R2" }, { "leftstick", "L3" }, { "rightstick", "R3" },
-        { "dpup", "D-pad up" }, { "dpdown", "D-pad down" }, { "dpleft", "D-pad left" }, { "dpright", "D-pad right" }, { "start", "Start" } };
+        { "dpup", "D-pad up" }, { "dpdown", "D-pad down" }, { "dpleft", "D-pad left" }, { "dpright", "D-pad right" }, { "start", "Start" },
+        { "c_up", "C up" }, { "c_down", "C down" }, { "c_left", "C left" }, { "c_right", "C right" } };
+    if (pad && !n64_pads.empty()) {
+        if (const auto known = n64_names.find(sp::n64_pad_name(core::lower(name).c_str(), modern)); known != n64_names.end()) return known->second;
+    }
     if (const auto known = names.find(core::lower(name)); pad && known != names.end()) return known->second;
     std::string out = core::lower(name);
     for (size_t i = 0; i < out.size(); i++) if ((i == 0 || out[i - 1] == ' ') && out[i] >= 'a' && out[i] <= 'z') out[i] -= 'a' - 'A';
@@ -605,10 +626,14 @@ void bindings_page(const core::json& setting, float wide) {
         const std::string key = core::lower(actions[i].at("key"));
         const float x = left + (i / rows) * (column + 32 * S), y = start + (i % rows) * (tall + 6 * S);
         std::string text;
-        for (const std::string& name : core::split_list(game().values[key])) text += (text.empty() ? "" : ", ") + control_name(name, pad);
+        for (const std::string& name : core::split_list(game().values[key])) {
+            if (const std::string shown = control_name(name, pad, modern_key(key)); !shown.empty()) text += (text.empty() ? "" : ", ") + shown;
+        }
         const bool here = waits && capture->key == key;
         ImGui::SetCursorPos({ x, y + (tall - f_small->FontSize) / 2 });
-        label(f_small, actions[i].at("label"), rgba(White));
+        // An action can do something else on an N64-style gamepad.
+        const std::string name = actions[i].at("label");
+        label(f_small, pad && !n64_pads.empty() ? actions[i].value("n64_pad_label", name) : name, rgba(White));
         ImGui::SetCursorPos({ x + name_wide, y });
         if (button(key.c_str(), here ? "Press..." : text.empty() ? "Nothing" : text, { column - name_wide, tall }, f_small, false, here) && !waits) {
             capture = Capture{ actions, key, pad, SDL_GetTicks() };
@@ -757,6 +782,9 @@ void set_scale() {
 }
 
 void on_event(const SDL_Event& e) {
+    // Before ImGui opens it. Without this a C button is Select there.
+    if (e.type == SDL_CONTROLLERDEVICEADDED && sp::map_n64_pad(e.cdevice.which)) n64_pads.insert(SDL_JoystickGetDeviceInstanceID(e.cdevice.which));
+    if (e.type == SDL_CONTROLLERDEVICEREMOVED) n64_pads.erase(e.cdevice.which);
     // The Steam Deck's desktop layout sends each control as a key too: one press would move 2 steps.
     if (e.type == SDL_CONTROLLERBUTTONDOWN || e.type == SDL_CONTROLLERBUTTONUP || (e.type == SDL_CONTROLLERAXISMOTION && std::abs(e.caxis.value) > 8000)) {
         const SDL_JoystickID id = e.type == SDL_CONTROLLERAXISMOTION ? e.caxis.which : e.cbutton.which;
@@ -864,6 +892,7 @@ int run_window(const std::string& after) {
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
     ImGui_ImplSDL2_InitForSDLRenderer(window, renderer);
+    ImGui_ImplSDL2_SetGamepadMode(ImGui_ImplSDL2_GamepadMode_AutoAll);   // the first one alone is the Steam Deck itself, not the pad beside it
     ImGui_ImplSDLRenderer2_Init(renderer);
     if (!after.empty()) {
         const std::string text = game().exit_message(atoi(after.c_str()));

@@ -32,6 +32,7 @@ extern "C" const unsigned char sp_menu_font[] __attribute__((visibility("hidden"
 #include "sp_game.h"
 #include "sp_logpriv.h"
 #include "sp_menu_view.h"
+#include "sp_n64pad.h"
 #include "sp_settings.h"
 
 namespace {
@@ -92,6 +93,7 @@ namespace {
     int hover = -1;       // the section sign under the mouse
     int page = 0;         // 0 the sections, 1 Remap controls, 2 About
     bool pad_last = false;   // a gamepad was used last: the menu names its buttons
+    std::atomic_bool n64_pad{ false };   // player 1's gamepad is an N64-style one (set_n64_pad)
     float mouse_x = -1, mouse_y = -1;   // the last place of the mouse, and the opening it was seen in
     uint32_t mouse_opens = 0;
 
@@ -229,7 +231,7 @@ namespace {
         case RowFramerate: return set.framerate == "native" ? "Native 60" : set.framerate == "display" ? "Match display" : set.framerate == "60" ? "60" : set.framerate == "120" ? "120" : set.framerate == "240" ? "240" : "Original 30";
         case RowSticks:
             if (set.pad_stick != "auto" || set.pad_c_stick != "auto") return "Custom";
-            return set.sticks == "n64" ? "N64 layout" : "Twin stick";
+            return sp::resolved_pad_stick(set, n64_pad.load()) == "left" ? "N64 layout" : "Twin stick";
         case RowStyle: return set.control_style == "modern" ? "Modern" : "N64";
         case RowLook:
             if (set.control_style == "modern") return set.modern_invert_look ? "Up looks down" : "Up looks up";
@@ -262,7 +264,7 @@ namespace {
         }
         case RowFramerate: return among(set.framerate, { "native", "original" });
         case RowStyle: return among(set.control_style, { "modern", "n64" });
-        case RowSticks: return set.pad_stick != "auto" || set.pad_c_stick != "auto" ? std::pair<int, int>(-1, 2) : among(set.sticks, { "twin", "n64" });
+        case RowSticks: return set.pad_stick != "auto" || set.pad_c_stick != "auto" ? std::pair<int, int>(-1, 2) : std::pair<int, int>(sp::resolved_pad_stick(set, n64_pad.load()) == "left", 2);
         case RowLook: return { set.control_style == "modern" ? set.modern_invert_look : set.invert_look, 2 };
         case RowLogDetail: return { set.log_verbose, 2 };
         default: return { -1, 0 };
@@ -345,6 +347,9 @@ namespace {
             note_change("control_style");
             return true;
         case RowSticks:
+            if (n64_pad.load() && set.control_style != "modern" && set.pad_stick == "auto" && set.pad_c_stick == "auto") {
+                return false;   // an N64-style gamepad has the one layout there
+            }
             set.sticks = set.sticks == "n64" ? "twin" : "n64";
             note_change("sticks");
             // The stick roles of the CONTROLS page follow this row again.
@@ -517,11 +522,25 @@ namespace {
     using sp::menu::PadItem;
     using sp::menu::pad_items;
     using sp::menu::pad_item_count;
+    // Item i of the gamepad picture, its source as the pad_* lists name it.
+    PadItem pad_item(int i) {
+        if (!n64_pad.load()) return pad_items[i];
+        PadItem item = sp::menu::n64_pad_items[i];
+        item.source = sp::n64_pad_name(item.source, sp::settings().control_style == "modern");
+        return item;
+    }
+    // Which way a C button of an N64-style gamepad pushes the right stick: 0 up, 1 down, 2 left, 3 right; else -1.
+    int c_direction(const std::string& source) {
+        for (int i = 0; i < 4; i++) {
+            if (source == sp::action_names[6 + i]) return i;
+        }
+        return -1;
+    }
     // Selectable gamepad items (the fixed Back is skipped), in cursor order.
     std::vector<int> pad_selectable() {
         std::vector<int> out;
         for (int i = 0; i < pad_item_count; i++) {
-            if (pad_items[i].source[0] != 0) {
+            if (pad_item(i).source[0] != 0) {
                 out.push_back(i);
             }
         }
@@ -612,8 +631,8 @@ namespace {
 
     std::string role_of(const char* stick) {
         const sp::Settings& set = sp::settings();
-        if (sp::resolved_pad_stick(set) == stick) return "aim";
-        if (sp::resolved_pad_c_stick(set) == stick) return "c";
+        if (sp::resolved_pad_stick(set, n64_pad.load()) == stick) return "aim";
+        if (sp::resolved_pad_c_stick(set, n64_pad.load()) == stick) return "c";
         return "none";
     }
 
@@ -630,10 +649,16 @@ namespace {
             return "Nothing";
         }
         std::string out;
-        for (int action : actions_of(item.source)) {
+        const std::vector<int> actions = actions_of(item.source);
+        if (const int way = c_direction(item.source); way >= 0 && actions.empty()) {
+            const std::string role = role_of("right");   // no action of its own: it is that part of the stick
+            return role == "none" ? "Nothing" : action_label((role == "aim" ? 14 : 6) + way);
+        }
+        for (int action : actions) {
             // The D-pad's actions do not fit beside "D-pad right" in full: the keyboard view
             // has the long form (fire mode / zoom, with the direction).
-            std::string label = action_label(action);
+            // L is B's action on an N64-style gamepad in the Modern style (get_input in main.cpp).
+            std::string label = action_label(action == 4 && n64_pad.load() && sp::settings().control_style == "modern" ? 1 : action);
             if (action >= 10 && action <= 13) label = "Fire mode";
             out += (out.empty() ? "" : " + ") + label;
         }
@@ -855,7 +880,7 @@ namespace {
             return Result::None;
         }
         if (view == 0) {
-            const PadItem& pad = pad_items[item];
+            const PadItem pad = pad_item(item);
             if (left_right || (key == Key::Ok && pad.source[0] == '@')) {
                 cycle_pad(pad, dir);
                 notice.clear();
@@ -1760,7 +1785,7 @@ sp::menu::Result sp::menu::capture_pad(const char* sdl_name) {
     if (item < 0 || item >= pad_item_count || sdl_name == nullptr) {
         return Result::None;
     }
-    const std::string pressed = sdl_name, mine = pad_items[item].source;
+    const std::string pressed = sdl_name, mine = pad_item(item).source;
     if (pressed == "back" || pressed == "guide") {
         notice = "Select and the PS button open this menu; they cannot be used";
         return Result::None;
@@ -1771,19 +1796,32 @@ sp::menu::Result sp::menu::capture_pad(const char* sdl_name) {
     }
     // Only buttons on the picture: a paddle or touchpad would take the action out of sight.
     const char* pressed_name = nullptr;
-    for (const PadItem& other : pad_items) {
+    for (int i = 0; i < pad_item_count; i++) {
+        const PadItem other = pad_item(i);
         if (other.source[0] != 0 && other.source[0] != '@' && pressed == other.source) pressed_name = other.name;
     }
     if (pressed_name == nullptr) {
         notice = "That button is not on the picture; nothing changed";
         return Result::None;
     }
+    // A C button that is part of the stick gives the other control the N64 C button it presses now.
+    for (const std::string& name : { mine, pressed }) {
+        if (const int way = c_direction(name); way >= 0 && actions_of(name).empty() && role_of("right") == "c") {
+            std::string& list = sp::settings().bindings[pad_key(6 + way)];
+            list += (list.empty() ? "" : ", ") + name;
+            note_change(pad_key(6 + way).c_str());
+        }
+    }
     // Swap the two controls' actions, through a name no list holds.
     replace_source(mine, "\x01");
     replace_source(pressed, mine);
     replace_source("\x01", pressed);
-    notice = std::string(pad_items[item].name) + " and " + pressed_name + " swapped";
+    notice = std::string(pad_item(item).name) + " and " + pressed_name + " swapped";
     return Result::Changed;
+}
+
+void sp::menu::set_n64_pad(bool n64) {
+    n64_pad.store(n64);
 }
 
 sp::menu::Result sp::menu::capture_key(const char* sdl_name) {
@@ -1946,9 +1984,9 @@ namespace {
 namespace {
     // The help line of Remap controls.
     std::string controls_help(int item) {
-        const std::string ok = pad_last ? "Cross" : "Enter", reset = pad_last ? "Triangle" : "Delete";
+        const std::string ok = pad_last ? n64_pad.load() ? "A" : "Cross" : "Enter", reset = pad_last ? "Triangle" : "Delete";
         if (view == 0 && item >= 0 && item < pad_item_count) {
-            const PadItem& pad = pad_items[item];
+            const PadItem pad = pad_item(item);
             if (capture == 1) return std::string("Press a gamepad button to swap with ") + pad.name;
             if (!notice.empty()) return notice;
             const std::string press = std::string(pad.name) + ".   Left / Right: change";
@@ -1962,7 +2000,7 @@ namespace {
         if (!notice.empty()) return notice;
         if (item == -1) return "Left / Right: Gamepad or Keyboard and mouse";
         if (view == 1 && item < 18) return ok + (item < 14 ? ": press a new key or mouse button for it" : ": press a new key for it");
-        if (view == 1 && item < kb_rows) return "Left / Right: change" + (item < 18 + MouseLeft ? "   " + reset + ": default" : std::string());
+        if (view == 1 && item < kb_rows) return "Left / Right: change" + (item < 18 + MouseLeft && !(pad_last && n64_pad.load()) ? "   " + reset + ": default" : std::string());
         return {};
     }
 
@@ -1971,6 +2009,7 @@ namespace {
         sp::menu::View out;
         out.page = page;
         out.pad = pad_last;
+        out.n64 = n64_pad.load();
         if (page == 1) {
             out.tab = view;
             out.item = controls_item();
@@ -1978,7 +2017,7 @@ namespace {
             out.layout = layout_name();   // the actions shown follow the game's own CONTROL TYPE (its Options screen)
             out.help = controls_help(out.item);
             if (view == 0) {
-                for (const PadItem& item : pad_items) out.values.push_back(pad_value_text(item));
+                for (int i = 0; i < pad_item_count; i++) out.values.push_back(pad_value_text(pad_item(i)));
             }
             else {
                 for (int row = 0; row < kb_rows; row++) {

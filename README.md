@@ -48,8 +48,10 @@ in every Windows release.
 
 ## Gamepads
 
-Tested with Xbox pads. PlayStation pads (DualShock 4, DualSense) should work but are untested. If a pad acts
-wrong when the game is started from Steam, turn off Steam Input for the game (Properties > Controller).
+Tested with Xbox pads. PlayStation pads (DualShock 4, DualSense) should work but are untested. An N64-style
+pad (8BitDo 64, Nintendo's N64 pad for the Switch; tested on Linux with simulated pads only) works like an N64 pad in the
+N64 control style. In the Modern style its C buttons look around and B is the previous kid or gadget. Remap controls shows its own buttons, and each
+C button can have its own action. If a pad acts wrong when the game is started from Steam, turn off Steam Input for the game (Properties > Controller).
 Tell us how your pad works with the [Controller report](../../issues/new?template=controller-report.yml) form.
 
 ## Build

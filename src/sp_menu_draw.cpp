@@ -308,6 +308,9 @@ namespace {
         }
     }
 
+    // A button's name for the bottom line: on a gamepad, an N64-style gamepad, the keyboard.
+    const char* cap(const View& v, const char* pad, const char* n64, const char* key) { return !v.pad ? key : v.n64 ? n64 : pad; }
+
     // One hint of the bottom line: a key cap or a pad button's sign ("X" cross, "O" circle, "^" triangle; a letter key
     // never has these names here), then what it does. Returns where the next one starts.
     float hint(float x, const char* cap, const char* cap2, const char* what) {
@@ -407,7 +410,7 @@ namespace {
         }
         if (!v.note.empty()) text(f_small, v.note, rx, 612, cw - rx, 26, -1, c_note);
 
-        const char* const back = v.pad ? "O" : "Esc";
+        const char* const back = cap(v, "O", "B", "Esc");
         if (v.rail) {   // what the section holds
             const auto help = wrap(f_small, section_help[v.section], in);
             rrect(sx, top, side, 126 + help.size() * line_h(f_small), 18, 0, c_panel);
@@ -431,10 +434,10 @@ namespace {
         const float mark = marks ? std::min((in - 6 * (marks - 1)) / marks, 26.0f) : 0;
         for (int k = 0; k < marks; k++) rrect(sx + 24 + (mark + 6) * k, y, mark, 5, 2.5f, 0, k == row.at ? c_accent : c_off);
 
-        float x = hint(0, v.pad ? "L1" : "Q", v.pad ? "R1" : "E", "Section");
-        x = hint(x, v.pad ? "X" : "Enter", nullptr, "Select");
+        float x = hint(0, cap(v, "L1", "L", "Q"), cap(v, "R1", "R", "E"), "Section");
+        x = hint(x, cap(v, "X", "A", "Enter"), nullptr, "Select");
         x = hint(x, back, nullptr, v.section == SectionGame && v.row == 0 ? "Resume" : "Back");
-        if (row.settable) x = hint(x, v.pad ? "^" : "Del", nullptr, "Default");
+        if (row.settable && !(v.pad && v.n64)) x = hint(x, v.pad ? "^" : "Del", nullptr, "Default");
         if (!row.settable || v.row == 0) hint(x, row.settable ? "Up" : "Left", nullptr, "Sections");
     }
 
@@ -538,14 +541,15 @@ namespace {
         art::x0 = (cw - mid) / 2;
         art::y0 = y0 + pitch * 4.5f - art::crop_h * art::k / 2;
         art::draw();
+        const PadItem* const items = v.n64 ? n64_pad_items : pad_items;
         float label_y[pad_item_count];
         int left_n = 0, right_n = 0;
-        for (int i = 0; i < pad_item_count; i++) label_y[i] = y0 + pitch * (pad_items[i].right ? right_n++ : left_n++);
+        for (int i = 0; i < pad_item_count; i++) label_y[i] = y0 + pitch * (items[i].right ? right_n++ : left_n++);
         for (int pass = 0; pass < 2; pass++) {   // the chosen line last, on top
             for (int i = 0; i < pad_item_count; i++) {
                 const bool on = i == v.item;
                 if (on != (pass == 1)) continue;
-                const PadItem& p = pad_items[i];
+                const PadItem& p = items[i];
                 const uint32_t c = on ? c_accent : c_off;
                 const float t = on ? 2.6f : 1.6f, lx = p.right ? cw - x0 - side - 2 : x0 + side + 2, ly = label_y[i] + h / 2;
                 const float cx = art::x(p.sx), cy = art::y(p.sy), r = p.sr * art::k, knee = lx + (p.right ? -16 : 16);
@@ -557,7 +561,7 @@ namespace {
             }
         }
         for (int i = 0; i < pad_item_count; i++) {
-            const PadItem& p = pad_items[i];
+            const PadItem& p = items[i];
             const bool on = i == v.item, fixed = p.source[0] == 0;
             const float x = p.right ? cw - x0 - side : x0;
             if (on) rrect(x, label_y[i], side, h, 10, 0, c_white);
@@ -612,9 +616,10 @@ namespace {
             hint(0, v.pad ? "Select" : "Esc", nullptr, "Cancel");
             return;
         }
-        float x = hint(0, v.pad ? "X" : "Enter", nullptr, "Select");
-        x = hint(x, v.pad ? "O" : "Esc", nullptr, "Back");
-        text(f_small, v.tab == 0 ? "The game's own menus always use Cross, Circle, Start, the D-pad and the sticks."
+        float x = hint(0, cap(v, "X", "A", "Enter"), nullptr, "Select");
+        x = hint(x, cap(v, "O", "B", "Esc"), nullptr, "Back");
+        text(f_small, v.tab == 0 ? v.n64 ? "The game's own menus always use A, B, Start, the D-pad and the stick."
+                               : "The game's own menus always use Cross, Circle, Start, the D-pad and the sticks."
                                  : "Click in the window to capture the mouse. Escape lets it go.", x, 655, cw - x, 25, -1, c_dim);
     }
 }
@@ -644,7 +649,7 @@ void sp::menu::render(const View& v, uint32_t* pixels, int w, int h, std::vector
         for (size_t i = 0; i < v.about.size(); i++) {
             text(f_small, v.about[i], 0, 140 + 34 * (float)i, cw, 32, -1, i == 0 ? c_accent : c_text);
         }
-        hint(0, v.pad ? "O" : "Esc", nullptr, "Back");
+        hint(0, cap(v, "O", "B", "Esc"), nullptr, "Back");
     }
     else {
         draw_sections(v);

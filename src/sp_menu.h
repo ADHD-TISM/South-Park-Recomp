@@ -70,11 +70,13 @@ namespace sp {
         // 2 a keyboard key or mouse button. While it waits, main.cpp passes the next press here (names as
         // SDL gives them) instead of moving the menu. Escape, Back or Guide cancels.
         int capturing();
-        Result capture_pad(const char* sdl_name);
+        Result capture_pad(const char* sdl_name);   // of an N64-style gamepad: its name in the pad_* lists (sp::n64_pad_name)
         Result capture_key(const char* sdl_name);
         // A mouse button pressed while the page waits for a key: 0 left, 1 middle, 2 right.
         Result capture_mouse(int button);
         void capture_cancel();
+        // Player 1's gamepad is an N64-style one: Remap controls shows its buttons.
+        void set_n64_pad(bool n64);
         // Turns a key name as settings.cfg holds it into a key code (0 = unknown), with the
         // aliases the game accepts, so the page compares keys, not spellings. Set by main.cpp.
         void set_key_resolver(int (*resolve)(const char* name));

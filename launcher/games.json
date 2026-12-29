@@ -9,7 +9,7 @@
             {"label": "Previous kid/gadget", "key": "modern_pad_b"},
             {"label": "Fire", "key": "modern_pad_z"},
             {"label": "Pause", "key": "modern_pad_start"},
-            {"label": "Not used (L)", "key": "modern_pad_l"},
+            {"label": "Not used (L)", "n64_pad_label": "Previous kid/gadget", "key": "modern_pad_l"},
             {"label": "Jump", "key": "modern_pad_r"},
             {"label": "Move forward", "key": "modern_pad_c_up"},
             {"label": "Move back", "key": "modern_pad_c_down"},

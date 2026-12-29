@@ -51,6 +51,7 @@
 #include "sp_render.h"
 #include "sp_settings.h"
 #include "sp_menu.h"
+#include "sp_n64pad_sdl.h"
 #include "sp_logpriv.h"
 #include "sp_shot.h"
 
@@ -68,6 +69,7 @@ namespace {
     SDL_Window* window = nullptr;
     // Gamepads by N64 port. Port 1 also takes the keyboard.
     std::array<SDL_GameController*, 4> pads{};
+    std::array<bool, 4> n64_pads{};   // that gamepad is an N64-style one (sp_n64pad.h); as pads[], guarded by pads_mutex
 
     // SP_PORTS=n reports n ports as connected even without gamepads (menu tests).
     int forced_ports() {
@@ -242,6 +244,21 @@ namespace {
     static_assert(!extra_copy_of({ 'r', 0x045E, 0x0B12 }, { 'r', 0x045E, 0x0B12 }));   // two pads of one model
     static_assert(!extra_copy_of({ 'w', 0x046D, 0xC262 }, { 'r', 0x045E, 0x0B12 }));
 
+    // The window thread only (it alone changes pads).
+    bool from_n64_pad(SDL_JoystickID id) {
+        for (int port = 0; port < 4; port++) {
+            if (pads[port] != nullptr && n64_pads[port] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[port])) == id) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The control a gamepad pressed, as the pad_* lists name it.
+    const char* pad_list_name(SDL_JoystickID id, const char* sdl_name) {
+        return from_n64_pad(id) ? sp::n64_pad_name(sdl_name, modern_on.load(std::memory_order_relaxed)) : sdl_name;
+    }
+
     // Gives the gamepad at SDL's device index a port, unless it has one. pads_mutex held.
     void open_pad(int index) {
         const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(index);
@@ -275,6 +292,7 @@ namespace {
         if (slot < 0) {
             return;
         }
+        const bool n64 = sp::map_n64_pad(index);
         SDL_GameController* pad = SDL_GameControllerOpen(index);
         fprintf(stderr, "[pad] port %d: %s (%04X:%04X, driver %c)%s\n", slot + 1, pad != nullptr ? "gamepad connected" : SDL_GetError(),
             added.vendor, added.product, added.driver > ' ' ? added.driver : '-', replaces ? ", reported twice" : "");
@@ -285,6 +303,10 @@ namespace {
             SDL_GameControllerClose(pads[slot]);
         }
         pads[slot] = pad;
+        n64_pads[slot] = n64;
+        if (slot == 0) {
+            sp::menu::set_n64_pad(n64);
+        }
         pad_used_at[slot].store(0);   // a pad that arrives is not in use yet
         // Port 1 also carries the keyboard and mouse: its hold stays.
         if (slot != 0) {
@@ -1456,7 +1478,7 @@ namespace {
                     }
                     else if (waiting == 1) {
                         const char* name = SDL_GameControllerGetStringForButton((SDL_GameControllerButton)event.cbutton.button);
-                        if (name != nullptr && sp::menu::capture_pad(name) == sp::menu::Result::Changed) {
+                        if (name != nullptr && sp::menu::capture_pad(pad_list_name(event.cbutton.which, name)) == sp::menu::Result::Changed) {
                             apply_live_settings();
                         }
                         note_menu_press(any_menu_key, pad_source(event.cbutton.which));
@@ -1498,7 +1520,7 @@ namespace {
                     if (sp::menu::capturing() == 1 && armed && event.caxis.value > 20000) {
                         armed = false;
                         const char* name = event.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? "lefttrigger" : "righttrigger";
-                        if (sp::menu::capture_pad(name) == sp::menu::Result::Changed) {
+                        if (sp::menu::capture_pad(pad_list_name(event.caxis.which, name)) == sp::menu::Result::Changed) {
                             apply_live_settings();
                         }
                     }
@@ -1512,7 +1534,17 @@ namespace {
                     if (dir != held) {
                         held = dir;
                         stop_menu_repeat(event.caxis.which, 100 + event.caxis.axis);
-                        if (dir != 0 && sp::menu::is_open()) {
+                        if (dir != 0 && sp::menu::capturing() == 1) {
+                            // A C button answers; a stick does not.
+                            if (event.caxis.axis >= SDL_CONTROLLER_AXIS_RIGHTX && from_n64_pad(event.caxis.which)) {
+                                const char* name = event.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTY ? (dir < 0 ? "c_up" : "c_down") : (dir < 0 ? "c_left" : "c_right");
+                                if (sp::menu::capture_pad(name) == sp::menu::Result::Changed) {
+                                    apply_live_settings();
+                                }
+                                note_menu_press(any_menu_key, pad_source(event.caxis.which));
+                            }
+                        }
+                        else if (dir != 0 && sp::menu::is_open()) {
                             bool horizontal = event.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX || event.caxis.axis == SDL_CONTROLLER_AXIS_RIGHTX;
                             menu_pad_direction(horizontal ? (dir > 0 ? sp::menu::Key::Right : sp::menu::Key::Left)
                                                           : (dir > 0 ? sp::menu::Key::Down : sp::menu::Key::Up),
@@ -2098,7 +2130,52 @@ namespace {
     std::vector<SDL_Scancode> key_binds[BindCount];
     std::vector<PadBind> pad_binds[bind_button_count];
     // Stick roles (sp::resolved_pad_stick / _c_stick): 0 none, 1 left, 2 right.
-    int pad_aim_stick = 2, pad_c_stick = 1;
+    // [1]: of an N64-style gamepad.
+    int pad_aim_stick[2] = { 2, 2 }, pad_c_stick[2] = { 1, 1 };
+    // An N64-style gamepad's C buttons up, down, left, right (the right stick, sp_n64pad.h) in a pad_* list
+    // are PadBind codes from here on; one that is in a list no longer moves the stick.
+    constexpr int c_button_code = 100;
+    bool c_button_bound[4] = {};
+
+    // The right stick of the gamepad on a port, without the C buttons that have an action of their own.
+    void right_stick(int port, float& x, float& y) {
+        x = SDL_GameControllerGetAxis(pads[port], SDL_CONTROLLER_AXIS_RIGHTX) / 32767.0f;
+        y = SDL_GameControllerGetAxis(pads[port], SDL_CONTROLLER_AXIS_RIGHTY) / 32767.0f;
+        if (n64_pads[port]) {
+            if (c_button_bound[y < 0.0f ? 0 : 1]) y = 0.0f;
+            if (c_button_bound[x < 0.0f ? 2 : 3]) x = 0.0f;
+        }
+    }
+
+    // Is the control of a pad_* list pressed on that port? in_menu: the game's menus use A, B, Start, the
+    // D-pad and the sticks themselves.
+    bool pad_bind_down(int port, PadBind bind, bool in_menu, bool modern) {
+        SDL_GameController* const pad = pads[port];
+        if (bind.code >= c_button_code) {
+            const int way = bind.code - c_button_code;
+            const int value = SDL_GameControllerGetAxis(pad, way < 2 ? SDL_CONTROLLER_AXIS_RIGHTY : SDL_CONTROLLER_AXIS_RIGHTX);
+            return n64_pads[port] && !in_menu && (way % 2 == 0 ? value < -16384 : value > 16384);
+        }
+        if (n64_pads[port]) {   // as sp::n64_pad_name
+            if (bind.is_axis) bind.code = bind.code == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? SDL_CONTROLLER_AXIS_TRIGGERRIGHT : SDL_CONTROLLER_AXIS_TRIGGERLEFT;
+            else if (!modern && bind.code == SDL_CONTROLLER_BUTTON_X) bind.code = SDL_CONTROLLER_BUTTON_B;
+            else if (!modern && bind.code == SDL_CONTROLLER_BUTTON_B) bind.code = SDL_CONTROLLER_BUTTON_X;
+        }
+        if (bind.is_axis) {
+            return SDL_GameControllerGetAxis(pad, (SDL_GameControllerAxis)bind.code) > 0.3f * 32767.0f;
+        }
+        if (in_menu) {
+            switch (bind.code) {
+            case SDL_CONTROLLER_BUTTON_A: case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_START:
+            case SDL_CONTROLLER_BUTTON_DPAD_UP: case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
+            case SDL_CONTROLLER_BUTTON_DPAD_LEFT: case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
+                return false;
+            default:
+                break;
+            }
+        }
+        return SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)bind.code) != 0;
+    }
     // Mouse buttons (left, middle, right): index into bind_buttons, or -1.
     int mouse_actions[3] = { 2, 0, 5 };
     // Mouse buttons named in a key_* list (bits as in mouse_buttons): RecompLauncher's Keyboard row
@@ -2196,10 +2273,18 @@ namespace {
                 fprintf(stderr, "[sp] key_%s has no usable key, so it does nothing on the keyboard (',' and '#' cannot be bound)\n", bind_names[i]);
             }
         }
+        std::fill(std::begin(c_button_bound), std::end(c_button_bound), false);
         for (int i = 0; i < bind_button_count; i++) {
             pad_binds[i].clear();
             auto it = find(std::string("pad_") + bind_names[i]);
             for (const std::string& name : split_names(it != table.end() ? it->second : std::string())) {
+                const auto c_button = std::find(sp::action_names + 6, sp::action_names + 10, name);
+                if (c_button != sp::action_names + 10) {
+                    const int way = (int)(c_button - (sp::action_names + 6));
+                    pad_binds[i].push_back({ false, c_button_code + way });
+                    c_button_bound[way] = true;
+                    continue;
+                }
                 SDL_GameControllerButton button = SDL_GameControllerGetButtonFromString(name.c_str());
                 SDL_GameControllerAxis trigger = SDL_GameControllerGetAxisFromString(name.c_str());
                 if (button == SDL_CONTROLLER_BUTTON_BACK || button == SDL_CONTROLLER_BUTTON_GUIDE) {
@@ -2217,8 +2302,10 @@ namespace {
             }
         }
         auto stick_code = [](const std::string& role) { return role == "left" ? 1 : role == "right" ? 2 : 0; };
-        pad_aim_stick = stick_code(sp::resolved_pad_stick(sp::settings()));
-        pad_c_stick = stick_code(sp::resolved_pad_c_stick(sp::settings()));
+        for (int n64 = 0; n64 < 2; n64++) {
+            pad_aim_stick[n64] = stick_code(sp::resolved_pad_stick(sp::settings(), n64 != 0));
+            pad_c_stick[n64] = stick_code(sp::resolved_pad_c_stick(sp::settings(), n64 != 0));
+        }
         const char* const mouse_keys[3] = { "mouse_left", "mouse_middle", "mouse_right" };
         for (int m = 0; m < 3; m++) {
             mouse_actions[m] = -1;
@@ -2668,27 +2755,14 @@ namespace {
             }
             auto btn = [controller](SDL_GameControllerButton which) { return SDL_GameControllerGetButton(controller, which) != 0; };
             auto axis = [controller](SDL_GameControllerAxis which) { return SDL_GameControllerGetAxis(controller, which) / 32767.0f; };
-            // In a menu the fixed buttons below take A, B, Start and the D-pad; the mapping
-            // still applies to the other controls.
-            auto fixed_in_menu = [](const PadBind& bind) {
-                if (bind.is_axis) return false;
-                switch (bind.code) {
-                case SDL_CONTROLLER_BUTTON_A: case SDL_CONTROLLER_BUTTON_B: case SDL_CONTROLLER_BUTTON_START:
-                case SDL_CONTROLLER_BUTTON_DPAD_UP: case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-                case SDL_CONTROLLER_BUTTON_DPAD_LEFT: case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
-                    return true;
-                default:
-                    return false;
-                }
-            };
             // All 14 N64 buttons follow the pad_* settings.
+            const bool modern = modern_on.load(std::memory_order_relaxed);
             for (int i = 0; i < bind_button_count; i++) {
                 for (const PadBind& bind : pad_binds[i]) {
-                    if (in_menu != 0 && fixed_in_menu(bind)) {
-                        continue;
-                    }
-                    if (bind.is_axis ? axis((SDL_GameControllerAxis)bind.code) > 0.3f : btn((SDL_GameControllerButton)bind.code)) {
-                        b |= bind_buttons[i];
+                    if (pad_bind_down(controller_num, bind, in_menu != 0, modern)) {
+                        // The game does nothing with L, and Modern gives it the B button. On an N64-style gamepad
+                        // that action is B's, the previous kid/gadget, as on the N64 (also in sp_menu.cpp).
+                        b |= modern && n64_pads[controller_num] && bind_buttons[i] == BTN_L ? BTN_B : bind_buttons[i];
                     }
                 }
             }
@@ -2697,10 +2771,14 @@ namespace {
             // twin = left stick C buttons, right stick analog; n64 = the other way round).
             float lx = axis(SDL_CONTROLLER_AXIS_LEFTX), ly = axis(SDL_CONTROLLER_AXIS_LEFTY);
             float rx = axis(SDL_CONTROLLER_AXIS_RIGHTX), ry = axis(SDL_CONTROLLER_AXIS_RIGHTY);
-            float cx = pad_c_stick == 1 ? lx : pad_c_stick == 2 ? rx : 0.0f;
-            float cy = pad_c_stick == 1 ? ly : pad_c_stick == 2 ? ry : 0.0f;
-            float ax = pad_aim_stick == 1 ? lx : pad_aim_stick == 2 ? rx : 0.0f;
-            float ay = pad_aim_stick == 1 ? ly : pad_aim_stick == 2 ? ry : 0.0f;
+            if (in_menu == 0) {
+                right_stick(controller_num, rx, ry);
+            }
+            const int c_stick = pad_c_stick[n64_pads[controller_num]], aim_stick = pad_aim_stick[n64_pads[controller_num]];
+            float cx = c_stick == 1 ? lx : c_stick == 2 ? rx : 0.0f;
+            float cy = c_stick == 1 ? ly : c_stick == 2 ? ry : 0.0f;
+            float ax = aim_stick == 1 ? lx : aim_stick == 2 ? rx : 0.0f;
+            float ay = aim_stick == 1 ? ly : aim_stick == 2 ? ry : 0.0f;
             if (in_menu != 0) {
                 // Menus read the analog stick only: either stick and the D-pad move the cursor.
                 ax = lx;
@@ -3076,6 +3154,12 @@ namespace {
         }
 
         modern_buttons[controller_num].store((uint16_t)(b & ~stick_c), std::memory_order_relaxed);
+        // SP_BUTTON_DEBUG (test aid): what player 1's controls come to, when the buttons change.
+        static const bool button_debug = std::getenv("SP_BUTTON_DEBUG") != nullptr;
+        static uint16_t debug_last = 0;
+        if (button_debug && controller_num == 0 && std::exchange(debug_last, b) != b) {
+            fprintf(stderr, "[sp] N64 buttons %04X, stick %d,%d, at %u ms\n", b, (int)(fx * 100), (int)(fy * 100), SDL_GetTicks());
+        }
         *buttons = b;
         *x = std::max(-1.0f, std::min(1.0f, fx));
         *y = std::max(-1.0f, std::min(1.0f, fy));
@@ -3704,15 +3788,22 @@ bool sp::read_modern_input(int port, ModernInput& in) {
     {
         std::lock_guard pad_lock{ pads_mutex };   // also guards the bindings
         if (SDL_GameController* pad = pads[port]) {
-            auto stick = [pad](int which, float& x, float& y) {
-                if (which != 0) {
-                    x = SDL_GameControllerGetAxis(pad, which == 1 ? SDL_CONTROLLER_AXIS_LEFTX : SDL_CONTROLLER_AXIS_RIGHTX) / 32767.0f;
-                    y = -SDL_GameControllerGetAxis(pad, which == 1 ? SDL_CONTROLLER_AXIS_LEFTY : SDL_CONTROLLER_AXIS_RIGHTY) / 32767.0f;
-                    past_dead_zone(x, y);
+            auto stick = [pad, port](int which, float& x, float& y) {
+                if (which == 0) {
+                    return;
                 }
+                if (which == 1) {
+                    x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX) / 32767.0f;
+                    y = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY) / 32767.0f;
+                }
+                else {
+                    right_stick(port, x, y);
+                }
+                y = -y;
+                past_dead_zone(x, y);
             };
-            stick(pad_c_stick, in.move_x, in.move_y);
-            stick(pad_aim_stick, look_x, look_y);
+            stick(pad_c_stick[n64_pads[port]], in.move_x, in.move_y);
+            stick(pad_aim_stick[n64_pads[port]], look_x, look_y);
         }
         if (port == 0) {
             std::lock_guard snapshot_lock{ key_snapshot_mutex };

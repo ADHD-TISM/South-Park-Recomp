@@ -210,20 +210,25 @@ const char* const sp::action_names[18] = {
     "d_up", "d_down", "d_left", "d_right", "stick_up", "stick_down", "stick_left", "stick_right",
 };
 
-std::string sp::resolved_pad_stick(const Settings& s) {
+// In the N64 style an N64-style gamepad is laid out like the N64's own, whatever `sticks` says.
+static bool n64_layout(const sp::Settings& s, bool n64_pad) {
+    return s.sticks == "n64" || (n64_pad && s.control_style != "modern");
+}
+
+std::string sp::resolved_pad_stick(const Settings& s, bool n64_pad) {
     if (s.pad_stick != "auto") {
         return s.pad_stick;
     }
-    return s.sticks == "n64" ? "left" : "right";
+    return n64_layout(s, n64_pad) ? "left" : "right";
 }
 
-std::string sp::resolved_pad_c_stick(const Settings& s) {
+std::string sp::resolved_pad_c_stick(const Settings& s, bool n64_pad) {
     std::string c = s.pad_c_stick;
     if (c == "auto") {
-        c = s.sticks == "n64" ? "right" : "left";
+        c = n64_layout(s, n64_pad) ? "right" : "left";
     }
     // One stick does one thing: a stick named for both is the N64 stick only.
-    return c != "none" && c == resolved_pad_stick(s) ? std::string("none") : c;
+    return c != "none" && c == resolved_pad_stick(s, n64_pad) ? std::string("none") : c;
 }
 
 static bool style_missing = false;
@@ -737,6 +742,8 @@ bool sp::load_settings(const std::filesystem::path& config_dir, std::string& err
                 "# key_*: keyboard keys by name (a, 1, space, return, up, left shift, f5, ...).\n"
                 "# pad_*: gamepad controls (a, b, x, y, start, leftshoulder, rightshoulder,\n"
                 "#        leftstick, rightstick, lefttrigger, righttrigger, dpup, dpdown, dpleft, dpright).\n"
+                "#        c_up, c_down, c_left, c_right: the C buttons of an N64-style gamepad. One that is in\n"
+                "#        no list does what pad_stick and pad_c_stick give the right stick.\n"
                 "#        PlayStation names: a = Cross, b = Circle, x = Square, y = Triangle,\n"
                 "#        leftshoulder = L1, lefttrigger = L2, leftstick = L3 (R likewise).\n"
                 "#        Back (Select) and Guide (PS) open the settings menu. The game's own menus\n"

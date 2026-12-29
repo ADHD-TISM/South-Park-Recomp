@@ -2023,19 +2023,17 @@ index c814269..fffbbeb 100644
          // Handle the error silently.
  #if defined(__APPLE__)
          // Under MoltenVK, VK_SUBOPTIMAL_KHR does not result in a valid state for rendering. We intentionally
-@@ -2147,7 +2153,10 @@ namespace RT64 {
+@@ -2147,7 +2153,9 @@ namespace RT64 {
          constexpr uint64_t MaxFrameDelay = 1;
          if (commandQueue->device->capabilities.presentWait && (currentPresentId > MaxFrameDelay)) {
              constexpr uint64_t waitTimeout = 100000000;
--            vkWaitForPresentKHR(commandQueue->device->vk, vk, currentPresentId - MaxFrameDelay, waitTimeout);
-+            VkResult res = vkWaitForPresentKHR(commandQueue->device->vk, vk, currentPresentId - MaxFrameDelay, waitTimeout);
-+            if (res == VK_ERROR_DEVICE_LOST) {
-+                RenderDeviceLost("vkWaitForPresentKHR", uint32_t(res), 0);
-+            }
++            // South Park port: no RenderDeviceLost here. Mesa answers VK_ERROR_DEVICE_LOST on X11 when the screen turns off;
++            // a device that is really lost also fails the next submit or fence wait.
+             vkWaitForPresentKHR(commandQueue->device->vk, vk, currentPresentId - MaxFrameDelay, waitTimeout);
          }
      }
  
-@@ -2185,6 +2194,10 @@ namespace RT64 {
+@@ -2185,6 +2193,10 @@ namespace RT64 {
          VkResult res = vkCreateSwapchainKHR(commandQueue->device->vk, &createInfo, nullptr, &vk);
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkCreateSwapchainKHR failed with error code 0x%X.\n", res);
@@ -2046,7 +2044,7 @@ index c814269..fffbbeb 100644
              return false;
          }
  
-@@ -2318,6 +2331,10 @@ namespace RT64 {
+@@ -2318,6 +2330,10 @@ namespace RT64 {
  
          VulkanCommandSemaphore *interfaceSemaphore = static_cast<VulkanCommandSemaphore *>(signalSemaphore);
          VkResult res = vkAcquireNextImageKHR(commandQueue->device->vk, vk, UINT64_MAX, interfaceSemaphore->vk, VK_NULL_HANDLE, textureIndex);
@@ -2057,7 +2055,7 @@ index c814269..fffbbeb 100644
          if ((res != VK_SUCCESS) && (res != VK_SUBOPTIMAL_KHR)) {
              return false;
          }
-@@ -3319,6 +3336,10 @@ namespace RT64 {
+@@ -3319,6 +3335,10 @@ namespace RT64 {
  
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkQueueSubmit failed with error code 0x%X.\n", res);
@@ -2068,7 +2066,7 @@ index c814269..fffbbeb 100644
              return;
          }
      }
-@@ -3330,6 +3351,10 @@ namespace RT64 {
+@@ -3330,6 +3350,10 @@ namespace RT64 {
          VkResult res = vkWaitForFences(device->vk, 1, &interfaceFence->vk, VK_TRUE, UINT64_MAX);
          if (res != VK_SUCCESS) {
              fprintf(stderr, "vkWaitForFences failed with error code 0x%X.\n", res);
@@ -2079,7 +2077,7 @@ index c814269..fffbbeb 100644
              return;
          }
  
-@@ -3460,6 +3485,14 @@ namespace RT64 {
+@@ -3460,6 +3484,14 @@ namespace RT64 {
              }
  
              uint32_t deviceTypeScore = deviceTypeScoreTable[deviceTypeIndex];
@@ -2094,7 +2092,7 @@ index c814269..fffbbeb 100644
              bool preferDeviceTypeScore = (deviceTypeScore > currentDeviceTypeScore);
              bool preferOption = preferDeviceTypeScore;
              if (preferOption) {
-@@ -3471,6 +3504,15 @@ namespace RT64 {
+@@ -3471,6 +3503,15 @@ namespace RT64 {
              }
          }
  

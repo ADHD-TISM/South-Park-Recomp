@@ -834,6 +834,21 @@ Iguana / Acclaim, Turok 2 engine.
     `renderDeviceTrace`) and the log names the step each unfinished command list stopped at. Test: `SP_GPU_LOST=N` (Windows
     gives no steps for a device the program removed itself, only after a real hang: 0 lists there is right).
   - Mouse buttons named in a key list ("mouse left", "mouse middle", "mouse right": RecompLauncher's Keyboard row) work.
+- Issue 6 (8BitDo 64), after v0.3.8: SDL gives an N64-style pad's C buttons to View, X, Y and none. `src/sp_n64pad.h`
+  makes them the right stick (`map_n64_pad`, before the pad is opened); it covers SDL2, sdl2-compat and SDL's Switch
+  driver. On such a pad `c_up`, `c_down`, `c_left`, `c_right` are names for the `pad_*` lists: a listed one does that
+  action and leaves the stick, the others stay the stick. `n64_pad_name`: Z fires in both styles, B is B in the N64
+  style. The N64 style lays the pad out as the N64 (the row Gamepad sticks does not change it). Remap controls:
+  `n64_pad_items`. Tests: `build.bat n64_pad_test`; `SP_BUTTON_DEBUG=1` logs player 1's N64 buttons. Checked on the
+  Deck with virtual pads (057E:2019 and 2DC8:3019), every control; the player of issue 6 confirmed both modes and a remapped C button on a real pad (2026-12-28).
+  Modern style: the action L (nothing in the game, the B button) is the previous kid/gadget on such a pad. The Linux launcher's
+  Gamepad page uses the same code (`src/sp_n64pad_sdl.h`): C buttons, and the N64 names while such a pad is connected.
+- Linux launcher, after v0.3.8: all gamepads work in it (ImGui's `AutoAll`). Before, only the first one did: on a Steam
+  Deck that is the Deck itself, so a pad beside it did nothing. `launcher/test.sh` needs SDL2 itself: with sdl2-compat its
+  made-up file drops crash (use the packaged `lib` as `LD_LIBRARY_PATH`).
+- Linux on X11, after v0.3.8: the game no longer closes when the screen turns off. Mesa then answers
+  VK_ERROR_DEVICE_LOST to vkWaitForPresentKHR, and `rt64.patch` took that for a lost device. A device that is really lost
+  still fails the next submit or fence wait. X11 is what plain SDL2 uses; sdl2-compat uses Wayland, where it did not happen.
 - After v0.3.8, on `main`: F11 and Alt+Enter save `fullscreen` (at once, or with the menu when it is open). Before,
   only the menu row did. Big Picture mode still starts fullscreen whatever is saved.
 - RELEASED v0.3.8 on both repositories 2026-12-27 (USA tag at 0f2ecab; Brazil tag in its own repository): the full-window
