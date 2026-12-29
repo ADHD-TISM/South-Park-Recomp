@@ -38,10 +38,11 @@
   "settings": [
     {
       "id": "fullscreen", "label": "Window mode", "group": "Picture",
-      "help": "F11 or Alt+Enter switches while playing. Big Picture mode always starts fullscreen.",
+      "help": "Borderless is fullscreen that stays in view when you use another window. F11 or Alt+Enter switches while playing. Big Picture mode always starts fullscreen.",
       "choices": [
         { "label": "Window", "set": { "fullscreen": "no" } },
-        { "label": "Fullscreen", "set": { "fullscreen": "yes" } }
+        { "label": "Fullscreen", "set": { "fullscreen": "yes" } },
+        { "label": "Borderless", "set": { "fullscreen": "borderless" } }
       ],
       "defaults": { "fullscreen": "no" }
     },

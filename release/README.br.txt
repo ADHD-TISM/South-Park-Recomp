@@ -54,6 +54,8 @@ Mouse (player 1): click in the game window to capture the mouse. It then aims li
   N64 stick. Left button = Z, right button = R, middle button = A.
   Escape lets the mouse go (and opens the settings menu); click again to capture it.
 F11 or Alt+Enter switches fullscreen; the next start uses the same.
+Window mode (settings menu > Display): Fullscreen, Windowed or Borderless. Fullscreen
+minimizes when you use another window; Borderless stays in view.
 F12 saves a screenshot of the window (without the settings menu) as a PNG in the
 "screenshots" folder of the data folder.
 In the game's own menus the gamepad always uses Cross (N64 A), Circle (N64 B), Start, the
@@ -65,8 +67,8 @@ Escape on the keyboard, or Select (Back) or the PS (Guide) button on a gamepad, 
 settings menu at any time. The game stands still while it is open. The icons at the left are
 its sections: Game, Display, Sound, Controls and Help.
 - Up / down choose a row, left / right change it, Cross or Enter selects.
-- L1 / R1 or Q / E change the section. Or go left from a row without a value, or up from
-  the top row, to the icons; up / down choose there, right goes back to the rows.
+- L1 / R1 or Q / E change the section. Or go left from "Resume" to the icons; up / down
+  choose there, right goes back to the rows. In a section up / down go round.
 - Circle, Escape or Backspace goes back one level: from a row to the icons, from the icons
   to the game. On "Resume" it goes back to the game at once. Select closes the menu from
   anywhere.

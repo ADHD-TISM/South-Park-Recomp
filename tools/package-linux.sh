@@ -18,9 +18,7 @@ cp "$root"/launcher/{games.json,icon.svg,Roboto-Medium.ttf} "$dir/launcher/"
 echo "${version#v}" > "$dir/launcher/version.txt"
 tr -d '\r' < "$root/tools/linux/play.sh" > "$dir/play.sh"
 tr -d '\r' < "$root/release/README-LINUX.txt" > "$dir/README.txt"
-# Linux has one window mode more.
-tr -d '\r' < "$root/recomplauncher.json" | sed 's/{ "label": "Fullscreen", "set": { "fullscreen": "yes" } }/&,\n        { "label": "Borderless", "set": { "fullscreen": "borderless" } }/; s/"F11 or Alt+Enter switches while playing\./"Borderless is fullscreen that stays in view when you use another window. F11 or Alt+Enter switches while playing./' > "$dir/recomplauncher.json"
-if [ "$(grep -ci borderless "$dir/recomplauncher.json")" != 2 ]; then echo "recomplauncher.json: no place for Borderless"; exit 1; fi
+tr -d '\r' < "$root/recomplauncher.json" > "$dir/recomplauncher.json"
 # SDL2 and those of its libraries that a small system may lack (play.sh uses them only without a system SDL2).
 for pair in libSDL2-2.0.so.0:libsdl2-2.0-0 libXss.so.1:libxss1 libdecor-0.so.0:libdecor-0-0 libXxf86vm.so.1:libxxf86vm1 libXinerama.so.1:libxinerama1; do
     cp -L "/usr/lib/x86_64-linux-gnu/${pair%%:*}" "$dir/lib/"

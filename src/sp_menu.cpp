@@ -65,11 +65,7 @@ namespace {
         { "Resume", sp::menu::SectionGame, Does, "Go back to the game." },
         { "Reset settings", sp::menu::SectionGame, Does, "Sets every setting of this menu to its default. The keys and buttons on Remap controls stay as they are. Press twice." },
         { "Exit game", sp::menu::SectionGame, Does, "Leaves the game. Your settings are saved; what you did not save in the game is lost. Press twice." },
-#ifdef _WIN32
-        { "Fullscreen", sp::menu::SectionDisplay, Switch, "The picture fills the monitor. F11 and Alt+Enter change it too." },
-#else
-        { "Window mode", sp::menu::SectionDisplay, Value, "Fullscreen has the monitor for itself. Borderless fills it too, and stays in view when you use another window. F11 and Alt+Enter go to a window and back." },
-#endif
+        { "Window mode", sp::menu::SectionDisplay, Value, "Fullscreen and Borderless fill the monitor. When you use another window, Fullscreen minimizes and Borderless stays in view. F11 and Alt+Enter go to a window and back." },
         { "Monitor", sp::menu::SectionDisplay, Value, "The monitor the game opens on. Used from the next start." },
         { "Picture shape", sp::menu::SectionDisplay, Value, "Original 4:3 is the N64's picture. Widescreen fills the window while you play; cutscenes and some other screens stay 4:3." },
         { "Render resolution", sp::menu::SectionDisplay, Value, "How fine the 3D picture is. Match window follows the window's size. 1x is the N64's own size. More needs a faster graphics card." },
@@ -221,11 +217,7 @@ namespace {
             return at == 0 ? "Primary" : at == 1 ? "Auto (3440x1440)" : at > 1 ? monitors[at - 2] : set.monitor;
         }
         case RowVolume: return std::to_string(set.volume);
-#ifdef _WIN32
-        case RowWindow: return set.fullscreen ? "On" : "Off";
-#else
         case RowWindow: return !set.fullscreen ? "Windowed" : set.borderless ? "Borderless" : "Fullscreen";
-#endif
         case RowAspect: return set.aspect == "expand" ? "Widescreen" : "Original 4:3";
         case RowResolution: return set.resolution == "auto" ? "Match window" : set.resolution;
         case RowFilter: return set.filter == "nearest" ? "Nearest" : set.filter == "bilinear" ? "Bilinear" : set.filter == "fsr" ? "FSR 1" : "Sharp";
@@ -260,11 +252,7 @@ namespace {
             return std::pair<int, int>(at == order.end() ? -1 : (int)(at - order.begin()), (int)order.size());
         };
         switch (row) {
-#ifdef _WIN32
-        case RowWindow: return { set.fullscreen, 2 };
-#else
         case RowWindow: return { !set.fullscreen ? 1 : set.borderless ? 2 : 0, 3 };
-#endif
         case RowFps: return { set.fps_counter, 2 };
         case RowMonitor: return { monitor_at(), (int)monitors.size() + 2 };
         case RowAspect: return among(set.aspect, { "original", "expand" });
@@ -305,15 +293,11 @@ namespace {
             return true;
         }
         case RowWindow:
-#ifdef _WIN32
-            set.fullscreen = !set.fullscreen;
-#else
         {
             const int next = (choice(row).first + dir + 3) % 3;
             set.fullscreen = next != 1;
             if (next != 1) set.borderless = next == 2;   // F11 comes back to the last one
         }
-#endif
             note_change("fullscreen");
             return true;
         case RowAspect:
@@ -1468,7 +1452,7 @@ static sp::menu::Result press_locked(sp::menu::Key key) {
     }
     const bool setting = rows[cursor].kind != Does;
     const int first = first_row(section), count = row_count(section);
-    if ((key == Key::Left && !setting) || (key == Key::Up && cursor == first)) {
+    if (key == Key::Left && cursor == RowResume) {   // Back closes the menu here; on the other rows only Back leaves them
         go_to(cursor);
         rail = true;
         return Result::None;
@@ -1476,13 +1460,13 @@ static sp::menu::Result press_locked(sp::menu::Key key) {
     const bool confirmed = armed == cursor;
     switch (key) {
     case Key::Up:
-        go_to(cursor - 1);
+        go_to(first + (cursor - first + count - 1) % count);
         return Result::None;
     case Key::Down:
         go_to(first + (cursor - first + 1) % count);
         return Result::None;
     case Key::Left:
-        return step(cursor, -1) ? Result::Changed : Result::None;
+        return setting && step(cursor, -1) ? Result::Changed : Result::None;
     case Key::Right:
         return setting && step(cursor, 1) ? Result::Changed : Result::None;
     case Key::Default:
@@ -1549,7 +1533,7 @@ sp::menu::Result sp::menu::press(Key key, int device) {
 sp::menu::Result sp::menu::wheel(bool up) {
     std::lock_guard guard{ lock };
     if (up && page == 0 && !rail && cursor == first_row(section)) {
-        return Result::None;   // Up goes to the section signs from here: not by a wheel turned too far
+        return Result::None;   // the wheel stops at the top row
     }
     return press_locked(up ? Key::Up : Key::Down);
 }
@@ -1606,7 +1590,7 @@ sp::menu::Result sp::menu::point(float x, float y, int click) {
         }
         if (click == 0) return Result::None;
         const bool setting = rows[row].kind != Does;
-        if (click < 0) return setting ? press_locked(Key::Left) : Result::None;   // Left goes to the signs from other rows
+        if (click < 0) return setting ? press_locked(Key::Left) : Result::None;   // Left goes to the signs from Resume
         if (h->kind == Hit::Bar) {
             sp::Settings& set = sp::settings();
             const int volume = std::clamp((int)std::lround((x - h->x0) / (h->x1 - h->x0) * 20) * 5, 0, 100);

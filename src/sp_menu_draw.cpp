@@ -438,7 +438,7 @@ namespace {
         x = hint(x, cap(v, "X", "A", "Enter"), nullptr, "Select");
         x = hint(x, back, nullptr, v.section == SectionGame && v.row == 0 ? "Resume" : "Back");
         if (row.settable && !(v.pad && v.n64)) x = hint(x, v.pad ? "^" : "Del", nullptr, "Default");
-        if (!row.settable || v.row == 0) hint(x, row.settable ? "Up" : "Left", nullptr, "Sections");
+        if (v.section == SectionGame && v.row == 0) hint(x, "Left", nullptr, "Sections");
     }
 
     // ------------------------------------------------------------------ remap controls

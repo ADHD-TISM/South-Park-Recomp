@@ -1651,6 +1651,16 @@ namespace {
                 if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                     // Alt+Tab and the like: let the mouse go; a click captures it again.
                     release_mouse();
+#ifdef _WIN32
+                    // RT64's fullscreen is a window that stays in view, which is Borderless. SDL does this on Linux.
+                    DWORD process = 0;
+                    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+                    // The style: while the game starts, the window is not fullscreen yet, and would come back small.
+                    const bool full = fullscreen_now && (GetWindowLongPtr(window_hwnd, GWL_STYLE) & WS_POPUP) != 0;
+                    if (full && !sp::settings().borderless && process != GetCurrentProcessId()) {   // not for our own message box
+                        SDL_MinimizeWindow(window);
+                    }
+#endif
                 }
                 break;
             case SDL_CONTROLLERDEVICEADDED:

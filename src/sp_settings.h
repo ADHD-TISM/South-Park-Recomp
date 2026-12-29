@@ -14,7 +14,7 @@ namespace sp {
     struct Settings {
         int volume = 100;                  // 0..100
         bool fullscreen = false;
-        bool borderless = false;   // the kind of fullscreen (Linux; on Windows it always is)
+        bool borderless = false;   // the kind of fullscreen: stays in view when another window gets the focus
         int msaa = 2;                      // 0, 2, 4, 8
         bool fxaa = false;                 // FXAA in the present pass (not with filter = fsr)
         std::string resolution = "auto";   // auto (match window), 1x, 2x, 4x, 8x
